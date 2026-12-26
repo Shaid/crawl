@@ -11,7 +11,8 @@ import { NATIVES, NATIVE_INFO } from '../natives.ts';
 import type { Decos, LevelFiles } from './level-data.ts';
 import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
 import { BUTTON as BUTTON_BOX, buttonPlaces, type Spacing } from '../text.ts';
-import { emptyTalk, textNative, windowOf, type BoxLine, type Buttons, type Talk, type TextAssets } from './talk.ts';
+import { emptyTalk, getString, say, textNative, windowOf, type BoxLine, type Buttons, type Talk, type TextAssets } from './talk.ts';
+import { copyRegion, emptyTimRun, timArm, timLoad, timStep, TIM_TICKS, type Part, type Picture, type TimPorts, type TimRun } from './tim-run.ts';
 
 export type LolCmd =
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' }
@@ -35,12 +36,16 @@ export interface LolView {
   /** the distance shading the level's script asks for: the colour things fade to, the percent lost per level. A
    *  shape operation's `table` is its light level counted from 1 */
   shade: [number, number];
+  /** the pictures the timed scripts show over the view */
+  pictures: Picture[];
+  /** parts of a scene picture copied onto the screen (under the animations), and the picture whose colours they have */
+  parts: Part[]; palette: string | null;
   /** the text box: the lines to show, whether more follows, the answer buttons while one is asked for */
   box: { lines: BoxLine[]; more: boolean; waiting: boolean; /** the font's 16 colours and its spacing */ colours: number[]; spacing: Spacing; buttons: (Buttons & { places: { x: number; y: number }[] }) | null };
 }
 export interface ShapeRef { file: string; index: number }
 
-export interface LolWorld { levels: LevelFiles[]; exe: Uint8Array; decos: Decos; vmps: Record<string, Uint16Array>; text: TextAssets }
+export interface LolWorld { levels: LevelFiles[]; exe: Uint8Array; decos: Decos; vmps: Record<string, Uint16Array>; text: TextAssets; /** the timed scripts and their pictures */ tims?: Record<string, Uint8Array> }
 
 export interface LolState {
   world: LolWorld; level: number; g: LolRules; script: EmcScript; emc: EmcState | null;
@@ -55,6 +60,7 @@ export interface LolState {
   talk: Talk;
   /** a script stopped in function 88: which script and where */
   held: Held | null;
+  tim: TimRun;
   /** where the pointer was when a click came */
   pointer: { x: number; y: number } | null;
 }
@@ -153,12 +159,55 @@ function note(s: LolState, text: string): void {
   s.events.push({ type: 'note', text });
 }
 
-interface Held { ini: boolean; level: number; ip: number; w: [number, number][]; what: string }
+interface Held { ini: boolean; level: number; ip: number; w: [number, number][]; what: string; /** waiting for a timed script */ tim?: { slot: number; loop: boolean } }
+
+function timPorts(s: LolState): TimPorts {
+  const text = (id: number) => getString(s.g, s.world.text, s.level, id);
+  return {
+    file: name => s.world.tims?.[name],
+    say: id => say(s.g, s.world.text, s.talk, text(id)),
+    clearText: () => { s.talk.lines = []; s.talk.x = 0; s.talk.line = 0; },
+    buttons: ids => { s.talk.buttons = ids.length ? { labels: ids.map(id => [...text(id)]), selected: 1 } : null; },
+    buttonCount: () => s.talk.buttons?.labels.length ?? 0,
+    sound: id => s.events.push({ type: 'sound', id }),
+    scene: on => scene(s, on),
+    random: () => s.g.rand(),
+    skipped: what => { s.missing[79] = (s.missing[79] ?? 0) + 1; note(s, `${what}.`); },
+  };
+}
+
+/** the start and the end of a conversation: the text window changes, and what was drawn over the view goes */
+function scene(s: LolState, on: boolean): void {
+  s.g.w16(0x7fd6, on ? s.g.u16(0x7fd6) | 3 : 0);
+  if (!on) { s.tim.pics = {}; s.tim.parts = []; s.tim.palette = null; s.talk.buttons = null; s.talk.lines = []; s.talk.x = 0; s.talk.line = 0; }
+}
+
+/** script functions 41, 55, 78 to 81, 134 and 135; null for any other */
+function timNative(k: number, s: LolState, e: EmcState, ask: { tim: Held['tim'] | null }): number | null {
+  if (k === 78) { timLoad(s.tim, timPorts(s), e.arg(0), `${scriptText(s, e.arg(1)).toUpperCase()}.TIM`); return 1; }
+  if (k === 79) {
+    const slot = e.arg(0), loop = !!e.arg(1), r = timStep(s.tim, timPorts(s), slot);
+    if (r.ended) return r.choice;
+    ask.tim = { slot, loop };
+    return r.choice;
+  }
+  if (k === 80) { delete s.tim.slots[e.arg(0)]; return 1; }
+  // 41 (0fbe:0c8a) loads a scene picture into the hidden page, 55 (0fbe:1126) copies a part of a page,
+  // 81 (2d5f:160a) opens the conversation
+  if (k === 41) { const n = scriptText(s, e.arg(0)).toUpperCase(); s.tim.page = s.tim.palette = n.includes('.') ? n : `${n}.CPS`; return 1; }
+  if (k === 55) { copyRegion(s.tim, [0, 1, 2, 3, 4, 5, 6, 7].map(i => e.sarg(i))); return 1; }
+  if (k === 81) { scene(s, true); return 1; }
+  if (k === 82) { scene(s, false); return 1; }        // 2d5f:1645
+  if (k === 134) return 1;                               // the script the click handler of 13e8:0200 runs
+  if (k === 135) { timArm(s.tim, timPorts(s), e.arg(0)); return 1; }
+  return null;
+}
 
 /** one function of a script, run to its end or to a wait for the reader */
 function runFunction(s: LolState, e: EmcState, what: string, ini = false): void {
   if (s.held) return;                                    // one script waits at a time
   s.emc = e;
+  const ask: { tim: Held['tim'] | null } = { tim: null };
   try {
     for (let n = 0; n < 20000; n++) {
       const live = e.step((k, state) => {
@@ -167,6 +216,8 @@ function runFunction(s: LolState, e: EmcState, what: string, ini = false): void 
         // 2d2c:1613 loads the wall set: the files are chosen at export, its second and third word are the shading
         if (k === 9) { s.shade = [state.arg(1), state.arg(2)]; return 1; }
         if (LOADING.has(k)) return 0;
+        const timed = timNative(k, s, state, ask);
+        if (timed !== null) return timed;
         const text = textNative(k, state, s.g, s.world.text, s.talk, s.level, id => s.events.push({ type: 'sound', id }));
         if (text !== null) return text;
         s.missing[k] = (s.missing[k] ?? 0) + 1;
@@ -174,10 +225,10 @@ function runFunction(s: LolState, e: EmcState, what: string, ini = false): void 
         note(s, `Script function ${k}${info ? ` (${info[0]})` : ''} is not ported yet.`);
         return 0;
       });
-      if (s.talk.waiting) {
+      if (s.talk.waiting || ask.tim) {
         const w: [number, number][] = [];
         e.w.forEach((v, i) => { if (v) w.push([i, v]); });
-        s.held = { ini, level: s.level, ip: e.ip, w, what };
+        s.held = { ini, level: s.level, ip: e.ip, w, what, ...(ask.tim ? { tim: ask.tim } : {}) };
         return;
       }
       if (!live) return;
@@ -308,7 +359,7 @@ function makeState(world: LolWorld): LolState {
   const { ds, fs } = loadSegments(world.exe);
   const g = new LolRules({ call: host(() => st) }, ds, fs);
   const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, missing: {}, told: new Set(), kept: {}, pending: null,
-    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, pointer: null };
+    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, tim: emptyTimRun(), pointer: null };
   return st;
 }
 
@@ -320,7 +371,7 @@ const SAVED: [number, number][] = [[L.blocks, 0x2800], [0x804c, 0x100], [L.party
   // the wall tables, and the decorations' slots, pictures and counts (a level script may load more)
   [0x531e, 0xf0], [0x5412, 0x640 + 0x48 * 64], [0x4b46, 4]];
 
-export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorld, 'decos' | 'vmps' | 'text'>): Engine<LolWorld, LolState, LolCmd, LolEvent, LolView> {
+export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorld, 'decos' | 'vmps' | 'text' | 'tims'>): Engine<LolWorld, LolState, LolCmd, LolEvent, LolView> {
   return {
     id: 'lol',
     timing: { tickMs: 50 },
@@ -357,19 +408,26 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
           if (s.talk.pages.length) {                     // the reader has not read on yet: nothing else happens
             if (c.kind === 'more' || c.kind === 'click') s.talk.pages.shift();
           } else if (s.held) {
+            // the answer goes to the level script's function 88, or to the timed script's next pass
+            const answer = (n: number) => { if (s.held?.tim) { s.tim.input = n; s.talk.buttons = null; } else resume(s, n); };
             const b = s.talk.buttons;
-            if (!b) { if (c.kind === 'more' || c.kind === 'click' || c.kind === 'answer') resume(s, 1); }
+            if (!b) { if (c.kind === 'more' || c.kind === 'click' || c.kind === 'answer') answer(1); }
             else if (c.kind === 'select' || c.kind === 'turn') {      // the arrow keys move the highlight
               const step = c.kind === 'select' ? c.step : c.dir === 'left' ? -1 : 1;
               b.selected = ((b.selected - 1 + step + b.labels.length) % b.labels.length) + 1;
             }
-            else if (c.kind === 'answer') { const n = c.button ?? b.selected; if (n >= 1 && n <= b.labels.length) resume(s, n); }
-            else if (c.kind === 'click' && !c.at) resume(s, b.selected);
+            else if (c.kind === 'answer') { const n = c.button ?? b.selected; if (n >= 1 && n <= b.labels.length) answer(n); }
+            else if (c.kind === 'click' && !c.at) answer(b.selected);
             else if (c.kind === 'click' && c.at) {
               const at = c.at;
               const i = buttonPlaces(b.labels.length, windowOf(s.g, 5)).findIndex(p => at.x >= p.x && at.x <= p.x + BUTTON_BOX.w && at.y >= p.y && at.y <= p.y + BUTTON_BOX.h);
-              if (i >= 0) resume(s, i + 1);
+              if (i >= 0) answer(i + 1);
             }
+          } else if (s.g.u16(0x7fd6) & 2 && s.tim.parts.length) {
+            // a conversation left on the screen after its script (a shop): its own choices are not ported, so any
+            // command leaves it (the remake's addition)
+            scene(s, false);
+            note(s, 'What this scene offers is not ported yet: you step away.');
           } else if (c.kind === 'more' || c.kind === 'answer' || c.kind === 'select') continue;
           else if (c.kind === 'move') s.g.step(c.dir, BUTTON);
           else if (c.kind === 'turn') s.g.turn(c.dir, BUTTON);
@@ -381,6 +439,13 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
             s.events.push({ type: 'note', text: `Level ${next.level} (jumped to: the remake's own key).` });
           }
         }
+        const tim = s.held?.tim;
+        if (tim && !s.talk.pages.length) {               // the printer holds the script while there is more to read
+          s.tim.now += TIM_TICKS;
+          const r = timStep(s.tim, timPorts(s), tim.slot);
+          if (r.ended || !tim.loop) resume(s, r.choice);
+        }
+        if (!s.held && !s.talk.pages.length && !(s.g.u16(0x7fd6) & 2)) { s.tim.pics = {}; s.tim.parts = []; }
         if (!s.held && !s.talk.pages.length && s.tick - s.doorsAt >= DOOR_TICKS) { s.doorsAt = s.tick; s.g.doorTimer(); }
       } catch (e) {
         s.events.push({ type: 'error', text: e instanceof Error ? e.message : String(e) });
@@ -403,7 +468,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       draw.scene();
       return {
         level: s.level, wallSet: set, block, x: block & 31, y: block >> 5, facing: g.u16(L.dir) & 3,
-        tiles: tileLayers(g.ds), ops: draw.ops, shapes: s.shapes.slice(), shade: s.shade,
+        tiles: tileLayers(g.ds), ops: draw.ops, pictures: Object.values(s.tim.pics).filter(p => p.frame >= 0), parts: s.tim.parts.slice(), palette: s.tim.palette, shapes: s.shapes.slice(), shade: s.shade,
         box: {
           lines: s.talk.pages[0] ?? s.talk.lines, more: s.talk.pages.length > 0, waiting: !!s.held,
           colours: [...exe.subarray(0x3800 + 0x1e07 * 16 + 0xe, 0x3800 + 0x1e07 * 16 + 0x1e)],
@@ -414,12 +479,12 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 4, talk: s.talk, held: s.held, shade: s.shade, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals)]])), tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
+        v: 4, talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals)]])), tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
     restore(world, bytes) {
-      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string]>; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; shade?: [number, number] };
+      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string]>; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number] };
       if (j.v !== 3 && j.v !== 4) throw new Error('not a save of this version');
       const s = makeState(world);
       loadLevel(s, j.level);
@@ -429,7 +494,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       s.shapes = j.shapes; s.cache = unb64(j.cache); [s.datName, s.shpName, s.doorName] = j.names;
       s.g.fs.set(unb64(j.door), 0x58a);
       // loading the level above ran its set-up scripts again: their text is dropped, the saved box put back
-      s.talk = j.talk ?? emptyTalk(); s.held = j.held ?? null; s.shade = j.shade ?? s.shade;
+      s.talk = j.talk ?? emptyTalk(); s.held = j.held ?? null; s.tim = j.tim ?? emptyTimRun(); s.shade = j.shade ?? s.shade;
       s.events = [];
       return s;
     },

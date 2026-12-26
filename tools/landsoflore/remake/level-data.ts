@@ -28,6 +28,9 @@ export const parseText = (j: TextJson): TextAssets => ({
   global: unb64(j.global), levels: Object.fromEntries(Object.entries(j.levels).map(([n, d]) => [n, unb64(d)])), font: unb64(j.font), palette: unb64(j.palette),
 });
 
+/** files by name (the timed scripts and their pictures) */
+export const parseFiles = (j: Record<string, string>): Record<string, Uint8Array> => Object.fromEntries(Object.entries(j).map(([n, d]) => [n, unb64(d)]));
+
 /** everything the engine reads besides the user's program */
 export async function loadAssets(json: <T>(path: string) => Promise<T | null | undefined>) {
   const lj = await json<LevelsJson>('levels.json'), dj = await json<DecoJson>('deco.json');
@@ -40,5 +43,7 @@ export async function loadAssets(json: <T>(path: string) => Promise<T | null | u
   }
   const tj = await json<TextJson>('text.json');
   if (!tj) return null;
-  return { levels, decos: parseDecos(dj), vmps, text: parseText(tj) };
+  const sj = await json<Record<string, string>>('tim.json');
+  if (!sj) return null;
+  return { levels, decos: parseDecos(dj), vmps, text: parseText(tj), tims: parseFiles(sj) };
 }

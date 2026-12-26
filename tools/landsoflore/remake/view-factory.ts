@@ -7,6 +7,7 @@ import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { blitTiles, drawShape, SCREEN_H, SCREEN_W, shadeTables, type Window } from '../blit';
 import { BUTTON, drawText, textWidth, type Font } from '../text';
 import type { LolView } from './engine';
+import type { Wsa } from '../wsa';
 import type { Decos, SetJson } from './level-data';
 
 const AT = { x: 112, y: 0 }, W = 176, H = 120;
@@ -39,6 +40,35 @@ export function composeView(v: LolView, set: Paint, decos: Decos): Uint8Array {
   return out;
 }
 
+/**
+ * The timed scripts' pictures on a 320 x 200 screen: the colour of each pixel, -1 where none is. A picture whose
+ * animation brings its own palette is given in true colour by the caller.
+ */
+export function composePictures(v: Pick<LolView, 'pictures' | 'parts'>, wsaOf: (name: string) => Wsa | undefined, cpsOf: (name: string) => Cps | undefined, colourOf: (i: number, own: Uint8Array | null) => number[]): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(SCREEN_W * SCREEN_H * 4), pictures = v.pictures;
+  for (const p of v.parts) {
+    const cps = cpsOf(p.name);
+    if (!cps) continue;
+    for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) {
+      const dx = p.x + x, dy = p.y + y, sx = p.sx + x, sy = p.sy + y;
+      if (dx < 0 || dy < 0 || dx >= SCREEN_W || dy >= SCREEN_H || sx < 0 || sy < 0 || sx >= SCREEN_W || sy >= SCREEN_H) continue;
+      out.set([...colourOf(cps.pixels[sy * SCREEN_W + sx]!, cps.palette), 255], 4 * (dy * SCREEN_W + dx));
+    }
+  }
+  for (const p of pictures) {
+    const w = wsaOf(p.name), frame = w?.frames[p.frame % Math.max(1, w.frames.length)];
+    if (!w || !frame) continue;
+    for (let y = 0; y < w.height; y++) for (let x = 0; x < w.width; x++) {
+      const sx = p.x + w.x + x, sy = p.y + w.y + y, c = frame[y * w.width + x]!;
+      if (sx < 0 || sy < 0 || sx >= SCREEN_W || sy >= SCREEN_H || (p.clear && !c)) continue;
+      out.set([...colourOf(c, w.palette), 255], 4 * (sy * SCREEN_W + sx));
+    }
+  }
+  return out;
+}
+
+interface Cps { pixels: Uint8Array; palette: Uint8Array | null }
+
 /** the text window and its buttons on a 320 x 200 screen; the button's own frame and fill are ours */
 export function composeBox(box: LolView['box'], font: Font): Uint8Array {
   const screen = new Uint8Array(SCREEN_W * SCREEN_H);
@@ -55,7 +85,9 @@ export function composeBox(box: LolView['box'], font: Font): Uint8Array {
 export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
   const c = ctx.canvas.getContext('2d')!;
   const get = async <T>(p: string) => { const r = await fetch(`${ctx.assetBase}/${p}`); if (!r.ok) throw new Error(`${p}: ${r.status}; run \`npm run lol:extract\``); return await r.json() as T; };
-  const { parseDecos, parseText } = await import('./level-data');
+  const { parseDecos, parseFiles, parseText } = await import('./level-data');
+  const { decodeWsa } = await import('../wsa');
+  const { decodeKyraBitmap } = await import('../kyra-bitmap');
   const { parseFont } = await import('../text');
   const decos = parseDecos(await get('deco.json'));
   const text = parseText(await get('text.json'));
@@ -64,6 +96,17 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
   panel.width = 320; panel.height = 200;
   const pc = panel.getContext('2d')!;
   const sets = new Map<string, Paint | null>();
+  const files = parseFiles(await get('tim.json')), wsas = new Map<string, Wsa>();
+  const wsaOf = (name: string) => wsas.get(name) ?? (files[name] ? (wsas.set(name, decodeWsa(files[name]!)), wsas.get(name)) : undefined);
+  const cpss = new Map<string, Cps>();
+  const cpsOf = (name: string) => {
+    const file = files[name];
+    if (!cpss.has(name) && file) cpss.set(name, { pixels: decodeKyraBitmap(file), palette: file[8]! | file[9]! ? file.slice(10, 10 + 768) : null });
+    return cpss.get(name);
+  };
+  const over = document.createElement('canvas');
+  over.width = 320; over.height = 200;
+  const oc = over.getContext('2d')!;
   const small = document.createElement('canvas');
   small.width = W; small.height = H;
   const s = small.getContext('2d')!;
@@ -95,6 +138,13 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
       c.fillText(['NORTH', 'EAST', 'SOUTH', 'WEST'][v.facing]!, 56 * k, 56 * k);
       c.font = `${6 * k}px monospace`;
       c.fillText('No party, items or people yet.', 200 * k, 195 * k);
+      if (v.pictures.length || v.parts.length) {
+        const scene = !v.palette ? null : (v.palette.endsWith('.WSA') ? wsaOf(v.palette)?.palette : cpsOf(v.palette)?.palette) ?? null;
+        // the screen's colours: the wall set's in the lower half, the play picture's above
+        const rgba = composePictures(v, wsaOf, cpsOf, (i, shared) => { const own = scene ?? shared; return own ? [0, 1, 2].map(n => (own[3 * i + n]! << 2) | (own[3 * i + n]! >> 4)) : i < 128 && set.palette[i] ? [...set.palette[i]!] : colour(i); });
+        oc.putImageData(new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, 320, 200), 0, 0);
+        c.drawImage(over, 0, 0, 320 * k, 200 * k);
+      }
       const box = composeBox(v.box, font), bimg = pc.createImageData(320, 200);
       for (let i = 0; i < box.length; i++) if (box[i]) bimg.data.set([...colour(box[i]!), 255], 4 * i);
       pc.putImageData(bimg, 0, 0);

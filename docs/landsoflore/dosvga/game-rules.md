@@ -125,6 +125,26 @@ The remake's own: screenfuls wait in a queue instead of stopping the script, a n
 button's frame and fill, keys 1 to 3. The speaker's name, speech, portraits and palette changes are left out. A line
 asked for by a timed script (`.TIM`, functions 78 to 80) does not appear yet.
 
+### 4.3 Timed scripts and conversations (2026-12-27)
+
+`.TIM` (in the levels' `Oxx` archives): `FORM` with `AVTL` (words: one start per function, then commands) and `TEXT`
+(names). A command is `length, delay, command, arguments` in words; the loop is `0638:01e5`, the commands are the table
+at DS:1dcc (segment 057f). Port `tools/landsoflore/tim.ts`, **harness** (`rules_oracle/tim.py`, 686 made-up scripts,
+14 more without verdict): calls in order, answer and clock equal; commands 0-7, 10, 12, 14-25, 28, 29 reached.
+The user's 139 scripts use only 1, 2, 3, 6, 7, 20, 21, 23, 24, 25, 29; all have one function. Command 25 runs an
+action of the table at DS:1e48; uses: 6 copy 497, 13 speech line 77, 9 update 71, 14 sound 71, 7 line 25, 5 colour
+effect 23, 10 clear text 9, 8 6, then 0, 1, 12 (5 each), 4 and 11 and 15, 3, 2.
+
+Pictures (`.WSA`, `wsa.ts`): XOR differences, packed; the difference routine `1e76:0029` is **harness** (300 made-up
+streams); every packed frame of the user's 202 files ends where the next begins. A picture or `.CPS` that brings
+colours sets them for the screen (**code**; rendered correctly for six scenes of level 1, not compared with the game).
+
+Script functions (**code**): 41 `0fbe:0c8a` loads a scene picture into the hidden page; 55 `0fbe:1126` copies a part
+of a page; 78 / 79 / 80 load, run (argument 2: until the end) and release a timed script; 81 / 82 `2d5f:160a` / `1645`
+open and close a conversation (DS:7fd6 bits 1, 2); 135 `0fbe:28cc` arms its buttons; 134 is not ported. In the engine
+(`remake/tim-run.ts`) a pass is made each 50 ms (3 game ticks, **hyp** that delays are 60 Hz ticks). The copies keep
+no pixels (**hyp**). A shop left on screen is closed by the next command (the remake's addition).
+
 ## 5. Clocks
 
 The sound library calls 2318:0002 at 60 Hz (2db6:0000, code); it counts 16 words at DS:384c. The program's timers are

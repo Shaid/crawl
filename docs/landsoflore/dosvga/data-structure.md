@@ -311,6 +311,12 @@ creature is not known.
 
 ---
 
+## WSA — picture animations (2026-12-27)
+
+u16 count, x, y, width, height, largest difference, flags (1: a 768-byte 6-bit palette follows the offsets); then
+count+2 u32 offsets (not counting the palette). Frame k: LCW, then an XOR difference on frame k-1 (frame 0: on
+zeros, or nothing when its offset is 0). `tools/landsoflore/wsa.ts`; game-rules 4.3.
+
 ## Not extracted this session (remaining open items)
 
 | Item | Notes |

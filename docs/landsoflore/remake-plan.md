@@ -14,9 +14,9 @@ Started 2026-12-26. Rules from the user's `MAIN.EXE` only (`dosvga/game-rules.md
 
 ## Missing, in the order proposed
 
-1. **Timed scripts.** `.TIM` (functions 78 to 80, 98, 25, 27) and `.TLC`; text, buttons and the wait are in (game-rules 4.2).
+1. **Rest of the conversations.** Timed scripts and their pictures are in (game-rules 4.3, 2026-12-27); left: shop choices (134 and the click areas), labels (98), animations of 25 / 27, `.TLC`.
 2. **The screen.** The play frame, compass and font.
-3. **Party and items.** Character records (0xb5 bytes at DS:4ee0, code), choosing a champion, inventory, items on the
+3. **Party and items.** Character records (0xb5 bytes at DS:4ee0, code; check: the animation loader `2d5f:0998` uses the same base and stride), choosing a champion, inventory, items on the
    floor and in the hand (functions 15, 17, 73), shops.
 4. **Monsters and combat.** Monster records and their timers (56), attacks, damage, death.
 5. **Magic, camp and rest, automap, saving as the game does.**

@@ -3,6 +3,7 @@
  * `GAME.DAT` (an ISO image; `7z` unpacks the archives into `build/cache/landsoflore/iso`) into the gitignored
  * `public/assets/landsoflore/dosvga/engine/`. Nothing is unpacked or looked up in play.
  */
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CACHE_DIR, ensureExtracted } from '../export-dungeon.ts';
@@ -68,5 +69,11 @@ writeFileSync(join(out, 'text.json'), JSON.stringify({
   /** the play picture's own 256 colours, VGA 6-bit */
   palette: b64(general.get('PLAYFLD.CPS')!.subarray(10, 10 + 768)),
 }));
+// the timed scripts and their picture animations, from the levels' `Oxx` archives
+const scenes = execFileSync('7z', ['l', '-ba', iso], { encoding: 'utf8' }).split('\n').map(l => l.trim().split(/\s+/).pop()!).filter(n => /^DATA\/O\d+[A-Z]\.PAK$/.test(n));
+ensureExtracted(iso, CACHE_DIR, scenes);
+const tims: Record<string, string> = {};
+for (const scene of scenes) for (const [name, data] of readPak(readFileSync(join(CACHE_DIR, scene)))) if (/\.(TIM|WSA|CPS)$/.test(name)) tims[name] = b64(data);
+writeFileSync(join(out, 'tim.json'), JSON.stringify(tims));
 writeFileSync(join(out, 'levels.json'), JSON.stringify({ levels: levels.filter(l => done.has(l.wallSet)) }));
 console.log(`${levels.filter(l => done.has(l.wallSet)).length} levels, ${done.size} wall sets -> ${out}`);
