@@ -699,17 +699,33 @@ and is not in the remake.
 gain of 0.75 dB a step, and the OPL2 model is our own. Seen in a browser: clips of the level's set started and were
 pulled by the shell's audio stream. **Nobody has listened.**
 
-## 33. The end of the game (survey, 2026-12-26)
+## 33. The end of the game (2026-12-26)
 
-*Code* only, nothing ported. The monster death routine (0x1AAC1) has the end in it (0x1AB8F): on level 16, sub-level 1,
-a monster whose type has flag 4. The first time it does not die: it gets 150 hit points, its phase and type index go up
-by one and a picture effect is called (2AD7:0039, run-time segment). The second time the program calls two routines of
-one overlay unit (entries at 0x71070 and 0x72396), then 215F:0000, and exits.
+**The two stages** (*confirmed*, `rules_oracle/death.py`, 300 made-up records; `removeMonster`). The monster death
+routine (starts at 0x1AABE) has the end in it (0x1AB8F): on level 16, sub-level 1, a monster whose type has flag 4 does
+not leave the map. A monster of type index 0 gets 150 hit points, its phase (+7) and type index go up by one and
+0x68A3E is called (an animation with a sound; only the sound request, 0x38, is in the remake). Any other type ends the
+game: the program calls the unit at 0x71070 (entries 0x71070 and 0x72396), then 215F:0000, and exits.
 
-The first routine loads `DRAGON1.CPS`. The second reads `CREDITS.TXT`, the palettes `FINALE_%d.PAL` and the sound sets
-`FINALE1` and `FINALE2`; the data segment holds a table of picture names beside them (0x1BB2 on: `HURRY1`, `HURRY2`,
-`DESTROY0` to `3`, `CREDITS2`, `CREDITS3`, `HEROES`, `THANKS`), whose use was not traced.
+> **Correction** to the first survey of this section: the routine at 0x71070 only frees memory and shows no picture.
+> The whole ending is the routine at 0x72396.
 
-For the remake: the two-stage rule in `removeMonster`; an end state in the engine; the pictures, palettes and text
-exported to gitignored assets; the two sound sets rendered like the others; and the order, timing and fades of the two
-routines traced, which is the larger part.
+**The ending** (`finale.ts`, `remake/ending-data.ts`; rows *confirmed* against 0x72396 under Unicorn by
+`rules_oracle/finale.py`: 42,143 page copies, shapes, lines, palette calls, sounds and waits, hashes only):
+
+- A straight script of sound, picture, animation, narration and wait calls (up to the credits' scroller), then the
+  scroller (0x712C5) and a last screen with a picture and the face of each member. The extractor reads the script's
+  calls out of the user's own unit code, and the animation lists (far pointers at DS:1B22, 11-byte records), shape
+  lists (DS:1B76, 6-byte records), picture names (DS:1BAA, 13), windows 0x11 and 0x12 (DS:1CFC + 16 n), face places
+  (DS:1BE4), narration strings and credits. All of it goes to gitignored `ending.json`.
+- The palette at the start is `FINALE_0` (copied by a memcpy of the destination-first kind), later ones are copied or
+  faded in from the eight `FINALE_%d.PAL`; the last picture brings its own colours in its file. The program keeps a
+  current buffer and a shadow of what was uploaded, and an upload does not change the current buffer.
+- Waits are in clock ticks of 55 ms. With AdLib the script also waits for marks in the music; with another sound device
+  it does not. The remake does not wait for them: in up to 200 s of each finale program the driver port wrote no mark,
+  which is unexplained (`eotb2-remake-ending`).
+- The program cannot be skipped and returns to DOS. The remake's additions: Escape runs to the last screen, and a key
+  or click there goes to the shell's start.
+
+*Code* only, not compared: how the screen driver draws what is asked for (the page wipe is a plain copy, fades are
+linear), which members get a face (flag byte +1 bit 0), and the picture on screen as a whole.

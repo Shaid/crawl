@@ -216,6 +216,13 @@ Of the scenes that stopped scripts, those met on the way are ported: a companion
   key and leaves the party on that level.
 - The end of the game is located and surveyed (section 33).
 
+## Round 19: the ending (2026-12-26)
+
+The two-stage rule, the ending's script, scroller and last screen, the two finale sound sets and an end state that stops
+the autosave are in (`game-rules.md` section 33). Re-run `npm run eotb2:extract` (`ending.json`) and
+`npm run eotb2:sound` (about five minutes: the two music loops are long). Tried in the browser from a prepared save
+(monster placed, weakened and held still, hit points topped up).
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).

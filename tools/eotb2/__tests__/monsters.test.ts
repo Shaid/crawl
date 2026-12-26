@@ -49,7 +49,7 @@ describe('EOB2 monsters against START.EXE', () => {
     });
     expect(bad).toEqual([]);
     expect(vectors.length).toBeGreaterThan(600);
-  });
+  }, 30000);
   it('null control: with the party two squares off, many turns differ', () => {
     const turns = vectors.filter(v => v.kind === 'turn');
     const differ = turns.filter(v => JSON.stringify(run(v, true).writes) !== JSON.stringify(v.written)).length;

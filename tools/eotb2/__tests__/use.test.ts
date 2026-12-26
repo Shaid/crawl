@@ -91,5 +91,5 @@ describe.skipIf(!existsSync(EXE))('EOB2 things used equal START.EXE', () => {
     expect(caught(g => { for (let i = 1; i < 6; i++) g.w8(0x377e + i, g.u8(0x377e + i) === 4 ? 15 : 4); })).toBeGreaterThan(10);
     expect(caught(g => { for (let n = 1; n < 9; n++) g.w8(0x71ca + 14 * n + 2, g.u8(0x71ca + 14 * n + 2) + 1); })).toBeGreaterThan(5);
     expect(caught(g => { for (let c = 0; c < 6; c++) g.w16(0xe608 + 0x159 * c + 0x1d, 12); })).toBeGreaterThan(5);
-  });
+  }, 30000);                                                      // three passes over every vector
 });

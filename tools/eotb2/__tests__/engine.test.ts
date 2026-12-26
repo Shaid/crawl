@@ -1,4 +1,5 @@
 /** The EOB2 engine on the user's files: a new game, the pad through the program's button rectangles, save and load. */
+import { removeMonster } from '../monsters.ts';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -142,6 +143,23 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
       expect(g.u8(m + 0x1f)).toBe(ac);
     }
   });
+  it('the last monster rises once, then the game is won: no command is taken and nothing is autosaved over', async () => {
+    const world = await engine.load(files, 'dosvga'), st = engine.newGame(world, 1, { party: 'ready' }), g = st.g;
+    g.call('level.load', 16, 1);
+    const flagged = () => Array.from({ length: M.count }, (_, i) => M.base + M.size * i)
+      .filter(m => g.u16(m + 0xe) !== 0xffff && g.u16(T.base + T.size * g.s8(m) + 0x12) & 4);
+    const m = flagged().find(at => g.u8(at) === 0)!;
+    removeMonster(g, m, () => {});
+    expect([g.u8(m), g.u16(m + 0xe), engine.view(st).won, engine.over!(st)]).toEqual([1, 0x96, null, false]);
+    removeMonster(g, m, () => {});
+    expect(engine.view(st).won!.faces.map(f => f !== null)).toEqual(engine.view(st).portraits.map((_, c) => (g.u8(CH.records + CH.size * c + CH.flags) & 1) === 1));
+    expect([engine.over!(st), engine.view(st).over]).toEqual([true, null]);
+    const at = g.u16(B.party), dir = g.u16(B.dir);
+    engine.step(st, [{ kind: 'turn', dir: 'left' }]);
+    expect([g.u16(B.party), g.u16(B.dir)]).toEqual([at, dir]);
+    expect(engine.view(engine.restore(world, engine.save(st))).won).not.toBeNull();
+  });
+
   it('every level enters and a save restores the same view', async () => {
     const world = await engine.load(files, 'dosvga');
     for (let level = 1; level <= 16; level++) {

@@ -22,7 +22,7 @@ export const registry = new Registry([
   w6Entry,
   mm1Entry,
   eotb1Entry,
-  eotb2Entry,   // walking, level scripts, items, making a party, fights, camp, most spells, scrolls, wands, potions
+  eotb2Entry,   // walking, level scripts, items, making a party, fights, camp, most spells, scrolls, wands, potions, sound, the ending
   isharEntry,   // round 1: Ishar 1 boots its own scripts and walks
   gsfEntry,   // walking, scripts, camp, dungeon fights without spells
   tsfEntry,   // walking and first scripts; no party or fights

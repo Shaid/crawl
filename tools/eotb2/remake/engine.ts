@@ -61,6 +61,8 @@ export interface Eotb2State {
   /** a cast spell waits for the member it is for */
   choosing: boolean;
   replay: { answers: number[]; next: number; skip: Seen; made: Seen };
+  /** the game is won: no command is taken any more and the shell keeps its last autosave */
+  won?: boolean;
 }
 export interface Talk { text: string; answers: string[] }
 interface Seen { messages: number; talk: number; sounds: number }
@@ -87,6 +89,9 @@ export interface Eotb2View {
   log: string[];
   /** set when nobody is left standing: only a saved or a new game goes on */
   over: string | null;
+  /** set when the last monster of the game is dead: the front end plays the ending; `faces` are the portraits of the
+   * members who see it (null where nobody stands) */
+  won: { faces: (number | null)[] } | null;
   /** the icon of the item on the pointer (a cell of ITEMICN), null when it is empty */
   held: number | null;
   /** 0 the party panel, 1 a member's carried things, 2 the figures; and the program's drawing calls for it */
@@ -214,6 +219,8 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         // messages in the user's own words: a script's, and the program's for a door that will not give (DS:5BD2)
         // 'sound.door' alone is 0x2A300, a request by square at the party's; with a square it is 0x2A314 itself
         if (name === 'sound') sound(args[0]!);
+        else if (name === 'game.won') st.won = true;                  // 0x71070 and 0x72396 follow, then the program ends
+        else if (name === 'monster.reborn') sound(0x38);              // the change's animation (0x68A3E) is not ported
         else if (name === 'sound.at' || name === 'sound.door') sound(args[0]!, args[1] ?? st.g.u16(B.party));
         else if (name === 'print' && args[1] === 1) say(text(st.g.script, args[0]!));
         else if (name === 'scene.meeting') {
@@ -502,7 +509,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       for (let i = 0; i < M.count; i++) st.g.w8(M.base + M.size * i + 0x16, st.g.u8(M.base + M.size * i + 0x16) & 0xfd);
       try {
         for (const c of cmds) {
-          if (fallen(st)) break;
+          if (fallen(st) || st.won) break;
           if (st.create) make(st, c);
           else if (st.talk.length) converse(st, c);
           else if (st.camp) camping(st, c);
@@ -512,7 +519,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         if (st.camp) {
           if (!cmds.length) restTick(campHost(st));                 // an hour passes in a tick
           if (st.camp) st.tick = st.g.u32(CLOCK);
-        } else if (!st.talk.length && !st.create && !fallen(st)) {
+        } else if (!st.talk.length && !st.create && !fallen(st) && !st.won) {
           if (++st.tick >= st.due) { st.g.doorStep(); st.due = st.tick + DOOR_TICKS; }
           monsters(st);
         }
@@ -548,20 +555,22 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         doorAhead: !(flags & 8) ? null : flags & 0x10 ? 'open' : flags & 0x20 ? 'closed' : 'moving',
         buttons: Object.fromEntries(Object.keys(PAD).map(i => [Number(i), button(st.world.ds, Number(i))])),
         log: [...st.log],
-        over: fallen(st) ? 'The party has fallen. Load a saved game or start again.' : null,
+        over: fallen(st) && !st.won ? 'The party has fallen. Load a saved game or start again.' : null,
+        won: st.won ? { faces: [0, 1, 2, 3, 4, 5].map(c => (present(g, c, 1) ? g.s8(CH.records + CH.size * c + 0x24) : null)) } : null,
       };
     },
-    over: st => fallen(st),
+    over: st => fallen(st) || !!st.won,
     save(st) {
       // a game saved at a question is saved as it was before the command, with what is needed to ask again
       const a = st.asked, from = a?.before ?? { d: st.g.d, left: st.left, log: st.log, due: st.due };
       const data = KEPT.map(([at, n]) => b64(from.d.subarray(at, at + n)));
       const left = Object.fromEntries(Object.entries(from.left).map(([k, v]) => [k, b64(v)]));
       const asked = a ? { cmd: a.cmd, answers: a.answers, waiting: st.talk.length } : null;
-      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 9, create: st.create, members: st.members, tick: st.tick, choosing: st.choosing, due: from.due, log: from.log, data, left, asked, talk: a ? [] : st.talk }));
+      const won = st.won || undefined;
+      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 9, create: st.create, members: st.members, tick: st.tick, choosing: st.choosing, due: from.due, log: from.log, data, left, asked, talk: a ? [] : st.talk, won }));
     },
     restore(world, bytes) {
-      const s = JSON.parse(new TextDecoder().decode(bytes)) as { game: string; v: number; members: Eotb2State['members']; create: creation.Making | null; tick: number; due: number; log: string[]; data: string[]; left: Record<string, string>; talk: Talk[]; asked: { cmd: Eotb2Cmd; answers: number[] } | null; choosing?: boolean };
+      const s = JSON.parse(new TextDecoder().decode(bytes)) as { game: string; v: number; members: Eotb2State['members']; create: creation.Making | null; tick: number; due: number; log: string[]; data: string[]; left: Record<string, string>; talk: Talk[]; asked: { cmd: Eotb2Cmd; answers: number[] } | null; choosing?: boolean; won?: boolean };
       if (s.game !== 'eotb2' || s.v !== 9) throw new Error('not an EOB2 save of this version');
       const st = fresh(world);
       s.data.forEach((d, i) => st.g.d.set(unb64(d), KEPT[i]![0]));
@@ -570,6 +579,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       st.left = Object.fromEntries(Object.entries(s.left).map(([k, v]) => [k, unb64(v)]));
       st.members = s.members;
       st.choosing = !!s.choosing;
+      st.won = !!s.won;
       st.tick = s.tick;
       st.due = s.due;
       st.log = s.log;

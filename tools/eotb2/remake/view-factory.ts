@@ -10,6 +10,8 @@ import type { Facing } from '../../eotb/view-model.ts';
 import { paintBook } from './book-paint';
 import { paintCamp } from './camp-paint';
 import { paintParty } from './paint';
+import { playEnding } from '../finale.ts';
+import { EndingPlayer, parseEnding, type Colour, type EndingJson } from './ending-view.ts';
 import type { Eotb2State } from './engine';
 import type { Eotb2View } from './engine';
 import { drawCreation } from './create-render';
@@ -88,6 +90,28 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
     stream = ctx.audio!.stream(m, { tag: 'eob2 sound', leadMs: 60, chunk: 1024 });
     (globalThis as { __eotb2Sound?: Eotb2Mixer }).__eotb2Sound = m;      // the browser check looks here
   });
+  // the end of the game (`ending-view.ts`): from the moment the engine says it is won, this is the picture
+  let ending: EndingPlayer | null = null, endingAsked = false, ticks = 0;
+  /** when the last screen has had its key: the program returns to DOS, the remake to the shell's start (ours) */
+  const leave = () => globalThis.location?.assign(globalThis.location.pathname);
+  const startEnding = async (v: Eotb2View, set: WallSet) => {
+    const assets = parseEnding(await get<EndingJson>('ending.json'));
+    const faces = v.won!.faces.filter((f): f is number => f !== null).map(n => (to: Uint8Array, x: number, y: number) => {
+      const src = gfx.pages[n >= 0 ? 'CHARGENA' : 'OUTPORTS'], sx = n >= 0 ? (n % 10) * 32 : (-n - 1) * 32, sy = n >= 0 ? Math.floor(n / 10) * 32 : 0;
+      if (src) for (let j = 0; j < 32; j++) to.set(src.subarray((sy + j) * 320 + sx, (sy + j) * 320 + sx + 32), (y + j) * 320 + x);
+    });
+    const rows = playEnding(assets.data, i => v.won!.faces[i] !== null);
+    ending = new EndingPlayer(rows, assets, { font8: gfx.dats['FONT8.FNT']!, font6: gfx.dats['FONT6.FNT']!, faces }, set.palette as Colour[], {
+      use: name => mixer?.use(name),
+      request: n => { if (n) mixer?.request(n); else if (mixer) mixer.voices.length = 0; },   // sound 0 stops the music
+    });
+    (globalThis as { __eotb2Ending?: EndingPlayer }).__eotb2Ending = ending;   // the browser check looks here
+  };
+  const paintEnding = (p: EndingPlayer) => {
+    const out = { width: 320, height: 200, data: new Uint8ClampedArray(320 * 200 * 4) };
+    for (let i = 0; i < 64000; i++) out.data.set([...p.shown[p.screen[i]!]!, 255], i * 4);
+    paint(out, ctx.canvas.width / 320);
+  };
   return {
     render(view, frame) {
       const v = view as Eotb2View;
@@ -98,6 +122,16 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       const set = sets.get(v.wallSet);
       if (set === undefined) load(v.wallSet);
       if (!set) return;
+      if (v.won) {
+        if (!endingAsked) { endingAsked = true; ctx.canvas.style.cursor = ''; void startEnding(v, set).catch(e => ctx.setStatus(String(e))); }
+        if (!ending) return;
+        // at most a second's ticks at once, after a tab has been away
+        for (ticks = Math.min(18, ticks + (frame?.ticks ?? 1)); ticks > 0 && !ending.done; ticks--) ending.tick();
+        ticks = 0;
+        if (ending.done) ctx.setStatus('The end. A key or a click goes back to the start.');
+        paintEnding(ending);
+        return;
+      }
       if (v.slot && !slotBusy) { slotBusy = true; queueMicrotask(() => { void useSlot(v.slot!); }); }
       const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.held, v.page, v.panel, v.talk, v.camp, v.book, mouse, v.walls.join('')]);
       if (key === last) return;
@@ -183,10 +217,16 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
         ctx.canvas.style.cursor = 'none';
       } else if (e.touch) mouse = null;
       if (e.type !== 'down') return;
+      if (endingAsked) { if (ending?.done) leave(); return; }
       ctx.command({ kind: 'press', x: Math.floor(e.x / k), y: Math.floor(e.y / k), ...(e.button === 'right' ? { right: true } : {}) });
     },
     key(e) {                                                   // letters of a name, while the party is made
       if (e.type !== 'down') return false;
+      if (endingAsked) {
+        if (ending?.done && !e.repeat) leave();
+        else if (e.code === 'Escape') ending?.skip();             // ours: the program's ending cannot be skipped
+        return true;
+      }
       if (!making && (e.code === 'Escape' || e.code === 'Backspace')) { ctx.command({ kind: 'name-key', key: e.code }); return true; }
       // the two front members strike with their main hand
       if (!making && (e.code === 'KeyF' || e.code === 'KeyG')) { ctx.command({ kind: 'use', member: e.code === 'KeyF' ? 0 : 1, hand: 0 }); return true; }

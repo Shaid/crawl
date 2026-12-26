@@ -14,6 +14,10 @@ import type { SoundEntry } from '../../eotb/remake/sound.ts';
 import { soundSet, subLevels } from './level.ts';
 import type { SoundIndex2 } from './sound.ts';
 
+const FINALE = ['FINALE1', 'FINALE2'];
+/** sound 1 of each is a loop, played for as long as its part of the ending lasts */
+const MUSIC_SECONDS = 180;
+
 export function renderSets(dataDir: string, outDir: string): { sets: number; clips: number } {
   const read = (n: string) => new Uint8Array(readFileSync(join(dataDir, n)));
   const exe = read('START.EXE'), names = new Set<string>();
@@ -22,6 +26,8 @@ export function renderSets(dataDir: string, outDir: string): { sets: number; cli
     const bytes = new Uint8Array(Buffer.from(l.inf, 'base64'));
     subLevels(bytes).forEach((_, sub) => names.add(soundSet(bytes, sub)));
   }
+  // the two sets of the end of the game, whose music is longer than any dungeon sound
+  for (const n of FINALE) names.add(n);
   mkdirSync(outDir, { recursive: true });
   const sets: SoundIndex2['sets'] = {}, written = new Set<string>();
   for (const name of names) {
@@ -32,7 +38,7 @@ export function renderSets(dataDir: string, outDir: string): { sets: number; cli
       if (program >= EOB2_ADL.silent) continue;
       let e = done.get(program);
       if (!e) {
-        const r = renderSound(exe, data, program, EOB2_ADL);
+        const r = renderSound(exe, data, program, EOB2_ADL, FINALE.includes(name) && n === 1 ? MUSIC_SECONDS : undefined);
         const wav = r.samples.length ? wavBytes(r.samples, CLIP_RATE) : null;
         const file = wav ? `${createHash('sha256').update(wav).digest('hex').slice(0, 16)}.wav` : null;
         if (file && !written.has(file)) { writeFileSync(join(outDir, file), wav!); written.add(file); }

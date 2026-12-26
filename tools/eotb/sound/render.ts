@@ -15,7 +15,7 @@ import type { SoundEntry, SoundIndex } from '../remake/sound.ts';
 export const CLIP_RATE = Math.round(RATE / 2);
 const LONGEST = 12, QUIET = 0.15;
 
-export function renderSound(exe: Uint8Array, data: Uint8Array, program: number, profile: AdlProfile = EOB1_ADL): { samples: Float32Array; channels: Record<number, number>; top: number; priority: number; level: number } {
+export function renderSound(exe: Uint8Array, data: Uint8Array, program: number, profile: AdlProfile = EOB1_ADL, longest = LONGEST): { samples: Float32Array; channels: Record<number, number>; top: number; priority: number; level: number } {
   const chip = new Opl2();
   let reg = 0;
   const driver = new AdlDriver(driverImage(exe, data, profile), (port, v) => { if (port === 0x388) reg = v; else chip.write(reg, v); }, profile);
@@ -24,7 +24,7 @@ export function renderSound(exe: Uint8Array, data: Uint8Array, program: number, 
   driver.play(program);
   const out: number[] = [], channels: Record<number, number> = {};
   let due = 0, quiet = 0, pair = 0, odd = false;
-  while (out.length < LONGEST * CLIP_RATE && !(quiet > QUIET * CLIP_RATE && !driver.busy)) {
+  while (out.length < longest * CLIP_RATE && !(quiet > QUIET * CLIP_RATE && !driver.busy)) {
     driver.interrupt();
     for (let c = 0; c < 10; c++) {
       const at = driver.m[driver.channelTable + 2 * c]! | driver.m[driver.channelTable + 2 * c + 1]! << 8;

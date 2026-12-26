@@ -6,6 +6,7 @@
  *   npx tsx tools/eotb2/remake/extract.ts [dataDir] [outDir]
  */
 import { createTables } from './create-render.ts';
+import { readEnding } from './ending-data.ts';
 import { farReader } from './exe.ts';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -74,6 +75,15 @@ export function extract(dataDir: string, outDir: string): { levels: number; wall
   }));
   writeFileSync(join(outDir, 'levels.json'), JSON.stringify({ levels }));
   writeFileSync(join(outDir, 'screen.json'), JSON.stringify({ playfield: b64(unpack(read('PLAYFLD.CPS'))), create: createTables(farReader(read('START.EXE'))) }));
+  // the end of the game: its script, tables and texts, its pictures and palettes
+  const data = readEnding(read('START.EXE'));
+  writeFileSync(join(outDir, 'ending.json'), JSON.stringify({
+    data,
+    pictures: Object.fromEntries(data.pictures.map(n => [n, b64(unpack(read(`${n}.CPS`)).subarray(0, 64000))])),
+    palettes: Array.from({ length: 8 }, (_, i) => b64(read(`FINALE_${i}.PAL`))),
+    // a picture that carries its own colours brings them in as it is loaded
+    own: Object.fromEntries(data.pictures.map(n => [n, read(`${n}.CPS`)] as const).filter(([, f]) => f[8] === 0 && f[9] === 3).map(([n, f]) => [n, b64(f.subarray(10, 778))])),
+  }));
   return { levels: LEVELS, wallSets: sets.size };
 }
 

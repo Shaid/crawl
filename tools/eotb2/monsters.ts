@@ -389,8 +389,8 @@ export function addMonster(g: Game2, e: MonsterEntry, run: Run): void {
 // ------------------------------------------------------------------ what a level's script does with monsters
 /**
  * 0x1AAC1: the monster is dead, what it carries falls (the first thing one time in ten), the party learns from it
- * (`reward`), and its record leaves the map. The program's end of the game on the last level (a type with flag 4) is
- * not here.
+ * (`reward`), and its record leaves the map. On level 16, sub-level 1, a type with flag 4 does not leave (0x1AB8F):
+ * a monster of the first type rises again as the next one, any other ends the game (`../finale.ts`).
  */
 export function removeMonster(g: Game2, m: number, run: Run, reward?: (experience: number) => void): void {
   g.w16(m + 0xe, 0xffff);
@@ -400,6 +400,16 @@ export function removeMonster(g: Game2, m: number, run: Run, reward?: (experienc
   if (g.u16(m + 0x12) && g.roll(1, 10, 0) === 1) drop(g.u16(m + 0x12));
   if (g.u16(m + 0x14)) drop(g.u16(m + 0x14));
   reward?.(g.u16(typeOf(g, m) + 0x1a));
+  if (g.u16(B.level) === 16 && g.u16(B.sub) === 1 && typeFlags(g, m) & 4) {
+    if (g.u8(m)) { g.call('game.won'); return; }
+    g.w16(m + 0xe, 0x96);                                        // 150 hit points, the next type, a phase further
+    g.w8(m + 0x18, 0);
+    g.w8(m + 0x19, 0xff);
+    g.w8(m + 7, g.u8(m + 7) + 1);
+    g.w8(m, g.u8(m) + 1);
+    g.call('monster.reborn', m);
+    return;
+  }
   relocate(g, m, 0, -1, run);
   if (g.s8(m + 8) === 8) alarm(g);
 }
