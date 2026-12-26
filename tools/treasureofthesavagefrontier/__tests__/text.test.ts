@@ -4,7 +4,7 @@ import { newVmState } from '../../gatewaytothesavagefrontier/vm.ts';
 import { flagsOf, marked, newRunner, penColour, PEN_MARK, pump, type RunnerHost } from '../remake/script.ts';
 import vectors from '../vectors/text.json';
 
-const host: RunnerHost = { block: () => undefined, loadMap: () => {}, entered: () => {}, move: () => {}, sync: () => {}, note: () => {} };
+const host: RunnerHost = { monsters: { cha: () => undefined, itm: () => undefined, spc: () => undefined }, block: () => undefined, loadMap: () => {}, entered: () => {}, move: () => {}, sync: () => {}, note: () => {} };
 
 describe('script text and waits', () => {
   it('takes a mark where the game does, with its colour', () => {

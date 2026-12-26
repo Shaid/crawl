@@ -19,6 +19,7 @@ import { newGlobals, scriptRead, scriptReadString, type ScriptMemory } from '../
 import { CHECKED, treasureVm } from '../vm.ts';
 import { TSF_COMMANDS } from '../commands.ts';
 import { standInParty, type Character } from './party.ts';
+import { addMonsters, type Loaded, type MonsterFiles } from '../monsters.ts';
 
 export type Phase = 'entry' | 'step' | 'look' | 'move';
 /** a menu keeps the address of its command, so that its choices can be read again after a load */
@@ -40,11 +41,29 @@ export interface Runner {
   seed: number;
   /** the colour number the last mark in the text left (10 in a new game, 0x4D816) */
   pen: number;
-  /** monsters are loaded: the next encounter is a fight */
-  monsters: boolean;
+  /** the other side of the next fight, and the commands that made it (for saves) */
+  monsters: Loaded;
+  loads: Load[];
+}
+
+/** what command 0x0B was given, with the two values it reads besides */
+export type Load = [id: number, count: number, picture: number, difficulty: number, state: number];
+
+/** the difficulty that leaves hit points as stored; where the game keeps its own is not traced */
+const DIFFICULTY = 2;
+
+export function loadMonsters(r: Runner, files: MonsterFiles, load: Load): void {
+  addMonsters(r.monsters, files, ...load);
+  r.loads.push(load);
+}
+
+export function clearMonsters(r: Runner): void {
+  r.monsters = { list: [], pictures: [] };
+  r.loads = [];
 }
 
 export interface RunnerHost {
+  monsters: MonsterFiles;
   /** the stored bytes of a script block */
   block(id: number): Uint8Array | undefined;
   loadMap(id: number): void;
@@ -68,7 +87,7 @@ export function newRunner(seed: number, party: readonly Character[] = []): Runne
   };
   const engine = new Uint16Array(0x400);
   engine[0x33e] = members.length;
-  return { block: 0, mem, engine, members, vm: null, queue: [], wait: null, lines: [], unread: false, picture: null, seed, pen: 10, monsters: false };
+  return { block: 0, mem, engine, members, vm: null, queue: [], wait: null, lines: [], unread: false, picture: null, seed, pen: 10, monsters: { list: [], pictures: [] }, loads: [] };
 }
 
 export function loadBlock(r: Runner, host: RunnerHost, id: number): boolean {
@@ -266,17 +285,22 @@ function command(r: Runner, host: RunnerHost): boolean {
       vm.stopped = true;
       return false;
     case 'addMonsters':
-      r.monsters = true;
+      // script word 0x44 puts the monsters out of action as they come in
+      loadMonsters(r, host.monsters, [value(r, ops[0]) & 0xff, value(r, ops[1]) & 0xff, value(r, ops[2]) & 0xff, DIFFICULTY, r.mem.words[0x44]]);
       return true;
     case 'clearMonsters':
-      r.monsters = false;
+      clearMonsters(r);
       return true;
     case 'encounter':
       // a fight ends by comparing its outcome with 0; the remake has none, so it is not won
-      if (r.monsters) vm.flags = flagsOf(1, 0);
-      host.note(r.monsters ? 'No fights in the remake yet: this one counts as not won.'
+      if (r.monsters.list.length) vm.flags = flagsOf(1, 0);
+      host.note(r.monsters.list.length ? 'No fights in the remake yet: this one counts as not won.'
         : 'A vault, temple or treasure screen belongs here; passed over.');
-      r.monsters = false;
+      clearMonsters(r);
+      return true;
+    case 'shop':
+      clearMonsters(r);
+      host.note(PASSED.shop);
       return true;
     default:
       if (PASSED[name]) host.note(PASSED[name]);

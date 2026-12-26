@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dataHunk, exportEngineData, PALETTE_AT } from '../amiga/export-engine.ts';
-import { makeTreasureEngine, START, type Cmd, type TreasureData } from '../remake/engine.ts';
+import { fromBase64, makeTreasureEngine, START, type Cmd, type TreasureData } from '../remake/engine.ts';
+import { clearMonsters, loadMonsters } from '../remake/script.ts';
 import { renderView } from '../remake/view-factory.ts';
 import paletteVectors from '../vectors/palette.json';
 
@@ -72,5 +73,16 @@ describe.skipIf(!existsSync(join(dir, 'Treasure')))('treasures walking', () => {
     engine.step(s, [{ kind: 'move', dir: 'forward' }]);
     for (let i = 0; i < 20 && s.run.wait; i++) engine.step(s, [s.run.wait.kind === 'menu' ? { kind: 'choose', n: 0 } : { kind: 'key' }]);
     expect([s.run.mem.words[0x17], s.run.mem.words[0x18]]).toEqual([START.x, START.y]);
+  });
+
+  it('loads the monsters a script names, keeps them through a save and forgets them after the fight', () => {
+    const engine = makeTreasureEngine(data);
+    const s = engine.newGame(data, 1);
+    const kinds = Object.keys(data.monsters!.cha).map(Number);
+    loadMonsters(s.run, { cha: (id) => fromBase64(data.monsters!.cha[id]), itm: () => undefined, spc: () => undefined }, [kinds[0], 3, 1, 2, 0]);
+    expect(s.run.monsters.list.length).toBe(3);
+    expect(engine.restore(data, engine.save(s)).run.monsters.list.map((m) => m.record.length)).toEqual([0x1b2, 0x1b2, 0x1b2]);
+    clearMonsters(s.run);
+    expect(engine.restore(data, engine.save(s)).run.monsters.list).toEqual([]);
   });
 });

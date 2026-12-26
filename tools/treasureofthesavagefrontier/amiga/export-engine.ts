@@ -112,9 +112,13 @@ export function exportEngineData(dataDir: string, outDir: string): void {
     }
   }
 
+  // the monster files: stored characters, their items and their effects, by number
+  const records = (name: string) => Object.fromEntries([...glibById(resolve(dataDir, `diskb/${name}.glb`))].map(([id, block]) => [id, b64(block)]));
+  const monsters = { cha: records('moncha'), itm: records('monitm'), spc: records('monspc') };
+
   const sets = Object.fromEntries(Object.entries(TREASURE_EXE_WALLSETS).filter(([id]) => maps[Number(id)]));
   mkdirSync(outDir, { recursive: true });
-  writeFileSync(resolve(outDir, 'engine.json'), JSON.stringify({ palette, colourTable, maps, walls, tiles, skies, sets, colours, scripts, pictures, party: savedParty(dataDir) }));
+  writeFileSync(resolve(outDir, 'engine.json'), JSON.stringify({ palette, colourTable, maps, walls, tiles, skies, sets, colours, scripts, pictures, party: savedParty(dataDir), monsters }));
   console.log(`tsf: ${Object.keys(maps).length} maps, ${Object.keys(walls).length} wall sets, ${Object.keys(tiles).length} tile blocks, ${skies.length} sky images`);
 }
 

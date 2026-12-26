@@ -14,7 +14,8 @@ import { squareAt, type Facing } from '../../gatewaytothesavagefrontier/view.ts'
 import { scriptWrite } from '../script-mem.ts';
 import { forward, sideAt, turn } from '../rules.ts';
 import { wallAtTreasures } from '../view.ts';
-import { flagsOf, loadBlock, menuAt, newRunner, pump, type Runner, type RunnerHost } from './script.ts';
+import { flagsOf, loadBlock, loadMonsters, menuAt, newRunner, pump, type Load, type Runner, type RunnerHost } from './script.ts';
+import type { MonsterFiles } from '../monsters.ts';
 import { standInParty, type Character } from './party.ts';
 import { nameOf } from '../../gatewaytothesavagefrontier/remake/party.ts';
 
@@ -36,6 +37,8 @@ export interface TreasureData {
   pictures: Record<string, { width: number; height: number; pixels: string; palette?: number[][] }>;
   /** the user's saved characters; empty without a save */
   party?: { record: string; items: string[]; effects: string[] }[];
+  /** MonCha, MonItm and MonSpc by number */
+  monsters?: { cha: Record<string, string>; itm: Record<string, string>; spc: Record<string, string> };
 }
 
 export const fromBase64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -68,6 +71,14 @@ export interface View {
 
 export const mapIds = (data: TreasureData | null) => Object.keys(data?.maps ?? {}).map(Number).sort((a, b) => a - b);
 
+function monsterFiles(data: TreasureData | null): MonsterFiles {
+  const of = (kind: 'cha' | 'itm' | 'spc') => (id: number) => {
+    const s = data?.monsters?.[kind][id];
+    return s === undefined ? undefined : fromBase64(s);
+  };
+  return { cha: of('cha'), itm: of('itm'), spc: of('spc') };
+}
+
 const partyOf = (data: TreasureData | null): Character[] => (data?.party ?? [])
   .map((c) => ({ record: fromBase64(c.record), items: c.items.map(fromBase64), effects: c.effects.map(fromBase64) }));
 
@@ -85,6 +96,7 @@ function host(s: State, events: Ev[]): RunnerHost {
   };
   const g = s.run.mem.globals;
   return {
+    monsters: monsterFiles(s.data),
     block: (id) => (s.data?.scripts[id] === undefined ? undefined : fromBase64(s.data.scripts[id])),
     loadMap: (id) => { if (!loadMap(s, id)) note(`Map ${id} is not one the remake can draw.`); },
     note,
@@ -218,7 +230,7 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
         m.record.forEach((v, i) => { if (v !== from[i]) members.push([k, i, v]); });
       });
       return new TextEncoder().encode(JSON.stringify({
-        version: 3, members, pen: run.pen, monsters: run.monsters, map: s.map, x: s.x, y: s.y, facing: s.facing, block: run.block, changed, words, vm,
+        version: 3, members, pen: run.pen, loads: run.loads, map: s.map, x: s.x, y: s.y, facing: s.facing, block: run.block, changed, words, vm,
         queue: run.queue, wait: run.wait, picture: run.picture, seed: run.seed,
       }));
     },
@@ -235,7 +247,7 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
       }
       for (const [k, i, v] of j.members ?? []) if (run.members[k]) run.members[k].record[i] = v;
       run.pen = j.pen ?? run.pen;
-      run.monsters = !!j.monsters;
+      for (const load of (j.loads ?? []) as Load[]) loadMonsters(run, monsterFiles(world), load);
       for (const [i, v] of j.changed) run.mem.script[i] = v;
       for (const [i, v] of j.words) run.mem.words[i] = v;
       if (j.vm) run.vm = { ...newVmState(j.vm.pc), stack: j.vm.stack, flags: j.vm.flags };
@@ -251,6 +263,7 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
         { area: 'script computing commands', grade: 'harness' },
         { area: 'script text, pictures, horizontal menu, map and block loading', grade: 'code' },
         { area: 'script waits, yes/no question, colour marks', grade: 'harness' },
+        { area: 'monster loading (0x0B, 0x1C)', grade: 'harness', note: 'the difficulty is assumed to be the middle one' },
         { area: 'fights', grade: 'open', note: 'counted as not won' },
         { area: 'treasure, shops, temple, damage, companions, experience', grade: 'stub', note: 'passed over' },
         { area: 'typed answers', grade: 'open', note: 'the script stops there' },

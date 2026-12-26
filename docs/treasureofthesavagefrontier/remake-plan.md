@@ -312,6 +312,33 @@ Order for a first fight: `recalculate` (port), monster loading with MonCha,
 battlefield, combat and attacks, the two sides' turns, the aftermath (word
 0x7EC7). Spells and effects can follow.
 
+## Round 9 (2026-12-26): the first two steps towards a fight
+
+- **recalculate** (0x24700; `items.ts`; confirmed, `oracle/items.py`, 900
+  made-up cases, all equal; the saved characters are left unchanged). A port
+  beside Gateway's: it sums seven armour parts by the item's slot (not five),
+  gives slots 4, 7 and 8 without protection a zero-base entry, gives no
+  dexterity armour when byte +0x74 is 0, doubles or halves movement for effects
+  0x27, 0x2A and 0xCE, keeps +0x19F at or above +0x125 and renumbers item types
+  0x69 and 0x6A to 0x0C and 0x12. Nothing calls it yet.
+- **Monsters** (confirmed, `oracle/monsters.py`: 60 records, 120 items, 80
+  whole commands with 2,202 monsters). The stored layouts, the record converter
+  and the effects are Gateway's; the item converter carries no name; the command
+  0x0B adds: +0x147 is the place of the monsters' picture, from 9 (at most four
+  pictures, then nothing loads), script word 0x44 brings monsters in out of
+  action, and a size byte (+0xDE) over 4 is cut to 4. Difficulty 5 or more, or
+  2, leaves hit points as stored; where the program keeps it is not traced (the
+  remake uses 2).
+- **In the engine:** 0x0B loads from the user's files, 0x1C, a shop and an
+  encounter forget them; saves keep the commands, not the records. The fight is
+  still counted as not won.
+
+**Estimate to a first fight:** more than five rounds. About eight: battlefield;
+combat and attacks; computer turns; player turns with aiming and weapons; the
+aftermath and treasure; the fight screen; wiring and play. Spells, effects and
+turning are about three more. This assumes the shape matches above turn into
+passing oracles about as these two did; spells (38 of 192 globals) may not.
+
 ## Decision
 
 1. **Own modules** for script memory and for whatever reads or writes named
