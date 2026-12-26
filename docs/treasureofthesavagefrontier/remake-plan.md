@@ -131,8 +131,9 @@ walking and turning, the 3D view, save and load.
   0x2E and 0x31 read unmapped memory in the harness.
 - **Static walk** (`census.ts`): 30 blocks from their five entry points, 20,588
   commands reached, none unknown. 13,277 are checked commands and 7,311 are
-  not: mostly text (0x11 1,091, 0x12 1,862), party strength 0x1D (1,016),
-  monsters 0x0B (601), surprise 0x23 (479), pictures 0x0E (450).
+  not: mostly text (0x11 1,091, 0x12 1,862), wait for Return 0x1D (1,016),
+  monsters 0x0B (601), clear-and-stop 0x23 (479), pictures 0x0E (450).
+  (Corrected in place in round 8: this read 'party strength' and 'surprise'.)
 - **The engine still runs no script.** Whether a protection question lies on
   the start block's way in was not examined.
 
@@ -172,7 +173,8 @@ script (Gateway's order; not re-traced here).
 
 - **Commands** (confirmed, `oracle/text.py`, the handlers run by the
   dispatcher): 0x1D waits for Return (0x30F78); 0x22 asks yes or no (0x30E80)
-  and stores `Y` or `N` in script word 0x59; 0x23 clears the text window,
+  and sets the flags by comparing the answer with `Y` (corrected in round 8:
+  0x1BD74 is the comparison, not a write, so nothing is stored); 0x23 clears the text window,
   redraws and stops. There is no handler for 0x1E, 0x1F, 0x29. The operand
   counts the handlers load agree with `goldbox-ecl-exe.ts` (0x25-0x27, 0x2B,
   0x31 are lists whose last first operand counts the rest).
@@ -196,6 +198,119 @@ script (Gateway's order; not re-traced here).
   and hit points, green script text, a picture with a yes/no question.
 - **Not done:** the game's frame and font; a way off block 16 (a search of
   3,800 states from the start reached no other block; it was not exhausted).
+
+## Round 8 (2026-12-26): the commands by their handlers, and the way on
+
+Every command the static walk reaches, from its handler (`commands.ts`; H ran
+in a harness, C read from the listing):
+
+| No. | Handler | Command | Operands | What it does | Grade |
+|---|---|---|---|---|---|
+| 00 | 0x27B40 | stop | 0 | end the script | H |
+| 01 | 0x27BBA | goto | 1 | jump | H |
+| 02 | 0x27BD6 | gosub | 1 | call | H |
+| 03 | 0x27BEA | compare | 2 | set the six flags from two numbers or texts | H |
+| 04 | 0x27CA2 | add | 3 | third = first + second | H |
+| 05 | 0x27CA2 | subtract | 3 | third = second - first | H |
+| 06 | 0x27CA2 | divide | 3 | third = first / second | H |
+| 07 | 0x27CA2 | multiply | 3 | third = first * second | H |
+| 08 | 0x27D6C | random | 2 | second = 0..first | H |
+| 09 | 0x27DBC | store | 2 | write a number or text | H |
+| 0A | 0x27E08 | pickMember | 1 | make a member current | H |
+| 0B | 0x27FA6 | addMonsters | 3 | load monsters for a fight | C |
+| 0C | 0x27E9E | showEncounter | 4 | set the distance and picture of an encounter | C |
+| 0D | 0x27F62 | approach | 0 | one square closer, redraw | C |
+| 0E | 0x28374 | picture | 1 | show a picture (0xFF: the view) | C |
+| 0F | 0x28472 | inputNumber | 2 | typed number to an address | C |
+| 10 | 0x284C4 | inputString | 2 | typed text to an address | C |
+| 11 | 0x2853E | print | 1 | add to the text window | C |
+| 12 | 0x2853E | printPage | 1 | clear the text window and print | C |
+| 13 | 0x285E6 | return | 0 | return from a call | H |
+| 14 | 0x28624 | compareBoth | 4 | flags from two pairs | H |
+| 16 | 0x28692 | ifEqual | 0 | skip the next command unless the flag is set | H |
+| 17 | 0x28692 | ifNotEqual | 0 | as above | H |
+| 18 | 0x28692 | ifLess | 0 | as above | H |
+| 19 | 0x28692 | ifGreater | 0 | as above | H |
+| 1A | 0x28692 | ifAtMost | 0 | as above | H |
+| 1B | 0x28692 | ifAtLeast | 0 | as above | H |
+| 1C | 0x290F0 | clearMonsters | 0 | forget the loaded monsters and the things on the ground | C |
+| 1D | 0x2947A | waitReturn | 0 | wait for Return | H |
+| 20 | 0x28708 | loadScript | 1 | load another script block | C |
+| 21 | 0x28A4C | loadMap | 2 | load a map and its walls | C |
+| 22 | 0x29488 | askYesNo | 0 | yes or no; the flags compare the answer with Y | H |
+| 23 | 0x29F1E | clearAndStop | 0 | clear the text window, redraw, end | H |
+| 24 | 0x290F8 | encounter | 0 | with monsters: fight, treasure screen, flags compare the outcome with 0; without: vault (word 0x31), temple (word 0x14) or treasure screen | H (the fight branch), C |
+| 25 | 0x29204 | onGoto | 2 + n | jump by index | H |
+| 26 | 0x29204 | onGosub | 2 + n | call by index | H |
+| 27 | 0x2928A | treasure | 4 + n | three money amounts, then n item blocks | C |
+| 28 | 0x293F8 | rob | 3 | take a share of money and, by chance, items | C |
+| 2A | 0x28D18 | readIndexed | 3 | third = value at first + second | H |
+| 2B | 0x28F74 | menu | 2 + n | horizontal menu; chosen number to an address | C |
+| 2C | 0x29F3E | delay | 1 | wait a while | C |
+| 2D | 0x29B5A | engine | 1 | 1: redraw; 2: routine 0x1BE54 | C |
+| 2E | 0x295B8 | damage | 5 | harm members | C |
+| 2F | 0x28C9A | and | 3 | third = first AND second, flags | H |
+| 30 | 0x28C9A | or | 3 | third = first OR second, flags | H |
+| 31 | 0x28F74 | menu2 | 2 + n | the same handler as 0x2B | C |
+| 32 | 0x294FA | findItem | 4 | does a member carry an item | H |
+| 33 | 0x298E2 | newLine | 0 | next text line | C |
+| 34 | 0x298A0 | passTime | 2 | advance the clock | C |
+| 35 | 0x28DCC | writeIndexed | 3 | write at second + third | H |
+| 36 | 0x299F6 | addCompanion | 2 | a companion joins | C |
+| 37 | 0x2997E | findCompanion | 2 | place of the companion of a given name (0xFF: none) | C |
+| 38 | 0x29B98 | program | 1 | 0: exit menu; 2: end of game; 3, 4: camp screens; 5: drop a member; 9: sheet, stop | C |
+| 39 | 0x29948 | askMember | 1 | the player picks a member | C |
+| 3A | 0x295AE | pause | 0 | wait by the game speed | C |
+| 3B | 0x29A4E | findSpell | 3 | who has a spell memorised | H |
+| 3C | 0x29F70 | shop | 1 | a shop with that item block; 0x63: vault, 0x62: temple | C |
+| 3D | 0x29908 | repaint | 0 | redraw the party panel and picture | C |
+| 3E | 0x29C6E | dropMember | 0 | the current member leaves | C |
+| 3F | 0x29C8E | findEffect | 1 | does the current member carry an effect | H |
+| 40 | 0x29CE2 | destroyItems | 4 | remove matching items | H |
+| 41 | 0x29D80 | awardExperience | 2 | experience to able members, by their number of classes | C |
+| 42 | 0x28B78 | loadArea | 4 | load a map and three wall sets | C |
+| 43 | 0x294FA | findItem | 4 | the same handler as 0x32 | C |
+
+- **Fight outcome** (confirmed, `oracle/text.py`): after a fight the treasure
+  screen runs and the flags compare program word 0x7EC7 with 0; scripts test
+  them at once. Vault, temple and treasure screens leave the flags alone.
+- **Square stepped from** (code, 0x2A69C): before moving, the forward key
+  stores the position in script words 0x17 and 0x18, and scripts put the party
+  back from them. The remake now does (it had sent the party to the corner).
+- **The way out of the start block** (code): it loads two other blocks. A walk
+  toward one of them crosses encounters that put the party back when the fight
+  is not won, and a walking search found no way round; the other opens only
+  after that one. No typed answer, treasure or other command is involved. So
+  **leaving needs fights**. The remake counts a fight as not won and says so.
+
+### What fights need, beside Gateway's modules
+
+Gateway's routines matched by shape in this program (`oracle/match.py`);
+"globals" counts the data offsets those routines use and how many already pair
+with one offset here. A match is not a passed oracle.
+
+| Gateway oracle (module) | Routines | Same shape | 90 % | 70 % | Weak | Globals paired |
+|---|---|---|---|---|---|---|
+| addmonsters, monsters (`monsters.ts`) | 14 | 8 | 4 | 1 | 1 | 22 of 25 |
+| battlefield | 15 | 9 | 3 | 2 | 1 | 62 of 65 |
+| combat | 37 | 28 | 2 | 3 | 4 | 36 of 42 |
+| attacks | 2 | 2 | 0 | 0 | 0 | 7 of 9 |
+| ai (`turns.ts`, `sight.ts`) | 56 | 41 | 6 | 3 | 6 | 48 of 51 |
+| player | 13 | 10 | 2 | 0 | 1 | 21 of 22 |
+| choice, weapon | 19 | 11 | 4 | 3 | 1 | 49 of 51 |
+| aim | 16 | 13 | 3 | 0 | 0 | 44 of 45 |
+| missile | 8 | 6 | 1 | 0 | 1 | 7 of 7 |
+| moments, effects, effects2 | 4 | 0 | 0 | 4 | 0 | 4 of 4 |
+| spells | 22 | 14 | 4 | 3 | 1 | 38 of 192 |
+| turning | 3 | 2 | 1 | 0 | 0 | 3 of 3 |
+| after | 14 | 8 | 3 | 3 | 0 | 31 of 39 |
+| itemuse | 10 | 5 | 2 | 2 | 1 | 24 of 28 |
+| scripthurt | 6 | 5 | 0 | 1 | 0 | 16 of 168 |
+| money | 34 | 20 | 3 | 4 | 7 | 23 of 26 |
+
+Order for a first fight: `recalculate` (port), monster loading with MonCha,
+battlefield, combat and attacks, the two sides' turns, the aftermath (word
+0x7EC7). Spells and effects can follow.
 
 ## Decision
 

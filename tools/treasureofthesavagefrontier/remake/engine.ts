@@ -14,7 +14,7 @@ import { squareAt, type Facing } from '../../gatewaytothesavagefrontier/view.ts'
 import { scriptWrite } from '../script-mem.ts';
 import { forward, sideAt, turn } from '../rules.ts';
 import { wallAtTreasures } from '../view.ts';
-import { loadBlock, menuAt, newRunner, pump, type Runner, type RunnerHost } from './script.ts';
+import { flagsOf, loadBlock, menuAt, newRunner, pump, type Runner, type RunnerHost } from './script.ts';
 import { standInParty, type Character } from './party.ts';
 import { nameOf } from '../../gatewaytothesavagefrontier/remake/party.ts';
 
@@ -102,6 +102,9 @@ function host(s: State, events: Ev[]): RunnerHost {
       const words = s.run.mem.words;
       const side = sideAt(map, s.x, s.y, s.facing);
       const step = { map, x: s.x, y: s.y, facing: s.facing, blocked: words[3], search: words[0x19], clock: Array.from(words.subarray(5, 12)) };
+      // where the party stood, for scripts that put it back (the forward key, 0x2A69C)
+      words[0x17] = s.x;
+      words[0x18] = s.y;
       const moved = forward(step) === 'moved';
       words[3] = step.blocked;
       words.set(step.clock, 5);
@@ -159,7 +162,7 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
             scriptWrite(run.mem, menu.to, c.n);
           } else if (wait.kind === 'ask') {
             if (c.kind !== 'choose' || (c.n !== 0 && c.n !== 1)) continue;
-            scriptWrite(run.mem, 0x59, c.n ? 0x4e : 0x59);
+            if (run.vm) run.vm.flags = flagsOf(c.n ? 0x4e : 0x59, 0x59);
           } else if (c.kind !== 'key') continue;
           run.wait = null;
           run.unread = false;
@@ -215,7 +218,7 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
         m.record.forEach((v, i) => { if (v !== from[i]) members.push([k, i, v]); });
       });
       return new TextEncoder().encode(JSON.stringify({
-        version: 3, members, pen: run.pen, map: s.map, x: s.x, y: s.y, facing: s.facing, block: run.block, changed, words, vm,
+        version: 3, members, pen: run.pen, monsters: run.monsters, map: s.map, x: s.x, y: s.y, facing: s.facing, block: run.block, changed, words, vm,
         queue: run.queue, wait: run.wait, picture: run.picture, seed: run.seed,
       }));
     },
@@ -232,6 +235,7 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
       }
       for (const [k, i, v] of j.members ?? []) if (run.members[k]) run.members[k].record[i] = v;
       run.pen = j.pen ?? run.pen;
+      run.monsters = !!j.monsters;
       for (const [i, v] of j.changed) run.mem.script[i] = v;
       for (const [i, v] of j.words) run.mem.words[i] = v;
       if (j.vm) run.vm = { ...newVmState(j.vm.pc), stack: j.vm.stack, flags: j.vm.flags };
@@ -247,7 +251,8 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
         { area: 'script computing commands', grade: 'harness' },
         { area: 'script text, pictures, horizontal menu, map and block loading', grade: 'code' },
         { area: 'script waits, yes/no question, colour marks', grade: 'harness' },
-        { area: 'encounters, fights, treasure, damage, companions', grade: 'stub', note: 'passed over' },
+        { area: 'fights', grade: 'open', note: 'counted as not won' },
+        { area: 'treasure, shops, temple, damage, companions, experience', grade: 'stub', note: 'passed over' },
         { area: 'typed answers', grade: 'open', note: 'the script stops there' },
         { area: 'locked doors', grade: 'open' },
         { area: 'the saved party', grade: 'code', note: 'read from the saved game at extraction; stand-ins without one' },

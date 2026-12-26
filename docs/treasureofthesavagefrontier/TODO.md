@@ -11,7 +11,7 @@ Single status surface for this game (Amiga only). See
 | tsf-full-catalog | open | Every file is catalogued and every image decoded; still open: record field layouts (MonCha/item/spc), the colours of images without a palette block, `SLBR` libraries, `ITEMS.DAT` | data-structure.md "File catalog" | 2026-12-25 game-re |
 | tsf-remake-carry-over | open | Most of Gateway's oracles still give no verdict on Treasures; each needs its globals mapped before a module can be shared | remake-plan.md "What carries over" | 2026-12-26 game-re |
 | tsf-remake-recalculate | open | Port the derived character values (0x24700) before anything changes items: Gateway's routine differs, mostly THAC0 | remake-plan.md "Round 7" | 2026-12-26 game-re |
-| tsf-remake-encounters | open | Encounters, fights, treasure, companions and damage are passed over; the wilderness is not drawn; no way off the start block found in play | remake-plan.md "Round 7" | 2026-12-26 game-re |
-| tsf-remake-script-commands | open | Commands without a checked port: 0x0D (handler differs from Gateway's), 0x2E damage, 0x31 menu (both failed in the harness), and everything that reaches outside the machine | remake-plan.md "Round 5" | 2026-12-26 game-re |
+| tsf-remake-encounters | open | Fights are not ported (needed to leave the start block); treasure, shops, temple, companions, experience and damage are passed over | remake-plan.md "Round 8" | 2026-12-26 game-re |
+| tsf-remake-script-commands | open | Commands graded C are unharnessed; 0x43 is not wired to the checked 0x32; the vertical menu 0x15 is unread (not reached) | remake-plan.md "Round 8" | 2026-12-26 game-re |
 | tsf-remake-screen | open | The game's own frame, font and party panel | remake-plan.md "Round 7" | 2026-12-26 game-re |
 | tsf-doors | open | The forward step offers nothing at a locked door; find where the game bashes or picks, and the composer's overhead map and backdrop switch | remake-plan.md "Round 2" | 2026-12-26 game-re |

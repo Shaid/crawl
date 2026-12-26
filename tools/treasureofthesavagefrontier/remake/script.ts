@@ -8,6 +8,7 @@
  * The computing commands are the checked machine (`../vm.ts`). Text, pictures,
  * the horizontal menu, block loading and map loading are this file's own
  * (code grade: operand counts from the executable's table, goldbox-ecl-exe.ts).
+ * Command numbers and names are this program's own (../commands.ts).
  * Everything else takes its operands, so that the script stays in step, and is
  * passed over (`PASSED`). Typed answers are never taken or compared: the script
  * stops there.
@@ -16,6 +17,7 @@ import { OPCODE_TABLE_TSF } from '../../shared/goldbox-ecl-exe.ts';
 import { newVmState, unpackString, type VmHost, type VmMember, type VmState } from '../../gatewaytothesavagefrontier/vm.ts';
 import { newGlobals, scriptRead, scriptReadString, type ScriptMemory } from '../script-mem.ts';
 import { CHECKED, treasureVm } from '../vm.ts';
+import { TSF_COMMANDS } from '../commands.ts';
 import { standInParty, type Character } from './party.ts';
 
 export type Phase = 'entry' | 'step' | 'look' | 'move';
@@ -38,6 +40,8 @@ export interface Runner {
   seed: number;
   /** the colour number the last mark in the text left (10 in a new game, 0x4D816) */
   pen: number;
+  /** monsters are loaded: the next encounter is a fight */
+  monsters: boolean;
 }
 
 export interface RunnerHost {
@@ -64,7 +68,7 @@ export function newRunner(seed: number, party: readonly Character[] = []): Runne
   };
   const engine = new Uint16Array(0x400);
   engine[0x33e] = members.length;
-  return { block: 0, mem, engine, members, vm: null, queue: [], wait: null, lines: [], unread: false, picture: null, seed, pen: 10 };
+  return { block: 0, mem, engine, members, vm: null, queue: [], wait: null, lines: [], unread: false, picture: null, seed, pen: 10, monsters: false };
 }
 
 export function loadBlock(r: Runner, host: RunnerHost, id: number): boolean {
@@ -153,14 +157,18 @@ function say(r: Runner, text: string): void {
   r.unread = true;
 }
 
-/** commands passed over, and what the player is told (our words; '' says nothing) */
-export const PASSED: Record<number, string> = {
-  0x0b: '', 0x0c: 'An encounter belongs here; passed over.', 0x0d: '', 0x1c: '',
-  0x24: 'A fight belongs here; passed over.', 0x27: 'Treasure; not taken.',
-  0x2c: '', 0x2d: '', 0x2e: 'Damage; not applied.', 0x34: '', 0x36: 'Someone would join; passed over.',
-  0x37: '', 0x38: 'A part of the program (training, camp or the like) belongs here; passed over.', 0x39: '', 0x3c: '', 0x3d: '',
-  0x3e: '', 0x41: '', 0x43: '',
+/** what the player is told of a command that is passed over; the others are silent (our words) */
+export const PASSED: Record<string, string> = {
+  treasure: 'Treasure; not taken.',
+  damage: 'Damage; not applied.',
+  addCompanion: 'Someone would join; passed over.',
+  shop: 'A shop, temple or vault belongs here; passed over.',
+  program: 'A part of the program (camp, exit or the like) belongs here; passed over.',
+  awardExperience: 'Experience would be given; passed over.',
 };
+
+/** the flags a comparison of two numbers leaves (0x1BD74) */
+export const flagsOf = (a: number, b: number): VmState['flags'] => [a === b, a !== b, a < b, a > b, a <= b, a >= b];
 
 /** one command; false when the script has ended or waits */
 function command(r: Runner, host: RunnerHost): boolean {
@@ -190,11 +198,12 @@ function command(r: Runner, host: RunnerHost): boolean {
   const { ops } = read;
   // a list command: the last of the first operands counts the ones that follow
   vm.pc = head === undefined ? read.next : operands(r, (read.next - 1) & 0xffff, value(r, ops[head - 1]) & 0xff).next;
-  switch (op) {
-    case 0x11:
+  const name = TSF_COMMANDS[op]?.name ?? '';
+  switch (name) {
+    case 'print':
       say(r, shown(r, ops[0]));
       return true;
-    case 0x12:
+    case 'printPage':
       // a new page: what has not been read yet is shown first
       if (r.unread) {
         vm.pc = at;
@@ -205,43 +214,43 @@ function command(r: Runner, host: RunnerHost): boolean {
       r.lines = [''];
       say(r, shown(r, ops[0]));
       return true;
-    case 0x33:
+    case 'newLine':
       r.lines.push('');
       return true;
-    case 0x0e: {
+    case 'picture': {
       const id = value(r, ops[0]) & 0xff;
       r.picture = id === 0xff ? null : id;
       return true;
     }
-    case 0x3a:
+    case 'pause':
       r.unread = false;
       r.wait = { kind: 'key' };
       return false;
     // both load a map by their first operand; 0xFF and 0x7F keep the one there is
-    case 0x21:
-    case 0x42: {
+    case 'loadMap':
+    case 'loadArea': {
       const id = value(r, ops[0]) & 0xff;
       if (id !== 0xff && id !== 0x7f) host.loadMap(id);
       return true;
     }
     // waits for Return
-    case 0x1d:
+    case 'waitReturn':
       r.unread = false;
       r.wait = { kind: 'key' };
       return false;
-    // asks yes or no; the answer's letter goes to script word 0x59
-    case 0x22:
+    // asks yes or no; the flags then compare the answer with 'Y'
+    case 'askYesNo':
       r.unread = false;
       r.wait = { kind: 'ask' };
       return false;
     // clears the text and ends the script
-    case 0x23:
+    case 'clearAndStop':
       r.lines = [];
       r.unread = false;
       r.picture = null;
       vm.stopped = true;
       return false;
-    case 0x20: {
+    case 'loadScript': {
       const id = value(r, ops[0]) & 0xff;
       r.mem.words[0x16] = id;
       r.picture = null;
@@ -251,13 +260,26 @@ function command(r: Runner, host: RunnerHost): boolean {
       host.entered(id);
       return false;
     }
-    case 0x0f:
-    case 0x10:
+    case 'inputNumber':
+    case 'inputString':
       host.note('A typed answer is asked here; the remake does not take one.');
       vm.stopped = true;
       return false;
+    case 'addMonsters':
+      r.monsters = true;
+      return true;
+    case 'clearMonsters':
+      r.monsters = false;
+      return true;
+    case 'encounter':
+      // a fight ends by comparing its outcome with 0; the remake has none, so it is not won
+      if (r.monsters) vm.flags = flagsOf(1, 0);
+      host.note(r.monsters ? 'No fights in the remake yet: this one counts as not won.'
+        : 'A vault, temple or treasure screen belongs here; passed over.');
+      r.monsters = false;
+      return true;
     default:
-      if (PASSED[op]) host.note(PASSED[op]);
+      if (PASSED[name]) host.note(PASSED[name]);
       return true;
   }
 }

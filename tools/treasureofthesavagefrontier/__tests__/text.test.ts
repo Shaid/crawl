@@ -1,7 +1,7 @@
 /** The colour marks and the three operand-less script commands against the game's code (oracle/text.py). */
 import { describe, expect, it } from 'vitest';
 import { newVmState } from '../../gatewaytothesavagefrontier/vm.ts';
-import { marked, newRunner, penColour, PEN_MARK, pump, type RunnerHost } from '../remake/script.ts';
+import { flagsOf, marked, newRunner, penColour, PEN_MARK, pump, type RunnerHost } from '../remake/script.ts';
 import vectors from '../vectors/text.json';
 
 const host: RunnerHost = { block: () => undefined, loadMap: () => {}, entered: () => {}, move: () => {}, sync: () => {}, note: () => {} };
@@ -34,8 +34,10 @@ describe('script text and waits', () => {
       if (c.op === 0x22) expect([r.wait?.kind, vm.pc]).toEqual(['ask', c.pc]);
       if (c.op === 0x23) expect([r.wait, r.vm, r.lines]).toEqual([null, null, []]);
     }
-    // what the game writes for each answer, and where
-    expect(vectors.commands.filter((c) => c.op === 0x22).map((c) => c.calls.find((x) => x[0] === 'write')))
-      .toEqual([['write', 0x59, 0x59], ['write', 0x4e, 0x59]]);
+    // the question ends in a comparison of the answer with Y, the fight in one of its outcome with 0
+    const compared = (op: number) => vectors.commands.filter((c) => c.op === op).map((c) => c.calls.find((x) => x[0] === 'compare'));
+    expect(compared(0x22)).toEqual([['compare', 0x59, 0x59], ['compare', 0x4e, 0x59]]);
+    expect(compared(0x24)).toEqual([['compare', 0, 0], ['compare', 1, 0]]);
+    expect(flagsOf(0x4e, 0x59)).toEqual([false, true, true, false, true, false]);
   });
 });

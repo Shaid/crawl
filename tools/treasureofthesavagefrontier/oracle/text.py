@@ -39,20 +39,27 @@ def commands(g):
         (0x30F78, 'waitReturn', '', 0),
         (0x30E5A, 'redrawText', '', 0),
         (0x30E80, 'askYesNo', 'lwww', None),
-        (0x1BD74, 'write', 'ww', 0),
+        (0x1BD74, 'compare', 'ww', 0),
         (0x2766E, 'clearWindow', 'wwww', 0),
         (0x29AF8, 'redraw', '', 0),
         (0x27B40, 'stop', '', 0),
     ):
         g.stub_at(at, name, args, ret=(lambda: ask[0]) if ret is None else ret)
+    # the fight branch of the encounter command, its screens stubbed
+    for at, name in ((0x4B72E, 'overlay'), (0x4EE04, 'fight'), (0x57CB8, 'treasureScreen'), (0x1B29C, 'view'), (0x4B71A, 'fill'), (0x26024, 'panel')):
+        g.stub_at(at, name, '', ret=0)
+    g.w32(g.a4 - 0x2A5A, SYN + 0x1000)
+    g.w32(g.a4 - 0x2A70, SYN + 0x20000 - 0xF800)
     out = []
-    for op, answer in ((0x1D, 0), (0x22, 0x59), (0x22, 0x4E), (0x23, 0)):
+    for op, answer in ((0x1D, 0), (0x22, 0x59), (0x22, 0x4E), (0x23, 0), (0x24, 0), (0x24, 1)):
         ask[0] = answer
+        g.w(SYN + 0x20000 - 0xF800 + 0xFD8E, struct.pack('>H', answer if op == 0x24 else 0))
+        g.w(g.a4 + 0x299, bytes([1]))
         g.calls.clear()
         g.w(g.a4 - PC, struct.pack('>H', 0x8100))
         g.w(g.a4 - OPCODE, bytes([op]))
         g.call(DISPATCH)
-        calls = [[c[0], *([c[1], c[2]] if c[0] == 'write' else [])] for c in g.calls]
+        calls = [[c[0], *([c[1], c[2]] if c[0] == 'compare' else [])] for c in g.calls]
         out.append({'op': op, 'answer': answer, 'pc': g.r16(g.a4 - PC), 'calls': calls})
     return out
 

@@ -64,4 +64,13 @@ describe.skipIf(!existsSync(join(dir, 'Treasure')))('treasures walking', () => {
       expect(play('W1WAWWWWWWWWWW2__', reload)).toMatchObject({ x: 0, y: 11, block: 16, wait: null });
     }
   });
+
+  it('keeps the square stepped from, for the scripts that put the party back', () => {
+    const engine = makeTreasureEngine(data);
+    const s = engine.newGame(data, 1);
+    for (let i = 0; i < 20 && s.run.wait; i++) engine.step(s, [s.run.wait.kind === 'menu' ? { kind: 'choose', n: 0 } : { kind: 'key' }]);
+    engine.step(s, [{ kind: 'move', dir: 'forward' }]);
+    for (let i = 0; i < 20 && s.run.wait; i++) engine.step(s, [s.run.wait.kind === 'menu' ? { kind: 'choose', n: 0 } : { kind: 'key' }]);
+    expect([s.run.mem.words[0x17], s.run.mem.words[0x18]]).toEqual([START.x, START.y]);
+  });
 });
