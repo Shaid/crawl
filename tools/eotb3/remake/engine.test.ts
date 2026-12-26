@@ -82,4 +82,15 @@ describe.skipIf(!existsSync(FILE))('EOB3 engine', () => {
     e.step(t, [{ kind: 'disk', files }]);
     for (const [n, b] of s.host.disk) if (/\.(BIN|DIR)$/.test(n)) expect(same(t.host.disk.get(n)!, b), n).toBe(true);
   }, 120_000);
+
+  it('says once that a save from before the sound has none', () => {
+    const e = engine(), world = e.load(null as never, 'dosvga') as ReturnType<typeof parsePack>;
+    const s = e.newGame(world, 1) as State;
+    const old = JSON.parse(new TextDecoder().decode(e.save(s))) as Record<string, unknown>;
+    delete old.sound;
+    const t = e.restore(world, new TextEncoder().encode(JSON.stringify(old))) as State;
+    const notes = () => e.step(t, []).filter(x => x.type === 'note').length;
+    expect(notes()).toBe(1);
+    expect(notes()).toBe(0);
+  }, 120_000);
 });

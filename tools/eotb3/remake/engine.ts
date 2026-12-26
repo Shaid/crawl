@@ -19,12 +19,16 @@ export type Eotb3Cmd =
 export type Eotb3Event =
   | { type: 'missing'; name: string }
   | { type: 'program'; name: string }
-  | { type: 'error'; text: string };
+  | { type: 'error'; text: string }
+  /** the remake's own word to the player */
+  | { type: 'note'; text: string };
 
 export interface State extends Screen {
   world: World;
   host: Host;
   ticks: number;
+  /** restored from a save with no sound tables; said once */
+  silentSave: boolean;
   /** functions already reported */
   told: Set<string>;
   stopped: string | null;
@@ -89,7 +93,7 @@ function pump(s: State, events: Eotb3Event[]): void {
 
 function fresh(world: World, seed: number): State {
   const s = {
-    world, ticks: 0, sound: newSound(), res: world.res, told: new Set<string>(), stopped: null,
+    world, ticks: 0, silentSave: false, sound: newSound(), res: world.res, told: new Set<string>(), stopped: null,
     gfx: new Gfx(world.res, world.codes), mouse: { x: 160, y: 100, left: false, right: false } as Mouse,
     pointer: { table: -1, number: 0, hx: 0, hy: 0, hidden: 0 } as Pointer,
   } as unknown as State;
@@ -176,6 +180,10 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
     step(s, cmds) {
       // one step is one count of the program's timer (about 30 a second), after this step's input
       const events: Eotb3Event[] = [];
+      if (s.silentSave) {
+        s.silentSave = false;
+        events.push({ type: 'note', text: 'This saved game was made before the remake had sound and will stay silent. To hear it: save with the game\'s own camp menu, start a new game, and restore that save from the menu.' });
+      }
       for (const c of cmds) {
         if (s.stopped) break;
         if (c.kind === 'key') pressKey(s.host.events, c.code);
@@ -221,7 +229,7 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
         s.host.sys.staticsOf(i)!.set(statics);
       }
       s.host.directory.set(d.directory);
-      if (d.sound) s.sound = d.sound;
+      if (d.sound) s.sound = d.sound; else s.silentSave = true;
       s.host.events.s = d.events;
       s.host.sys.vm.load(d.vm);
       Object.assign(s, { mouse: d.mouse, pointer: d.pointer, ticks: d.ticks });

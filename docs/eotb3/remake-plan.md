@@ -5,7 +5,7 @@ own verified TypeScript VM (`docs/remake-architecture.md`, "Engine script byteco
 runtime functions in TypeScript, an offline export of every resource, and the shell. No rule is ported one by one, and
 no interpreter of machine code runs in play.
 
-## Where it stands (round 4, 2026-12-26)
+## Where it stands (round 5, 2026-12-26)
 
 | Piece | State | Grade |
 |---|---|---|
@@ -20,7 +20,10 @@ no interpreter of machine code runs in play.
 | Export and shell | `npm run eotb3:extract`; entry in `tools/remake/engines.ts`; the game's own saves are kept in the shell's title store | run in a headless browser |
 | In the game | menu, ready-made party, walking, fights up to the death of the party and the game's own game-over screen, camp, memorising, rest refused near monsters, the game's save and restore (also after a reload), exit; a player bot of 48,000 actions | seen; level changes both ways, see below |
 | Played by mouse (round 4) | a level left and re-entered with its objects as before; doors, levers, drawers; taking, moving and throwing items; a potion that heals; memorise, a rest that completes, a cast spell; a won fight and its experience | seen, not compared step by step with `INTERP.EXE` |
-| Music (`load_music`, `play_sequence`), introduction, party creation, party transfer | not started | open |
+| All 14 levels (round 5) | each entered by the game's level change (kernel message 27), 12 named by teleporters, 7 and 8 asked for directly (debug aid); 3,000 random actions on each: no error, no stuck wait, no unanswered function but `play_sequence` | seen |
+| By intent (round 5) | prayer and a cure, a scroll read and one refused at scribing, keys in locks (party and key placed by debug aid), level-up after a fight (experience preset), a dead human raised, party death and the game-over screen | seen, not compared with `INTERP.EXE` |
+| Old shell saves | a save from before the sound says so once | code |
+| Music (`load_music`, `play_sequence`), introduction, party creation, party transfer | surveyed (below) | open |
 
 Census of the 376 class objects (`npx tsx tools/eotb3/remake/census.ts`): 1,154 handlers, 73,823 reachable
 instructions, no decode failure, 83 of 88 opcodes used (LADA, SADA, LEAA, LXDA, BRK are not), 118 runtime functions
@@ -43,6 +46,27 @@ called.
    refused while a monster is near, which is the game's rule.
 5. **Start-up and polish.** Party creation (`CHARGEN` is a separate real-mode program, not bytecode: a port of its own),
    the introduction and endings (`CINE.EXE`, the GFF files), sound.
+
+## Music: survey (2026-12-26)
+
+- Miles AIL drivers. `INTERP.EXE` runs under DOS/4GW and loads the 32-bit drivers (`A32ADLIB.DLL` 19,968 B for
+  music, `A32SBDG.DLL` for samples; the `.ADV` files are the real-mode ones): code / file names.
+- The music is XMIDI (`FORM XDIR` / `XMID`): 66 sequences in `EYE.RES`. Instruments: `STDPATCH.AD` (5,162 B).
+- `play_sequence` (0x1a1e0) picks one of its arguments by the sound-device setting and hands the sequence to the
+  driver; `load_music` (0x1a350) loads the driver's timbres.
+- To port: an XMIDI sequencer and the driver's voice allocation, volume and pitch tables, feeding our OPL2 model
+  (`tools/eotb/sound/opl2.ts`). `adl-driver.ts` there is Westwood's format and does not apply. The oracle would be
+  `A32ADLIB.DLL` under Unicorn, comparing port writes as for EOB1. Estimate: one full round. The vendor is said to have
+  released the AIL 2 source later; its terms are not checked, and it was not read.
+
+## Party creation: survey (2026-12-26)
+
+- `CHARGEN/CHGEN.EXE`, 152,512 B: Borland C++ (1991) real mode, 136,944 B image with 805 relocations, 15,568 B of
+  overlays (`FBOV`), about 458 framed procedures.
+- Names in it: `CHARGEN.CPS` / `CHARPICS.BMP` pictures, `FONT6.FNT` / `FONT8.FNT`, `ITEM.DAT`, `ITEMTYPE.DAT`,
+  `EOSPREFS.DAT`, `CREATE.SAV` (46,891 B), `EOBDATA.SAV` (an EOB2 party); it writes level temporary files and a save.
+- Not traced. Estimate: three rounds (rules under a harness, the screens, the saved game it writes), a fourth for
+  the EOB2 transfer. `tools/eotb2/` creation is a sibling to check first, not to assume.
 
 ## Decisions
 
