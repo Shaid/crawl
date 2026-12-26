@@ -10,7 +10,7 @@ import base64, json, os, struct, sys
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 sys.path.insert(0, os.path.join(REPO, 'scripts'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mm3lib.amiga_cc import load_named_entries                                              # noqa: E402
+from mm3lib.amiga_cc import amiga_hash, load_named_entries                                              # noqa: E402
 from current import current_files                                                            # noqa: E402
 
 DATA = os.path.join(REPO, 'data', 'mm3', 'amiga')
@@ -65,19 +65,24 @@ def main():
 
     texts = {e[0].lower(): e[1] for e in load_named_entries(DATA)}
     os.makedirs(OUT, exist_ok=True)
-    named = {}
+    named, keyed = {}, {}
     for entry in load_named_entries(DATA):
+        keyed.setdefault(entry[4].key, entry[1])
         name, payload = entry[0], entry[1]
         named.setdefault(name.lower(), payload)
     sheets = {}
     def add(name):
-        raw = named.get(name.lower())
+        # a name the list of names does not hold is found by its hash
+        raw = named.get(name.lower()) or keyed.get(amiga_hash(name))
         if raw is None:
             print('  no file', name); return
         sheets[name.lower()] = b64(raw)
     for s in series.values():
         for n in range(1, 5): add('%swl%d.vga' % (s, n))
     for s in skies: add(s if '.' in s else s + '.sky')
+    # outdoors a map's record names up to seven ground pictures (bytes 0x300..0x306), through the loader's table
+    outdoor_sheets = {str(b): string_at(-0x43c2 + 4 * b) for i in range(41, 121) for m in [member('maze%02d.dat' % i)] if m for b in m[0x300:0x307] if b}
+    for s in sorted(set(outdoor_sheets.values())) + ['water']: add(s + '.vga')
     # the objects' pictures: the five a placement file names after its monsters, through the program's name table
     bins = {str(i): m for i in range(1, 121) for m in [member('maze%02d.bin' % i)] if m}
     used = set()
@@ -108,7 +113,7 @@ def main():
                'bins': {k: b64(m) for k, m in bins.items()}, 'pictures': pictures, 'monsterPictures': monster_pictures, 'monsterNames': monster_names, 'spellNames': spell_names, 'itemNames': item_names,
                'events': {str(i): b64(m) for i in range(1, 121) for m in [member('maze%02d.evt' % i)] if m},
                'texts': {str(i): b64(m) for i in range(1, 121) for m in [texts.get('text%02d.maz' % i)] if m},
-               'seriesOfMap': series_of, 'wallOrder': order, 'series': series, 'skies': skies},
+               'seriesOfMap': series_of, 'wallOrder': order, 'series': series, 'skies': skies, 'outdoorSheets': outdoor_sheets},
               open(os.path.join(OUT, 'world.json'), 'w'), separators=(',', ':'))
 
     pal = json.load(open(os.path.join(REPO, 'public', 'assets', 'mm3', 'amiga', 'palettes', 'game.json')))

@@ -85,3 +85,10 @@ PY
 .venv/bin/python rules13.py vectors/shopscreen.json.gz --n 700 --venue
 .venv/bin/python rules14.py generated/services.json --n 2700 --full
 .venv/bin/python rules14.py vectors/services.json.gz --n 540
+# the outdoor view: made-up state, and the user's maps by hash
+.venv/bin/python rules15.py generated/outview.json --n 1500
+.venv/bin/python rules15.py subset generated/outview.json vectors/outview.json.gz --n 200
+.venv/bin/python rules15.py retail generated/retailoutview.json
+.venv/bin/python paint.py outviews generated/outpaintviews.json
+.venv/bin/python rules12.py generated/fightout.json --n 600 --outdoor --full
+.venv/bin/python rules12.py subset generated/fightout.json vectors/fightout.json.gz --n 100 --outdoor

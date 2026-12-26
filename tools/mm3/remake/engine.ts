@@ -3,10 +3,10 @@
  * maps, with the program's own movement, clock and view draw list (`tools/mm3/walk.ts`, `view.ts`, rules ports) over an
  * image of the program's data segment, and the squares' event scripts (`squares.ts`). Each map's monsters and objects are
  * placed by the program's own loader. Town services run as ported screens
- * (`town.ts`). The outdoor view and the guild are not in yet.
+ * (`town.ts`).
  */
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
-import { ImageMem } from '../image-mem.ts';
+import { DATA_BASE, DATA_LEN, ImageMem } from '../image-mem.ts';
 import { g, type Mem } from '../rules-mem.ts';
 import { worstCondition, charLevel, getStat, maxHp, maxSp, armourClass, savingThrow, CHAR0, CHAR_SIZE, SEED } from '../rules.ts';
 import { timePasses } from '../rules3.ts';
@@ -15,7 +15,7 @@ import { endEffects, objectHere, recoverMonsters, skyMap } from '../loop.ts';
 import { rest, stepTick, thievery, trapDamage } from '../rules4.ts';
 import { partySkill } from '../rules6.ts';
 import { cellAt, crossEdges, loadBlocks, walk, MOVE, W, type BlockHost, type WalkHost } from '../walk.ts';
-import { composeIndoor, drawList, redrawIndoor, SHEET, type Draw } from '../view.ts';
+import { composeIndoor, composeOutdoor, drawList, redrawIndoor, redrawOutdoor, SHEET, type Draw } from '../view.ts';
 import { engaged, FIGHT, fightCommand, castOutside, openMember, itemHost, monstersAct, startFight, type FightEvent, type FightHost, type SubScreen } from '../fight.ts';
 import { itemScreen, type ItemMsg, type ItemWait } from '../items.ts';
 import { spellCost } from '../rules2.ts';
@@ -26,8 +26,8 @@ import { runSquare, type AskKind, type SquareIo } from './squares.ts';
 
 export const EXE_NAME = 'Might&MagicIII';
 /** `world.json` of `npm run mm3:extract` */
-export interface WorldJson { version: number; mazes: Record<string, string>; party: string; roster: string; events: Record<string, string>; bins: Record<string, string>; texts: Record<string, string>; pictures: Record<string, string>; seriesOfMap: number[]; series: Record<string, string>; skies: string[]; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; tavern?: string; spldesc?: string; jester?: string }
-export interface Mm3World { tavern: Uint8Array; spldesc: Uint8Array; jester: Uint8Array; data: Uint8Array; mazes: Map<number, Uint8Array>; events: Map<number, Uint8Array>; bins: Map<number, Uint8Array>; texts: Map<number, Uint8Array>; words: string[]; pictures: Record<string, string>; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; party: Uint8Array; roster: Uint8Array; series: (map: number) => string }
+export interface WorldJson { version: number; mazes: Record<string, string>; party: string; roster: string; events: Record<string, string>; bins: Record<string, string>; texts: Record<string, string>; pictures: Record<string, string>; seriesOfMap: number[]; series: Record<string, string>; skies: string[]; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; outdoorSheets?: Record<string, string>; tavern?: string; spldesc?: string; jester?: string }
+export interface Mm3World { tavern: Uint8Array; spldesc: Uint8Array; jester: Uint8Array; data: Uint8Array; mazes: Map<number, Uint8Array>; events: Map<number, Uint8Array>; bins: Map<number, Uint8Array>; texts: Map<number, Uint8Array>; words: string[]; pictures: Record<string, string>; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; outdoorSheets: Record<string, string>; party: Uint8Array; roster: Uint8Array; series: (map: number) => string }
 
 export type Mm3Cmd = { kind: 'move'; code: number } | { kind: 'pick'; who: number } | { kind: 'yes'; yes: boolean } | { kind: 'type'; text: string } | { kind: 'fight'; code: number };
 /** a command of a fight stopped at one of its screens: the keys so far are played again from the memory before it */
@@ -39,8 +39,6 @@ export interface Mm3State {
   world: Mm3World; m: ImageMem; log: string[]; ask: Ask | null; window: string[];
   /** what a map left behind held, put back on return (ours: the program's own map state save is not ported) */
   kept: Record<number, string>;
-  /** the player has been told of monsters outdoors */
-  warned: boolean;
   /** what a fight has already said is not in the remake: each once a game */
   told: string[];
   sub: Sub | null;
@@ -51,7 +49,7 @@ export interface Member { name: string; level: number; hp: number; sp: number; d
 /** the engaged monsters in the order the program letters them, whose turn it is and whom a blow goes to */
 export interface FightView { screen: { kind: SubScreen['screen']; lines: string[] } | null; actor: number; target: number; foes: ({ name: string; health: 'full' | 'hurt' | 'low' } | null)[] }
 export interface Mm3View {
-  map: number; x: number; y: number; facing: number; outdoor: boolean; series: string; night: boolean; minutes: number; day: number; year: number;
+  map: number; x: number; y: number; facing: number; outdoor: boolean; ground: string[] | null; series: string; night: boolean; minutes: number; day: number; year: number;
   draws: Draw[];
   /** the list as the composer's next redraws make it, one animation cycle (the first entry is `draws`) */
   frames: Draw[][];
@@ -80,7 +78,7 @@ function makeWorld(files: FileSet, j: WorldJson): Mm3World {
   return {
     data: dataHunkOf(exe).slice(),
     mazes: new Map(Object.entries(j.mazes).map(([k, v]) => [Number(k), unb64(v)])),
-    party: unb64(j.party), roster: unb64(j.roster), tavern: unb64(j.tavern ?? ''), spldesc: unb64(j.spldesc ?? ''), jester: unb64(j.jester ?? ''),
+    party: unb64(j.party), roster: unb64(j.roster), tavern: unb64(j.tavern ?? ''), spldesc: unb64(j.spldesc ?? ''), jester: unb64(j.jester ?? ''), outdoorSheets: j.outdoorSheets ?? {},
     bins: new Map(Object.entries(j.bins).map(([k, v]) => [Number(k), unb64(v)])),
     events: new Map(Object.entries(j.events).map(([k, v]) => [Number(k), unb64(v)])),
     texts: new Map(Object.entries(j.texts).map(([k, v]) => [Number(k), unb64(v)])),
@@ -106,7 +104,9 @@ function staged(m: ImageMem, files: Uint8Array[]): { mem: Mem; loads: [number, n
   const buf = new Uint8Array(size);
   files.forEach((f, i) => buf.set(f, at[i]!));
   const mem: Mem = {
-    r8: a => (a >= STAGE ? buf[a - STAGE]! : m.r8(a)),
+    // a placement file may name a picture slot it does not fill; the program then reads a byte past its data segment,
+    // which we cannot know: 0 (ours)
+    r8: a => (a >= STAGE ? buf[a - STAGE]! : a >= DATA_BASE && a < DATA_BASE + DATA_LEN ? m.r8(a) : 0),
     r16: a => (mem.r8(a) << 8) | mem.r8(a + 1),
     r32: a => ((mem.r16(a) << 16) | mem.r16(a + 2)) >>> 0,
     w8: (a, v) => m.w8(a, v), w16: (a, v) => m.w16(a, v), w32: (a, v) => m.w32(a, v),
@@ -134,6 +134,11 @@ export function enterMap(st: Mm3State, map: number, from: number | null) {
   const { mem, loads } = staged(m, files);
   m.w32(g(0xcb6), 0);
   loadMap(mem, map - 1, { loads });
+  // such an object has no picture to draw or animate: it is put out of sight (ours)
+  for (let i = 0; i < m.r8(g(0x3344)); i++) {
+    const rec = g(-0x1042) + 12 * i;
+    if (m.r16(rec + 8) === 0xffff) { m.w16(rec, 0x80); m.w16(rec + 2, 0x80); m.w16(rec + 8, 0); m.w16(rec + 6, 0); }
+  }
   // the program keeps the map's number here too (`R+0x8D58`, `OV4+0x9B70`); shop shelves and temple prices are read by it
   m.w8(g(0xdb8), map);
   st.pictures = Array.from({ length: 5 }, (_, i) => world.pictures[String(m.r8(g(-0x1280) + i))] ?? '');
@@ -154,6 +159,9 @@ export function enterMap(st: Mm3State, map: number, from: number | null) {
   loadSquares(st, map);
 }
 
+/** the program's one redraw (`OV4+0x0000`) is two: indoors and out */
+const redraw = (m: ImageMem) => { if (m.r8(g(W.outdoors))) redrawOutdoor(m); else redrawIndoor(m); };
+const compose = (m: ImageMem) => { if (m.r8(g(W.outdoors))) composeOutdoor(m); else composeIndoor(m); };
 const inFight = (m: ImageMem) => m.r8(g(-0x104a)) === 2;
 const lost = (m: ImageMem) => m.r8(g(-0x3307)) !== 0;
 
@@ -167,7 +175,7 @@ function meet(st: Mm3State, turn: Turn) {
 function ending(st: Mm3State, turn: Turn) {
   const { m } = st;
   turn.say(lost(m) ? 'The whole party has fallen. Load a saved game or start a new one.' : 'The fight is over.');
-  redrawIndoor(m);
+  redraw(m);
 }
 
 const foeName = (st: Mm3State, type: number) => st.world.monsterNames[String(type)] ?? 'monster';
@@ -175,7 +183,7 @@ function fightHost(st: Mm3State, turn: Turn): FightHost {
   const { m } = st;
   const name = (i: number) => member(m, i).name;
   return {
-    redraw: () => redrawIndoor(m),
+    redraw: () => redraw(m),
     time: () => passTime(st, 1, turn),
     // the screens of a command are answered by `fight`; the opening of a fight has none
     nextKey: () => { throw new Error('a screen outside a command'); },
@@ -229,7 +237,7 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
   revision.set(st, (revision.get(st) ?? 0) + 1);
   st.window = [];
   // the program redraws while it waits, so the last command's splats are gone by the next key
-  if (!sub) for (let i = 0; i < 8 && splashing(m); i++) composeIndoor(m);
+  if (!sub) for (let i = 0; i < 8 && splashing(m); i++) compose(m);
   const inside = inFight(m);
   if (inside && ABSENT[code]) { absent(st, turn, ABSENT[code]!); emit(); return; }
   const before = m.bytes.slice(), told = st.told, had = experience(m), keys = sub?.keys ?? [];
@@ -277,7 +285,7 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
   const now = m.r8(g(W.map));
   if (now !== map) { m.w8(g(W.outdoors), isOutdoor(now) ? 1 : 0); enterMap(st, now, map); }
   if (now !== map || m.r16(g(W.x)) !== at) command(st, null, [], out);
-  else redrawIndoor(m);
+  else redraw(m);
 }
 
 /** the screen a command is waiting at, in our own words */
@@ -363,12 +371,6 @@ function itemMessage(st: Mm3State, msg: ItemMsg): string {
 }
 
 /** whether a monster stands on the party's square */
-function monsterHere(m: ImageMem) {
-  const x = m.r8(g(W.x)), y = m.r8(g(W.y));
-  for (let i = 0; i < m.r8(g(0x1f72)); i++) if (m.r16(g(0xf42) + 2 * i) === x && m.r16(g(0xdee) + 2 * i) === y && m.r16(g(0x1492) + 2 * i)) return true;
-  return false;
-}
-
 class NeedInput extends Error {
   readonly kind: AskKind;
   readonly label: string;
@@ -417,15 +419,10 @@ function arrive(st: Mm3State, turn: Turn) {
     if (runSquare(m, io)) loadSquares(st, m.r8(g(W.map)));
   }
   recoverMonsters(m);
-  if (!m.r8(g(W.outdoors))) {
-    redrawIndoor(m);
-    // a step leaves the monsters' turn pending; the program takes it a few redraws later
-    if (m.r8(g(-0x32e0))) { monstersAct(m, fightHost(st, turn)); redrawIndoor(m); }
-    meet(st, turn);
-  } else if (!st.warned && monsterHere(m)) {
-    st.warned = true;
-    turn.say('A monster has reached the party. Fights out of doors are not in the remake yet.');
-  }
+  redraw(m);
+  // a step leaves the monsters' turn pending; the program takes it a few redraws later
+  if (m.r8(g(-0x32e0))) { monstersAct(m, fightHost(st, turn)); redraw(m); }
+  meet(st, turn);
   m.w8(g(W.events), 0);
 }
 
@@ -442,7 +439,7 @@ export function newGame(world: Mm3World, seed: number): Mm3State {
   m.w32(g(SEED), seed >>> 0);
   for (const d of Object.values(SHEET)) m.w32(g(d), sheetMark(d));
   const map = m.r8(g(W.map));
-  const st: Mm3State = { world, m, log: [], ask: null, window: [], kept: {}, warned: false, told: [], sub: null, pictures: [] };
+  const st: Mm3State = { world, m, log: [], ask: null, window: [], kept: {}, told: [], sub: null, pictures: [] };
   loadBlocks(m, map, blockHost(st));
   m.w8(g(W.block), 0);
   m.w8(g(W.outdoors), isOutdoor(map) ? 1 : 0);
@@ -454,7 +451,7 @@ export function newGame(world: Mm3World, seed: number): Mm3State {
 
 /** one command (or the arrival alone, `code` null), rolled back and left waiting if it needs an answer */
 function command(st: Mm3State, code: number | null, answers: (number | string)[], out: Mm3Event[]) {
-  const bytes = st.m.bytes.slice(), log = st.log, window = st.window, kept = st.kept, warned = st.warned, pictures = st.pictures;
+  const bytes = st.m.bytes.slice(), log = st.log, window = st.window, kept = st.kept, pictures = st.pictures;
   let used = 0;
   const turn: Turn = {
     say: text => { out.push({ type: 'message', text }); st.log = [...st.log, text].slice(-LOG); },
@@ -475,7 +472,6 @@ function command(st: Mm3State, code: number | null, answers: (number | string)[]
     // ask, then play the whole command again with the answer
     st.m.bytes.set(bytes);
     st.kept = kept;
-    st.warned = warned;
     st.pictures = pictures;
     st.log = log;
     st.window = window;
@@ -605,11 +601,11 @@ function animation(st: Mm3State): { frames: Draw[][]; flash: Draw[][] } {
   const splats = () => splashing(copy);
   const flash: Draw[][] = [];
   if (splats()) flash.push(drawList(copy));
-  while (splats() && flash.length < 8) { composeIndoor(copy); flash.push(drawList(copy)); }
-  if (flash.length) composeIndoor(copy);
+  while (splats() && flash.length < 8) { compose(copy); flash.push(drawList(copy)); }
+  if (flash.length) compose(copy);
   const frames = [drawList(copy)], first = JSON.stringify(frames[0]);
   while (frames.length < 24) {
-    composeIndoor(copy);
+    compose(copy);
     const next = drawList(copy);
     if (JSON.stringify(next) === first) break;
     frames.push(next);
@@ -624,11 +620,13 @@ export function viewOf(st: Mm3State): Mm3View {
   const outdoor = m.r8(g(W.outdoors)) !== 0;
   const map = m.r8(g(W.map));
   const minutes = m.r16(g(-0x131a));
-  const drawn = outdoor ? { frames: [], flash: [] } : animation(st);
+  const drawn = animation(st);
+  // the map's ground pictures as the loader names them: seven by the record's bytes 0x300..0x306, then the water
+  const ground = outdoor ? [...Array.from({ length: 7 }, (_, i) => world.outdoorSheets[String(m.r8(g(-0xde) + 0x300 + i))] ?? ''), 'water'].map(n => (n ? `${n}.vga` : '')) : null;
   return {
     map, x: m.r8(g(W.x)), y: m.r8(g(W.y)), facing: m.r8(g(W.facing)), outdoor, series: world.series(map),
     night: !(minutes >= 0x12c && minutes < 0x4ec), minutes, day: m.r8(g(-0x1327)), year: m.r16(g(-0x1326)),
-    draws: outdoor ? [] : drawList(m), frames: drawn.frames, flash: drawn.flash, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, lost: lost(m),
+    ground, draws: drawList(m), frames: drawn.frames, flash: drawn.flash, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, lost: lost(m),
     pictures: st.pictures, dark: m.r8(g(0x21fb)) !== 0,
     party: Array.from({ length: m.r8(g(W.count)) }, (_, i) => member(m, i)),
     log: st.log, ask: st.ask && { kind: st.ask.kind, label: st.ask.label }, window: st.ask ? st.ask.window : st.window,
@@ -641,7 +639,8 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'sprite painter: every mode, mirroring, clipping', grade: 'harness', note: 'by pixels, against our own blitter model' },
   { area: 'clock and time passing', grade: 'harness' },
   { area: 'new game: the party, place and clock of the user\'s own starting state', grade: 'code' },
-  { area: 'outdoor view', grade: 'open' },
+  { area: 'outdoor view: ground, scenery, objects and monsters as a draw list, painted', grade: 'harness', note: 'missiles and spell effects are not drawn' },
+  { area: 'fights out of doors', grade: 'harness', note: 'the fight engine compared on outdoor maps too' },
   { area: 'map loader: monsters and objects placed, the object a chest lock names', grade: 'harness' },
   { area: 'monsters and objects kept when a map is left', grade: 'code', note: 'ours; the program\'s map state save is not ported' },
   { area: 'objects in the view, their places and animation', grade: 'harness', note: 'the rate the frames change at is ours' },
@@ -722,15 +721,17 @@ export function makeMm3Engine(json: WorldJson | null): Engine<Mm3World, Mm3State
         runs.push([i, b64(a.subarray(i, j))]);
         i = j;
       }
-      return new TextEncoder().encode(JSON.stringify({ v: 5, runs, log: st.log, ask: st.ask, window: st.window, kept: st.kept, warned: st.warned, told: st.told, sub: st.sub, pictures: st.pictures }));
+      return new TextEncoder().encode(JSON.stringify({ v: 5, runs, log: st.log, ask: st.ask, window: st.window, kept: st.kept, told: st.told, sub: st.sub, pictures: st.pictures }));
     },
     restore(world, bytes) {
-      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; runs: [number, string][]; log: string[]; ask: Ask | null; window: string[]; kept: Record<number, string>; warned: boolean; told?: string[]; sub?: Sub | null; pictures: string[] };
+      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; runs: [number, string][]; log: string[]; ask: Ask | null; window: string[]; kept: Record<number, string>; told?: string[]; sub?: Sub | null; pictures: string[] };
       if (s.v !== 5) throw new Error(`MM3 save version ${s.v}`);
       const m = image(world);
       for (const [at, data] of s.runs) m.bytes.set(unb64(data), at);
       if (!m.r8(g(0xdb8))) m.w8(g(0xdb8), m.r8(g(W.map)));      // saves made before this was kept
-      return { world, m, log: s.log, ask: s.ask, window: s.window, kept: s.kept, warned: s.warned, told: s.told ?? [], sub: s.sub ?? null, pictures: s.pictures };
+      // saves made before the outdoor view lack the names of its pictures
+      for (const d of Object.values(SHEET)) m.w32(g(d), sheetMark(d));
+      return { world, m, log: s.log, ask: s.ask, window: s.window, kept: s.kept, told: s.told ?? [], sub: s.sub ?? null, pictures: s.pictures };
     },
     coverage: () => COVERAGE,
   };

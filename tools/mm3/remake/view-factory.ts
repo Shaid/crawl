@@ -96,14 +96,13 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (key === last) return;
       last = key;
       screen.fill(0);
-      if (!v.outdoor) paintView(screen, sheets, { ...v, draws: showing ?? v.frames[step] ?? v.draws });
+      paintView(screen, sheets, { ...v, draws: showing ?? v.frames[step] ?? v.draws });
       for (let i = 0; i < screen.length; i++) image.data.set([...(sheets.palette[screen[i]!] ?? [0, 0, 0]), 255], i * 4);
       c.putImageData(image, 0, 0);
       c.textBaseline = 'top';
       c.font = '8px monospace';
       const text = (t: string, x: number, y: number, colour = '#ddd') => { c.fillStyle = colour; c.fillText(t, x, y); };
-      if (v.outdoor) text('The outdoor view is not in the remake yet.', 12, 66);
-      else if (v.dark) text('It is dark.', 88, 66);
+      if (v.dark) text('It is dark.', 88, 66);
       text(`Map ${v.map}  ${v.x},${v.y}  ${['North', 'South', 'East', 'West'][v.facing]}`, 232, 10);
       text(`Day ${v.day}  Year ${v.year}`, 232, 20);
       text(`${String(Math.floor(v.minutes / 60)).padStart(2, '0')}:${String(v.minutes % 60).padStart(2, '0')}`, 232, 30);

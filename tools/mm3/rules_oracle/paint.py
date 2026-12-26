@@ -184,7 +184,7 @@ def pack(px):
     return {'box': [x0, y0, x1 - x0, y1 - y0], 'sha': hashlib.sha1(px).hexdigest()[:16]}
 
 # ── the user's maps: the program composes a view and paints it; hashes only ────
-def views(path):
+def views(path, outdoor=False):
     """needs `npm run mm3:extract`: the picture files and maze records come from its output"""
     import rules7 as V
     from emu import load_exe
@@ -195,6 +195,8 @@ def views(path):
     series = lambda m: world['series'].get(str(world['seriesOfMap'][m - 1]), 'twn')
     p = Painter()
     e = p.e
+    ENTRY = 0x5068 if outdoor else 0
+    GROUND = tuple(range(0xc6a, 0xc86, 4)) + (0xc8a,)
     for name, d in V.VIEW_STUBS.items():
         if name in ('groups', 'views', 'near', 'far'): continue   # the object and monster routines run
         e.stub(V.jt(e, d), name, nargs=0, quiet=True)
@@ -205,11 +207,13 @@ def views(path):
         where[k] = at; e.uc.mem_write(at, b); at += (len(b) + 1) & ~1
     maze = lambda i: base64.b64decode(world['mazes'][str(i)]) if str(i) in world['mazes'] else None
     rnd, out, skipped = random.Random(10), [], 0
-    for mid in range(1, 41):
-        if maze(mid) is None or str(mid) not in world['seriesOfMap'] and mid > len(world['seriesOfMap']): continue
+    for mid in range(41, 65) if outdoor else range(1, 41):
+        if maze(mid) is None or not outdoor and str(mid) not in world['seriesOfMap'] and mid > len(world['seriesOfMap']): continue
         rec = maze(mid)
-        s = series(mid)
-        if f'{s}wl1.vga' not in where: continue
+        s = '' if outdoor else series(mid)
+        if not outdoor and f'{s}wl1.vga' not in where: continue
+        ground = [world['outdoorSheets'].get(str(b), '') for b in rec[0x300:0x307]]
+        ground = [n + '.vga' if n else '' for n in ground] + ['water.vga']
         bin_ = base64.b64decode(world['bins'].get(str(mid), ''))
         picks, objects = [0xff] * 5, []
         if bin_:
@@ -230,9 +234,11 @@ def views(path):
                 x, y = (ox - dx * back) & 15, (oy - dy * back) & 15
             night = rnd.randrange(2)
             e.uc.mem_write(e.g(V.MAZE), rec + bytes(V.BLOCK * 3))
-            for d, v in zip(V.SHEETS, [where[f'{s}wl{n}.vga'] for n in (1, 2, 3, 4)] + [where['night.vga' if night else 'day.vga']]): e.w32(e.g(d), v)
+            sky = where['night.vga' if night else 'day.vga']
+            sheets = [(d, where.get(n, 0)) for d, n in zip(GROUND, ground)] if outdoor else [(d, where[f'{s}wl{n}.vga']) for n, d in zip((1, 2, 3, 4), V.SHEETS)]
+            for d, v in sheets + [(0xc86, sky)]: e.w32(e.g(d), v)
             for d in (0x1f72, 0x3344, 0x1f73, 0xdb9, 0x21fb): e.w8(e.g(d), 0)
-            for d, v in ((-0x1667, x), (-0x1666, y), (-0x1668, f), (-0x3305, 0), (-0x32e1, 0), (-0x104a, 0)): e.w8(e.g(d), v)
+            for d, v in ((-0x1667, x), (-0x1666, y), (-0x1668, f), (-0x3305, 1 if outdoor else 0), (-0x32e1, 0), (-0x104a, 0), (-0x32e0, 0)): e.w8(e.g(d), v)
             e.w16(e.g(-0x1324), 1)
             e.w32(e.g(0xdca), 0)
             for i in range(8): e.w8(e.g(0x21e8) + i, 0)
@@ -257,7 +263,7 @@ def views(path):
             e.w8(e.g(0x6fdc), rnd.choice((f, f, (f + 1) % 4)))
             e.w16(e.g(-0x35a8), 0)
             try:
-                e.call(e.ov(4, 0), max_insn=5_000_000)
+                e.call(e.ov(4, ENTRY), max_insn=5_000_000)
                 p.clear(0)
                 e.uc.mem_write(DATA_BASE + 0x1426, bytes(4)); e.uc.mem_write(DATA_BASE + 0x1486, bytes(1))
                 e.call(CODE_BASE + 0x2398, ((V.A4V + 0x21fe, 4), (BITMAP, 4)), max_insn=50_000_000)
@@ -270,8 +276,8 @@ def views(path):
             near = sum(1 for d in (0x1f73, -0x1ba, -0x1b9) if e.r8(e.g(d)))
             out.append({'withMonsters': seen, 'engaged': near, 'monsters': [where.get(n, 0) for n in mnames], 'splats': where['charpow.icn'],
                         'pictures': names + mnames, 'objects': [where.get(n, 0) for n in names], 'withObjects': shown, 'map': mid, 'x': x, 'y': y, 'f': f, 'night': night, 'series': s,
-                        'marks': {str(d): where[f'{s}wl{n}.vga'] for n, d in zip((1, 2, 3, 4), V.SHEETS)},
-                        'skyAt': where['night.vga' if night else 'day.vga'], 'list': base64.b64encode(lst).decode(),
+                        'marks': {str(d): v for d, v in sheets if v}, 'ground': ground if outdoor else None,
+                        'skyAt': sky, 'list': base64.b64encode(lst).decode(),
                         'sha': hashlib.sha1(p.screen()).hexdigest()[:16]})
     json.dump(out, open(path, 'w'), separators=(',', ':'))
     print('views', len(out), 'with objects', sum(1 for v in out if v['withObjects']), 'with monsters', sum(1 for v in out if v['withMonsters']),
@@ -314,6 +320,8 @@ def main():
         lists(sys.argv[2], n); return
     if cmd == 'views':
         views(sys.argv[2]); return
+    if cmd == 'outviews':
+        views(sys.argv[2], outdoor=True); return
     if cmd == 'subset':
         v = json.load(open(sys.argv[2]))
         with gzip.GzipFile(sys.argv[3], 'w', mtime=0) as f:

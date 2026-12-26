@@ -596,3 +596,38 @@ able member and writes only the party list and `A4-0x1665 = A4-0x1661`; no posit
 the party was not traced, and the program was not watched doing it. The remake does not have the roster screen and
 puts the party at the inn's own door.
 
+## 33. The outdoor view (2026-12-27)
+
+**Redraw** (harness). The program's one redraw `OV4+0x0000` takes `OV4+0x5068` when `A4-0x3305` is set (every map above
+number 40 but two, `OV4+0x97EA`), and the same test for a fight follows both. The outdoor redraw clears the view flags,
+takes the light and the object / monster places as indoors, moves the monsters when their turn is pending, and composes
+(`OV4+0x50B2`). No walls are sampled.
+
+**Composer** (harness, `tools/mm3/view.ts` `composeOutdoor`). One routine with a single exit: animation counters, the
+list's head with the sky, then a straight run of squares, each one wall word read at one of the sampler's offsets (one
+read is at the party's own square), with the four object and monster layers (`+0x10922`, `+0x11754`, `+0x11FF2`,
+`+0x126E2`, the indoor ones) between. Two forms: **ground** (bits 4-6, always drawn) and **standing** (bits 0-2, drawn
+when not 0). The order, offsets and positions are generated from the user's executable by
+`rules_oracle/gen_view_tables.py` (`OUTDOOR`, 52 rows); no decision graph is needed. The composer draws nothing from the
+game's dice (`R+0x14C22` in it is a remainder for the frame counters). The loops over the eight missile slots are not
+ported.
+
+**Pictures** (code for the loader `R+0x8D3E`, harness by pixels for the result). Indoors the loader takes four wall
+sets; outdoors it takes up to seven pictures named by bytes `0x300..0x306` of the map's record, through its name table,
+into `A4+0xC6A..0xC82`, and one water picture into `A4+0xC8A`. A ground kind k takes picture k, kind 0 the water. One of
+the names is absent from the list of file names used by the extractor and is found by its hash.
+
+**Checks** (harness): 1,500 made-up states (objects, monsters, wall words, counters, both of the map groups the reader
+treats as empty) equal in every write of the view's ranges, 200 committed; null controls (ground always water, nothing
+standing) differ on more than half. 2,520 views of the maps above 40 equal by the list's hash. 864 views of the 24
+outdoor maps with their objects and monsters, composed and painted by the program, equal by pixels (hashes, not
+committed; our own blitter model, section 24); null control: the ground pictures shifted one slot.
+
+**Fights out of doors** (harness): the fight engine (sections 27-29) repeated with the outdoor flag set and ground words
+under the party, 600 made-up fights equal, 100 committed. Monsters' walking was already compared on outdoor cases
+(section 26, about a quarter of its cases).
+
+**Engine** (code). `engine.ts` takes the outdoor redraw by the flag, meets fights in both, and names the ground
+pictures from the record. A placement file may name a picture slot it does not fill: the program then reads a byte past
+its data segment, which is unknown; the remake reads 0 and puts such an object out of sight (ours).
+

@@ -89,13 +89,21 @@ Not done: the inn's roster screen, the arena.
 | Edges between maps | `crossEdges` / `loadBlocks`, compared |
 | View `OV4+0x5068` | 72-byte head: sampler `+0x778`, light `+0xA7A`, monsters `+0x8460` / `+0x8AEE`, composer `+0x50B2`. Head's parts shared with indoors |
 | Composer `OV4+0x50B2..0x7216` | one routine of about 8.5 KB: animation counters and 8 missile slots, then flag tests and draw items; 128 calls of `wallAt`, about 156 branches, random picks for moving water and the like (`R+0x14C22`) |
-| Sheets | the four pointers `A4+0xC6A..0xC76` hold other pictures outdoors; which file each takes is not read |
+| Sheets | seven pointers from `A4+0xC6A` and the water at `+0xC8A` (done, `game-rules.md` 33) |
 | Square word (`wallAt`) | bits 0-2: terrain kind, looked up in the block's trailer (`+0x2FF + kind`) for the party skill that opens it; mask `0x70`: zero blocks without flying; mask `0x7000`: a second class opened by skill 14 (hyp: meanings) |
-| Monsters outdoors | positions and timers loaded as indoors; `R+0x98CA` (their movement) was compared only on indoor cases; fights outdoors not read |
+| Monsters outdoors | positions and timers loaded as indoors; `R+0x98CA` was compared on outdoor cases too; fights outdoors: the same engine (done) |
 
 Order: (1) the composer's draw list, by the generator used indoors (`rules_oracle/gen_view_tables.py`) if the
 routine proves loop-free after its head, with the sheet loading; (2) monsters in the outdoor view and their movement
-outdoors; (3) outdoor fights; (4) the town's way out and back walked in the browser.
+outdoors; (3) outdoor fights; (4) the town's way out and back walked in the browser. All done in round 12 (below).
+
+## Round 12 (2026-12-27): the outdoors
+
+The survey's four steps are done (`game-rules.md` 33): composer as a draw list, ground pictures by pixels, wired into
+the engine (out of the town and back, map edges, terrain, day and night, save and reload), monsters and fights out of
+doors. The composer proved to be a straight run of squares, so its table is read off directly instead of as a decision
+graph. In the browser: the way out, turning and walking outside, a fight met there, save and reload, and the way back
+into the town; night and several maps were looked at as rendered pictures, not in the browser.
 
 ## What is still missing from fights
 
@@ -114,19 +122,18 @@ outdoors; (3) outdoor fights; (4) the town's way out and back walked in the brow
 | Casting outside a fight | screen by code, handlers verified; travel spells use the map change; not compared as a whole |
 | Rest | rules harness; the ten ticks' wiring is ours |
 | Sound, the program's own panel, spell pictures, messages and death screen | not ported; the key waits after a failed spell and after each find are skipped |
-| Fights out of doors | not ported (no outdoor view or movement) |
+| Fights out of doors | harness (600 made-up fights), wired |
 
 ## Missing, in the order of rounds
 
 3. **Left of rounds 9-10:** spells 24 and 37; item power 76; quick reference and exchange; the arena,
    the inn's roster screen.
-4. **The rest of the view**: the outdoor composer `OV4+0x5068`, the game's screen frame and party strip.
+4. **The rest of the view**: the game's screen frame and party strip.
 5. **Services**: done but for those in line 3 (round 10).
 6. **Creation** and the roster; **sound and music** (`.mx` format is open).
 
 ## Risks
 
-- The outdoor composer is large; the decision-graph generator used for the indoor tables may not fit it.
 - The draw list's blit modes (flag bits 0x8000 / 0x4000) are understood only as far as the indoor view needs.
 - Events reach into most services, so named stubs remain; list every host call the port makes against what
   the engine answers.

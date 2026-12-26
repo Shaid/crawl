@@ -49,6 +49,8 @@ def script(rnd):
     return out
 MON = (-0x5628, -0x5c34, -0x5fb8, -0x5f5e, -0x5d42, -0x5c8e, -0x56ee)
 
+OUTDOOR = 1 if '--outdoor' in sys.argv else 0      # the fight on an outdoor map, with ground words under it
+
 def jt(e, d): return e.r32(e.g(d) + 2)
 
 def setup_for(rnd):
@@ -71,10 +73,10 @@ def setup_for(rnd):
         sb(e, -0xb82, rnd.randrange(8))
         px, py = rnd.randrange(5, 27), rnd.randrange(5, 27)
         sb(e, -0x1667, px); sb(e, -0x1666, py); sb(e, -0x1668, rnd.randrange(4)); sb(e, -0x1665, rnd.randrange(1, 40))
-        sb(e, 0xdb9, 0); sb(e, 0x6fdd, 0); sb(e, -0x3305, 0); sb(e, -0x3304, 1); sb(e, -0x33ab, 0); sb(e, -0x33a9, 0); sb(e, -0x3307, 0)
+        sb(e, 0xdb9, 0); sb(e, 0x6fdd, 0); sb(e, -0x3305, OUTDOOR); sb(e, -0x3304, 1); sb(e, -0x33ab, 0); sb(e, -0x33a9, 0); sb(e, -0x3307, 0)
         sb(e, -0x3f2f, 1); e.w8(g(-0xde) + 0x307, rnd.choice((0, 30, 70, 101))); e.w8(g(-0xde) + 0x313, rnd.randrange(256))
         e.w8(g(-0xde) + 0x308, 0); e.w8(g(-0xde) + 0x309, 0)
-        for c in range(256): sw(e, -0xde + 2 * c, 0)
+        for c in range(256): sw(e, -0xde + 2 * c, rnd.choice((0, 0, 0x10, 0x25, 0x31, 0x1012, 0x7077)) if OUTDOOR else 0)
         sb(e, -0x3da1, 0); sb(e, -0x3d9d, 0)
         for d in list(range(0x325e - 16, 0x3265)) + list(range(0x6fde, 0x709b)): sb(e, d, 0)
         types = rnd.sample(range(90), 4)

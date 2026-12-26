@@ -4,17 +4,17 @@
  * draw list at A4+0x21FE; `drawList` reads it back the way the blitter `R+0x2398` does. Verified under Unicorn
  * (rules_oracle/rules7.py, __tests__/walk.test.ts). The decision tables are generated (`view-tables.ts`).
  *
- * Objects are in `objects.ts`, monsters in `monsters-view.ts`. Not ported: spell effects in the view and the outdoor view.
+ * Objects are in `objects.ts`, monsters in `monsters-view.ts`. Not ported: spell effects and missiles in the view.
  */
 import { g, type Mem } from './rules-mem';
 import { objectLayer, objectsSeen, stepFrames, FAR, MID, NEAR, HERE, type Spot, type Writer } from './objects';
 import { monsterLayer, monstersSeen, FAR_MONSTERS, MID_MONSTERS, NEAR_MONSTERS, HERE_MONSTERS, type MonsterSpot } from './monsters-view';
 import { cellAt, wallAt, BLOCK, MAZE, W } from './walk';
-import { GROUND, MIDDLE, SAMPLES, WALLS_FAR, WALLS_NEAR, type Graph, type Item } from './view-tables';
+import { GROUND, MIDDLE, OUTDOOR, SAMPLES, WALLS_FAR, WALLS_NEAR, type Graph, type Item } from './view-tables';
 
 export const LIST = 0x21fe;
 /** pointers to the loaded sprite sheets (and two other A4 slots the list names) */
-export const SHEET = { wall1: 0xc6a, wall2: 0xc6e, wall3: 0xc72, wall4: 0xc76, sky: 0xc86 } as const;
+export const SHEET = { wall1: 0xc6a, wall2: 0xc6e, wall3: 0xc72, wall4: 0xc76, sky: 0xc86, wall5: 0xc7a, wall6: 0xc7e, wall7: 0xc82, water: 0xc8a } as const;
 
 const s8 = (v: number) => (v << 24) >> 24;
 const s16 = (v: number) => (v << 16) >> 16;
@@ -48,9 +48,9 @@ function light(m: Mem, o: ViewOpts): void {
 
 /** the list writer: `at` is the A4 displacement of the last word written */
 class List implements Writer {
-  private at = 0x2218;
+  private at: number;
   private readonly m: Mem; private readonly o: ViewOpts;
-  constructor(m: Mem, o: ViewOpts) { this.m = m; this.o = o; }
+  constructor(m: Mem, o: ViewOpts, at = 0x2218) { this.m = m; this.o = o; this.at = at; }
   word(v: number) { this.at += 2; this.m.w16(g(this.at), v & 0xffff); }
   long(v: number) { this.at += 2; this.m.w32(g(this.at), v); this.at += 2; }
   sheet(d: number) { this.word(0xffff); this.long(this.m.r32(g(d))); }
@@ -107,6 +107,52 @@ export function redrawIndoor(m: Mem, o: ViewOpts = {}): void {
   objectsSeen(m);
   monstersSeen(m);
   composeIndoor(m, o);
+}
+
+/**
+ * `OV4+0x50B2`, the outdoor composer, without its missiles: the counters, the sky, 25 squares of ground (the wall word's
+ * bits 4-6 pick one of the map record's ground pictures, 0 is water), what stands on 23 of them (bits 0-2) and the four
+ * layers of objects and monsters between.
+ */
+export function composeOutdoor(m: Mem, o: { plainGround?: boolean; noThings?: boolean } = {}): void {
+  for (let i = 0; i < 8; i++) m.w8(g(0x333a + i), u8(m, 0x21e8 + i) - 1);
+  const count = (d: number) => m.w8(g(d), ((u8(m, d) + 1) & 0xff) % 18);
+  count(-0x332b); count(-0x332a); count(-0x3329);
+  m.w16(g(-0x219a), s16(m.r16(g(-0x219a)) + 1) % 4);
+  stepFrames(m);
+  const w = (d: number, v: number) => m.w16(g(d), v);
+  w(LIST, 0xffff); w(0x2206, 8); w(0x2204, 8); w(0x220a, 0); w(0x2202, 0); w(0x2200, 0); w(0x2208, 0x4000);
+  m.w32(g(0x2200), m.r32(g(SHEET.sky)));
+  const list = new List(m, {}, 0x220a);
+  const px = u8(m, W.x), py = u8(m, W.y), f = u8(m, W.facing);
+  const read = (i: number, mask: number) => i < 0 ? wallAt(m, px, py, mask)
+    : wallAt(m, s16(px + s8(u8(m, W.dx + f * 0x2e + i))), s16(py + s8(u8(m, W.dy + f * 0x2e + i))), mask);
+  const sheet = (kind: number) => SHEET.wall1 + 4 * (kind - 1);
+  const layers = [[FAR, FAR_MONSTERS], [MID, MID_MONSTERS], [NEAR, NEAR_MONSTERS], [[HERE], HERE_MONSTERS]] as const;
+  for (const row of OUTDOOR) {
+    if ('layer' in row) { const [objects, monsters] = layers[row.layer]!; layer(m, list, objects, monsters); }
+    else if ('ground' in row) {
+      const kind = o.plainGround ? 0 : read(row.ground, 0x70) >> 4;
+      list.sheet(kind ? sheet(kind) : SHEET.water);
+      list.item(row.item);
+    } else {
+      const kind = o.noThings ? 0 : read(row.thing, 7);
+      if (!kind) continue;
+      list.sheet(sheet(kind));
+      for (const it of row.items) list.item(it);
+    }
+  }
+  list.word(0xffff); list.word(0); list.word(0);
+}
+
+/** one redraw of an outdoor view (`OV4+0x5068`): the flags are cleared and no walls are sampled */
+export function redrawOutdoor(m: Mem, o: Parameters<typeof composeOutdoor>[1] = {}): void {
+  for (let d = 0x6fde; d <= 0x709a; d++) m.w8(g(d), 0);
+  m.w8(g(0xd3e), 0);
+  if (u8(m, W.events)) light(m, {});
+  objectsSeen(m);
+  monstersSeen(m);
+  composeOutdoor(m, o);
 }
 
 /** `first` marks the item straight after a sheet header */

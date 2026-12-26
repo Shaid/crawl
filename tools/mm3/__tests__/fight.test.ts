@@ -15,6 +15,8 @@ interface V { keys: number[]; used: number; returned: boolean; own: Record<strin
 describe.skipIf(!existsSync(EXE))('mm3 fights against the program', () => {
   const data = existsSync(EXE) ? dataHunkOf(new Uint8Array(readFileSync(EXE))) : new Uint8Array(0);
   const vectors = load('fight') as V[];
+  // the same on an outdoor map (`rules12.py --outdoor`)
+  const outdoors = load('fightout') as V[];
   // set as a run goes, so that it is known even when what follows cannot be read
   let astray = false;
   const run = (v: V, keys = v.keys) => {
@@ -35,8 +37,8 @@ describe.skipIf(!existsSync(EXE))('mm3 fights against the program', () => {
     const c = m.changes() as Record<string, number>;
     return { m, over, used, changes: c };
   };
-  it('leaves the game as the program leaves it', () => {
-    expect(vectors.length).toBeGreaterThanOrEqual(Number(process.env.MINV ?? 150));
+  const compare = (vectors: V[], min: number) => () => {
+    expect(vectors.length).toBeGreaterThanOrEqual(Number(process.env.MINV ?? min));
     const bad: string[] = [];
     let over = 0, unknown = 0;
     for (const [i, v] of vectors.entries()) {
@@ -57,8 +59,10 @@ describe.skipIf(!existsSync(EXE))('mm3 fights against the program', () => {
     expect(bad.slice(0, 12)).toEqual([]);
     expect(unknown).toBeLessThan(vectors.length / 10);
     if (process.env.MINV) console.log('compared', vectors.length - unknown, 'no verdict', unknown, 'over', over);
-    if (!process.env.MINV) expect(over).toBeGreaterThan(30);
-  }, 300000);
+    if (!process.env.MINV) expect(over).toBeGreaterThan(min / 5);
+  };
+  it('leaves the game as the program leaves it', compare(vectors, 150), 300000);
+  it('does the same out of doors', compare(outdoors, 80), 300000);
   it('notices other commands', () => {
     const differs = vectors.slice(0, 80).filter(v => {
       try {
