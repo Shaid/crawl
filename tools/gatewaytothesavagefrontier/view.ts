@@ -141,7 +141,7 @@ export function loadWallSet(
 }
 
 /** draw one view of a wall type with its top left at view cell (col, row) */
-function slice(scene: ViewScene, out: DrawOp[], col: number, row: number, type: number, view: number): void {
+function slice(rules: ViewRules, scene: ViewScene, out: DrawOp[], col: number, row: number, type: number, view: number): void {
   const slot = Math.floor((type - 1) / 5) + 1;
   const [offset, width, height] = VIEWS[view];
   const base = scene.large[slot - 1] ? (slot << 8) + 0x28 : 0;
@@ -150,7 +150,7 @@ function slice(scene: ViewScene, out: DrawOp[], col: number, row: number, type: 
     for (let c = col; c < col + width; c++, at++) {
       if (r < 0 || r > 10 || c < 0 || c > 10) continue;
       const code = scene.walls[at];
-      if (code) out.push({ kind: 'tile', cellX: c + 2, cellY: r + 2, tile: code + base });
+      if (code) out.push({ kind: 'tile', cellX: c + 2, cellY: r + 2, tile: rules.tile(code, slot, base) });
     }
   }
 }
@@ -174,16 +174,32 @@ function backdrop(scene: ViewScene, out: DrawOp[]): void {
   out.push({ kind: 'sky', cellX: 2, cellY: 7, index: 2 });
 }
 
+/**
+ * Where a title's composer differs from this one (Treasures of the Savage
+ * Frontier: tools/treasureofthesavagefrontier/view.ts). The walk over the
+ * squares is shared.
+ */
+export interface ViewRules {
+  wallAt(map: ViewMap, x: number, y: number, facing: Facing): number;
+  /** the number a drawn tile goes by, from its code, the wall set slot (1..3) and Gateway's offset for large sets */
+  tile(code: number, slot: number, base: number): number;
+  backdrop(scene: ViewScene, out: DrawOp[]): void;
+  /** along the far row, a square outside the map with no side wall forgets the front before it */
+  forgetsOutside: boolean;
+}
+
+export const VIEW_RULES: ViewRules = { wallAt, tile: (code, _slot, base) => code + base, backdrop, forgetsOutside: true };
+
 /** the whole view, in the order the game paints it */
-export function composeView(scene: ViewScene): DrawOp[] {
+export function composeView(scene: ViewScene, rules: ViewRules = VIEW_RULES): DrawOp[] {
   const out: DrawOp[] = [];
-  backdrop(scene, out);
+  rules.backdrop(scene, out);
   const { map, facing } = scene;
   const left = ((facing + 6) % 8) as Facing;
   const right = ((facing + 2) % 8) as Facing;
   const behind = ((facing + 4) % 8) as Facing;
   // the game's coordinates are signed words and are not wrapped while walking the view
-  const wall = (x: number, y: number, f: Facing) => wallAt(map, (x << 24) >> 24, (y << 24) >> 24, f);
+  const wall = (x: number, y: number, f: Facing) => rules.wallAt(map, (x << 24) >> 24, (y << 24) >> 24, f);
   const inside = (x: number, y: number) => inMap((x << 24) >> 24, (y << 24) >> 24);
   let bx = scene.x + 2 * STEP[facing][0];
   let by = scene.y + 2 * STEP[facing][1];
@@ -198,15 +214,14 @@ export function composeView(scene: ViewScene): DrawOp[] {
         let previous = 0;
         for (let n = 0; n < 4; n++) {
           const front = wall(x, y, facing);
-          if (!inside(x, y) && wall(x, y, right) === 0 && sign === -1) previous = 0;
-          if (!inside(x, y) && wall(x, y, left) === 0 && sign === 1) previous = 0;
+          if (rules.forgetsOutside && !inside(x, y) && wall(x, y, sign === -1 ? right : left) === 0) previous = 0;
           if (front) {
-            if (previous) slice(scene, out, VIEWS[9][3] + offset - sign, VIEWS[9][4], previous, 9);
+            if (previous) slice(rules, scene, out, VIEWS[9][3] + offset - sign, VIEWS[9][4], previous, 9);
             previous = front;
-            slice(scene, out, VIEWS[0][3] + offset, VIEWS[0][4], front, 0);
+            slice(rules, scene, out, VIEWS[0][3] + offset, VIEWS[0][4], front, 0);
           } else if (previous) {
             if (wall(x - STEP[dir][0], y - STEP[dir][1], dir)) {
-              slice(scene, out, VIEWS[9][3] + offset - sign, VIEWS[9][4], previous, 9);
+              slice(rules, scene, out, VIEWS[9][3] + offset - sign, VIEWS[9][4], previous, 9);
             }
             previous = 0;
           }
@@ -222,7 +237,7 @@ export function composeView(scene: ViewScene): DrawOp[] {
         let offset = 0;
         for (let n = 0; n < 3; n++) {
           const side = wall(x, y, dir);
-          if (side) slice(scene, out, VIEWS[view][3] + offset + (n ? sign : 0), VIEWS[view][4], side, view);
+          if (side) slice(rules, scene, out, VIEWS[view][3] + offset + (n ? sign : 0), VIEWS[view][4], side, view);
           offset += 2 * sign;
           x += STEP[dir][0];
           y += STEP[dir][1];
@@ -238,9 +253,9 @@ export function composeView(scene: ViewScene): DrawOp[] {
         const view = sign < 0 ? leftView : rightView;
         for (let n = 0; n < count; n++) {
           const ahead = wall(x, y, facing);
-          if (ahead) slice(scene, out, VIEWS[front][3] + offset, VIEWS[front][4], ahead, front);
+          if (ahead) slice(rules, scene, out, VIEWS[front][3] + offset, VIEWS[front][4], ahead, front);
           const side = wall(x, y, from);
-          if (side) slice(scene, out, VIEWS[view][3] + offset, VIEWS[view][4], side, view);
+          if (side) slice(rules, scene, out, VIEWS[view][3] + offset, VIEWS[view][4], side, view);
           offset -= sign * spread;
           x += STEP[dir][0];
           y += STEP[dir][1];

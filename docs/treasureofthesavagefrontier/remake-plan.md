@@ -57,6 +57,37 @@ script block at `0x8000`. Treasures accepts `1..0x334`, `0x401..0x800` and
 another address, and the read and write routines have another shape (6 of the 8
 script memory routines match weakly or not at all).
 
+## Round 2 (2026-12-26): script memory, view and step ported
+
+All confirmed against the game's own routines under Unicorn on synthetic data.
+
+- **Script address space** (`script-mem.ts`; `oracle/script_mem.py`,
+  `vectors/script-mem.json`): classifier 0x1A4E4, read 0x1ADB4, write 0x1B7FA
+  and the string pair. Blocks 1..0x334 (words), 0x401..0x800 (fields of the
+  current character, records of 0x1B2 bytes), 0x8000..0xB6B0 (script bytes).
+- **View** (`view.ts`; `oracle/view.py`, `vectors/view.json.gz`): 1,200 views
+  equal on composer 0x3EA7E, and the wall (0x3E3B6), door (0x3E946) and square
+  (0x3E4B4) queries. Gateway's walk over the squares is shared through
+  `ViewRules`. Differences: no walls outside the map on any level; a tile is
+  bank and index; the far row does not forget a front outside the map; its own
+  backdrop (script word 8 is the hour). 240 wall set loads equal 0x3F22C: codes
+  are not renumbered.
+- **Forward step** (`rules.ts`; `oracle/move.py`, `vectors/move.json.gz`):
+  1,500 cases equal 0x346C0 / 0x33ECE and clock 0x19886, only a side reading 1
+  being passed (script words 3, 0x19, clock 5..11; position A4-0x2A3C / -0x2A3A,
+  facing -0x2A38). Turning is code grade.
+
+Not covered: script word 0x40 set (the composer draws an overhead map), word
+0x13 clear (nothing is drawn), the backdrop routine used when A4-0x2A32 is set,
+locked doors, the step scripts' exits (the 3A-0x3D readers), pixels.
+
+Next (the shell entry): export art as `gsf:extract` does (`diskb/geo.glb`,
+`DiskC/WallDef.glb`, `walls.tlb`, `diska/Walls.tlb`, `Sky.tlb`). Gateway's
+palette and colour table are **not** byte-identical anywhere in the first data
+hunk, so both must be located. The saved game is shorter than Gateway's (10,221
+against 16,621 bytes) and Gateway's reader rejects it; it also opens with a
+byte 2 and script words from offset 1, but its party layout is not decoded.
+
 ## Decision
 
 1. **Own modules** for script memory and for whatever reads or writes named
