@@ -75,10 +75,16 @@ ensureExtracted(iso, CACHE_DIR, scenes);
 const tims: Record<string, string> = {};
 for (const scene of scenes) for (const [name, data] of readPak(readFileSync(join(CACHE_DIR, scene)))) if (/\.(TIM|WSA|CPS)$/.test(name)) tims[name] = b64(data);
 writeFileSync(join(out, 'tim.json'), JSON.stringify(tims));
+const shape = (s: ReturnType<typeof decodeShp>[number]) => ({ w: s.width, h: s.height, t: s.table ? b64(s.table) : undefined, d: b64(s.data) });
+// the champions' face pictures, and the script that sets up the kinds of item
+writeFileSync(join(out, 'party.json'), JSON.stringify({
+  faces: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => decodeShp(general.get(`FACE0${i}.SHP`)!).map(shape)),
+  onetime: b64(pak('STARTUP.PAK').get('ONETIME.INF')!),
+}));
 // the play screen's picture, and the compass shapes of GAMESHP.SHP (22..33: a dial per language, nine needles)
 writeFileSync(join(out, 'frame.json'), JSON.stringify({
   pixels: b64(decodeKyraBitmap(general.get('PLAYFLD.CPS')!)),
-  shapes: decodeShp(pak('STARTUP.PAK').get('GAMESHP.SHP')!).slice(0, 34).map(s => ({ w: s.width, h: s.height, t: s.table ? b64(s.table) : undefined, d: b64(s.data) })),
+  shapes: decodeShp(pak('STARTUP.PAK').get('GAMESHP.SHP')!).map(shape),
 }));
 writeFileSync(join(out, 'levels.json'), JSON.stringify({ levels: levels.filter(l => done.has(l.wallSet)) }));
 console.log(`${levels.filter(l => done.has(l.wallSet)).length} levels, ${done.size} wall sets -> ${out}`);

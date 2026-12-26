@@ -173,7 +173,22 @@ a pass is made each 50 ms: 3 ticks of the 60 Hz clock the delays count (§5, **c
 Nine 0x82-byte templates at rel 2656:0000 (name +2, face +0xd, id +0xe); the party is four such records at
 2803:362d (bit 0 of +0: present). The new game (`2d2c:135f`, **code**) takes a number 0 to 3 from the command line and
 adds template id -9, -1, -8 or -5. The remake lists the four names (read from the user's program) until one is clicked;
-any other command takes the first. It writes no character record yet. DS:4ee0 (stride 0xb5) is not the characters: its
+any other command takes the first.
+
+**Joining** (`2d74` +0x28; `tools/landsoflore/party.ts`, **harness** `rules_oracle/party.py`, 300 made-up cases): the
+template is copied to the record at the party's count; +0x4e = 1d12 + 6; for each of the eleven words from +0x50 that
+names a kind, an item is made (`07bc:012d`) and its number written back. `2d46:0034(member, id)` loads the faces and
+`07bc:047f(member, item, 0x80)` runs the kind's own script (not ported). Items are 400 records of 16 bytes at
+2803:1cfd (+0x0b level, +0x0c kind, +0x0e flags, bit 15 free; all free at the start: **hyp**). Kinds are set up by
+`ONETIME.INF` function 0 with script functions 13 and 14 (13 bytes each, **code**). The new game's other set-up writes
+of `2d2c:135f` are not applied.
+
+**Panel** (`0a21:022b` with `00ec`, `000b`, `0845:00ac`; **harness**, 1,800 made-up members): 66 x 34 at y = 143, x from
+`0a21:0a0c` (one member: 167). Face = `FACEnn.SHP` frame from +0x10, forced to 1 by flags 0x1108, 14 further on at half
+hit points or less; two bars (magic +0x3d / +0x3f, hit points +0x39 / +0x3b, the second one changing colour at a half
+and a quarter); labels; the icon of the first hand's item (or the bare hand) and of the school of magic (+0x41); parts
+darkened by flags; numbers at +0x44 and +0x42; the frame of the current member. `0845:122b` (how much of the magic
+picture is out of reach) is taken as 4. How a greyed face or a darkened part looks is the remake's (**hyp**). DS:4ee0 (stride 0xb5) is not the characters: its
 writers (`2d5f` +0x953 to +0xdc6, `057f:0437`) open and close animation slots.
 
 ## 5. Clocks

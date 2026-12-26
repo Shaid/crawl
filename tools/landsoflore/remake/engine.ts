@@ -13,6 +13,7 @@ import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewM
 import { needleTable, padAt, padButtons, type PadButton } from '../frame.ts';
 import { newCompass, swingCompass, type Compass, type CompassOp } from '../compass.ts';
 import { BUTTON as BUTTON_BOX, buttonPlaces, textWidth, type Spacing } from '../text.ts';
+import { addMember, clearItems, drawPanel, ITEMS, ITEM, ITEM_COUNT, panelPlaces, partySize, partyTables, record, RECORD, RECORDS, type PanelOp } from '../party.ts';
 import { champions, named, emptyTalk, fontOf, getString, say, textNative, windowOf, type BoxLine, type Buttons, type Talk, type TextAssets } from './talk.ts';
 import { copyRegion, openPicture, emptyTimRun, timArm, timLoad, timStep, TIM_TICKS, type Part, type Picture, type TimPorts, type TimRun } from './tim-run.ts';
 
@@ -47,6 +48,8 @@ export interface LolView {
   hasCompass: boolean;
   /** the button function 98 draws: its box, its text and where the text starts */
   label: { x: number; y: number; w: number; h: number; text: number[]; tx: number; ty: number } | null;
+  /** each member's panel: where it stands, whose faces, and what is drawn in it */
+  panels: { x: number; face: number; ops: (PanelOp & { text?: number[] })[] }[];
   /** the champions' names while none is chosen */
   choose: number[][] | null;
   /** the dialogue window while a conversation is open, cleared to its colour */
@@ -58,7 +61,7 @@ export interface LolView {
 }
 export interface ShapeRef { file: string; index: number }
 
-export interface LolWorld { levels: LevelFiles[]; exe: Uint8Array; decos: Decos; vmps: Record<string, Uint16Array>; text: TextAssets; /** the timed scripts and their pictures */ tims?: Record<string, Uint8Array> }
+export interface LolWorld { levels: LevelFiles[]; exe: Uint8Array; decos: Decos; vmps: Record<string, Uint16Array>; text: TextAssets; /** the timed scripts and their pictures */ tims?: Record<string, Uint8Array>; /** the kinds of item, and the face pictures for the view */ kinds?: Uint8Array[]; faces?: unknown }
 
 export interface LolState {
   world: LolWorld; level: number; g: LolRules; script: EmcScript; emc: EmcState | null;
@@ -407,13 +410,38 @@ const SAVED: [number, number][] = [[L.blocks, 0x2800], [0x804c, 0x100], [L.party
 
 const partyName = (s: LolState): Uint8Array => champions(s.world.exe)[Math.max(0, s.champion)]!;
 
+/** the template numbers of the four champions, in the order of the list (`2d2c` +0x1470: code) */
+const CHAMPION_IDS = [-9, -1, -8, -5];
+
+/** the chosen champion joins, as the program's new game has it */
+function join(s: LolState, n: number): void {
+  s.champion = n;
+  addMember(s.g, partyTables(s.world.exe), CHAMPION_IDS[n]!, {
+    dice: (times, sides) => s.g.roll(times, sides),
+    faces: () => { /* the faces are extracted before play */ },
+    itemScript: () => { /* a kind's own script is not ported */ },
+  });
+}
+
+/** the panels of the members present, as the program draws them (`2d2c`: the play screen) */
+function panels(s: LolState): LolView['panels'] {
+  const exe = s.world.exe, at = panelPlaces(partySize(s.g)), icons = partyTables(exe).icons;
+  return at.map((x, m) => ({
+    x, face: Math.abs((record(s.g, m)[14]! | (record(s.g, m)[15]! << 8)) << 16 >> 16),
+    // reach 4: the part of the magic picture that the level of skill darkens is not worked out (not ported)
+    ops: drawPanel(s.g, m, icons, { window: s.g.u16(0x7fd6), current: s.g.ds[0x7fe3]!, casting: s.g.u16(0x4d66), reach: 4, kinds: k => s.world.kinds?.[k] })
+      .map(o => (o.op === 'label' ? { ...o, text: [...getString(s.g, s.world.text, s.level, o.string)] } : o)),
+  }));
+}
+
+
 /** where the remake lists the champions, inside the text window's ground */
 export function championRow(x: number, y: number): number {
   const i = Math.floor((y - 133) / 9);
   return x >= 112 && x < 288 && i >= 0 && i < 4 ? i : -1;
 }
 
-export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorld, 'decos' | 'vmps' | 'text' | 'tims'>): Engine<LolWorld, LolState, LolCmd, LolEvent, LolView> {
+export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorld, 'decos' | 'vmps' | 'text' | 'tims' | 'kinds'>): Engine<LolWorld, LolState, LolCmd, LolEvent, LolView> {
   return {
     id: 'lol',
     timing: { tickMs: 50 },
@@ -431,6 +459,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       const s = makeState(world), o = (opts ?? {}) as { level?: number };
       s.g.w16(L.seed, seed); s.g.w16(L.seed + 2, seed >>> 16);
       // the program's new game (2d2c:135f, code): the party flags, then level 1; the level's set-up places the party
+      clearItems(s.g);
       s.g.w16(0x7fda, s.g.u16(0x7fda) | 0x1b);
       if ((o.level ?? 1) === 1) enter(s, 1);
       else jump(s, o.level!);
@@ -439,7 +468,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         s.g.w16(L.party, b); s.g.w16(L.dir, d);
         note(s, 'The party stands on a square the remake chose.');
       }
-      note(s, 'Click a champion\'s name; going on without doing so takes the first.');
+      note(s, 'Choose your champion: click a name. Walking on without doing so takes the first.');
       return s;
     },
     step(s, cmds) {
@@ -452,8 +481,8 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
           if (s.champion < 0) {
             // the choice the program gets from its opening (made there by a picture; here by a line of the remake)
             const row = c.kind === 'click' && c.at ? championRow(c.at.x, c.at.y) : c.kind === 'champion' ? c.n : -1;
-            if (c.kind === 'click' || c.kind === 'champion') { if (row >= 0) s.champion = row; continue; }
-            s.champion = 0;
+            if (c.kind === 'click' || c.kind === 'champion') { if (row >= 0 && row < 4) join(s, row); continue; }
+            join(s, 0);
           }
           // a click on one of the program's movement areas is that move (not while text or a conversation waits)
           if (c.kind === 'click' && c.at && !s.talk.pages.length && !s.held && !(s.g.u16(0x7fd6) & 2)) {
@@ -529,7 +558,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         level: s.level, wallSet: set, block, x: block & 31, y: block >> 5, facing: g.u16(L.dir) & 3,
         tiles: tileLayers(g.ds), ops: draw.ops, compass: g.u16(0x806a) & 0x4000 ? s.compassOps.slice() : [], pad: padButtons(exe), hasCompass: !!(g.u16(0x806a) & 0x4000),
         label: s.tim.label === null ? null : exitLabel(s, s.tim.label),
-        choose: s.champion < 0 ? champions(exe).map(n => [...n]) : null,
+        choose: s.champion < 0 ? champions(exe).map(n => [...n]) : null, panels: panels(s),
         textBack: g.u16(0x7fd6) & 2 && (s.talk.lines.length || s.talk.pages.length || s.talk.buttons) ? { ...windowOf(g, 4), colour: windowOf(g, 4).bg } : null,
         pictures: Object.values(s.tim.pics).filter(p => p.frame >= 0), parts: s.tim.parts.slice(), palette: s.tim.palette, shapes: s.shapes.slice(), shade: s.shade,
         box: {
@@ -542,12 +571,12 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 4, champion: s.champion, talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals)]])), tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
+        v: 4, champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals)]])), tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
     restore(world, bytes) {
-      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string]>; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number]; champion?: number };
+      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string]>; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number]; champion?: number; party?: [string, string] };
       if (j.v !== 3 && j.v !== 4) throw new Error('not a save of this version');
       const s = makeState(world);
       loadLevel(s, j.level);
@@ -559,6 +588,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       // loading the level above ran its set-up scripts again: their text is dropped, the saved box put back
       s.talk = j.talk ?? emptyTalk(); s.held = j.held ?? null; s.tim = j.tim ?? emptyTimRun(); s.shade = j.shade ?? s.shade;
       s.champion = j.champion ?? 0;
+      if (j.party) { const [r, i] = j.party.map(unb64); s.g.fs.set(r!, RECORDS); s.g.fs.set(i!, ITEMS); } else if (s.champion >= 0) join(s, s.champion);
       s.events = [];
       return s;
     },

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { padAt, padButtons } from '../frame.ts';
+import { ITEMS, partySize, record } from '../party.ts';
 import { makeLolEngine, championRow, type LolState, type LolView } from '../remake/engine.ts';
 import { loadAssets } from '../remake/level-data.ts';
 import { champions, named } from '../remake/talk.ts';
@@ -59,5 +60,25 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore play fra
     const t = engine.newGame(world, 3) as LolState;
     engine.step(t, [{ kind: 'turn', dir: 'left' }]);
     expect(t.champion).toBe(0);
+  });
+
+  it('the champion joins the party: a record, items for what they carry, and a panel', async () => {
+    const { engine, world } = await setup();
+    expect(world.kinds!.length).toBeGreaterThan(200);
+    for (let n = 0; n < 4; n++) {
+      const s = engine.newGame(world, 3) as LolState;
+      expect((engine.view(s) as LolView).panels).toEqual([]);
+      engine.step(s, [{ kind: 'champion', n }]);
+      expect(partySize(s.g)).toBe(1);
+      const r = record(s.g, 0);
+      for (let i = 0; i < 11; i++) {
+        const item = r[0x50 + 2 * i]! | (r[0x51 + 2 * i]! << 8);
+        if (item) expect(world.kinds![s.g.fs[ITEMS + 16 * item + 0x0c]! | (s.g.fs[ITEMS + 16 * item + 0x0d]! << 8)]).toBeDefined();
+      }
+      const panel = (engine.view(s) as LolView).panels[0]!;
+      expect(panel.x).toBe(167);
+      expect(panel.ops.filter(o => o.op === 'face' || o.op === 'shape').length).toBeGreaterThan(2);
+      expect((engine.view(engine.restore(world, engine.save(s))) as LolView).panels).toEqual([panel]);
+    }
   });
 });

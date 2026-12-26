@@ -10,6 +10,7 @@ import { BUTTON, drawText, textWidth, type Font } from '../text';
 import type { LolView } from './engine';
 import type { Wsa } from '../wsa';
 import type { Decos, SetJson } from './level-data';
+import type { PartyJson, ShapeJson } from './level-data';
 
 const AT = { x: 112, y: 0 }, W = 176, H = 120;
 
@@ -97,6 +98,34 @@ export function composeFrame(v: Pick<LolView, 'compass' | 'textBack' | 'hasCompa
   return screen;
 }
 
+/**
+ * The members' panels on the screen (`0a21:022b`): each is 66 x 34 at y 143. The pieces and their places are the
+ * program's (harness); how a greyed face and a part out of use are darkened is ours (hyp).
+ */
+export function composePanels(screen: Uint8Array, panels: LolView['panels'], faces: BlitShape[][], shapes: BlitShape[], font: Font): void {
+  const all: Window = { x: 0, y: 0, w: SCREEN_W / 8, h: SCREEN_H };
+  for (const p of panels) {
+    const own = new Uint8Array(SCREEN_W * SCREEN_H);
+    const put = (x: number, y: number, c: number) => { if (x >= 0 && y >= 0 && x < 66 && y < 34) own[y * SCREEN_W + x] = c; };
+    const rect = (x1: number, y1: number, x2: number, y2: number, c: number) => { for (let y = y1; y <= y2; y++) for (let x = x1; x <= x2; x++) put(x, y, c); };
+    const shape = (s: BlitShape | undefined, x: number, y: number) => { if (s) drawShape(own, s, x, y, all, false, null, 0x100, 0x100); };
+    const print = (t: ArrayLike<number>, x: number, y: number, fg: number) => drawText(own, font, t, x, y, fg, 0, { letter: -2, line: 0 }, [0, fg, fg, fg]);
+    for (const o of p.ops) {
+      if (o.op === 'face') shape(faces[p.face - 1]?.[o.frame], o.x, o.y);
+      else if (o.op === 'shape') shape(shapes[o.shape], o.x, o.y);
+      else if (o.op === 'line' || o.op === 'fill') rect(o.x1, o.y1, o.x2, o.y2, o.colour);
+      else if (o.op === 'label') print(o.text ?? [], o.x, o.y, o.colour);
+      else if (o.op === 'number') print([...String(o.value)].map(c => c.charCodeAt(0)), o.x, o.y, 0xfe);
+      else if (o.op === 'dim') { for (let y = o.y; y < o.y + o.h; y++) for (let x = o.x + (y & 1); x < o.x + o.w; x += 2) put(x, y, 1); }
+      else if (o.op === 'frame' || o.op === 'box') {
+        const c = o.op === 'frame' ? o.colour : 1;
+        rect(0, 0, 65, 0, c); rect(0, 33, 65, 33, c); rect(0, 0, 0, 33, c); rect(65, 0, 65, 33, c);
+      }
+    }
+    for (let y = 0; y < 34 && 143 + y < SCREEN_H; y++) for (let x = 0; x < 66; x++) screen[(143 + y) * SCREEN_W + p.x + x] = own[y * SCREEN_W + x]! || screen[(143 + y) * SCREEN_W + p.x + x]!;
+  }
+}
+
 /** the text window and its buttons on a 320 x 200 screen; the button's own frame and fill are ours */
 export function composeBox(box: LolView['box'], font: Font, label: LolView['label'] = null, choose: LolView['choose'] = null): Uint8Array {
   const screen = new Uint8Array(SCREEN_W * SCREEN_H);
@@ -107,6 +136,7 @@ export function composeBox(box: LolView['box'], font: Font, label: LolView['labe
     print(label.text, label.tx, label.ty, 0x90, 0);
   }
   // the champions, listed by the remake (the program chooses by picture in its opening)
+  if (choose) print([...'Choose your champion: click a name.'].map(c => c.charCodeAt(0)), 90, 124, box.colours[1] || 0xfe, 0);
   choose?.forEach((name, i) => print([...name], 120, 133 + 9 * i, box.colours[1] || 0xfe, 0));
   box.buttons?.labels.forEach((label, i) => {
     const { x, y } = box.buttons!.places[i]!;
@@ -131,7 +161,9 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
   const pc = panel.getContext('2d')!;
   const fj = await get<{ pixels: string; shapes: { w: number; h: number; t?: string; d: string }[] }>('frame.json');
   const bytes = (d: string) => Uint8Array.from(atob(d), ch => ch.charCodeAt(0));
-  const frame: Frame = { pixels: bytes(fj.pixels), shapes: fj.shapes.map(q => ({ width: q.w, height: q.h, table: q.t === undefined ? null : bytes(q.t), data: bytes(q.d) })) };
+  const shape = (q: ShapeJson): BlitShape => ({ width: q.w, height: q.h, table: q.t === undefined ? null : bytes(q.t), data: bytes(q.d) });
+  const faces = (await get<PartyJson>('party.json')).faces.map(f => f.map(shape));
+  const frame: Frame = { pixels: bytes(fj.pixels), shapes: fj.shapes.map(shape) };
   const sets = new Map<string, Paint | null>();
   const files = parseFiles(await get('tim.json')), wsas = new Map<string, Wsa>();
   const wsaOf = (name: string) => wsas.get(name) ?? (files[name] ? (wsas.set(name, decodeWsa(files[name]!)), wsas.get(name)) : undefined);
@@ -174,6 +206,7 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
       c.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
       c.drawImage(small, AT.x * k, AT.y * k, W * k, H * k);
       const screen = composeFrame(v, frame);
+      composePanels(screen, v.panels, faces, frame.shapes, font);
       const fimg = pc.createImageData(320, 200);
       for (let i = 0; i < screen.length; i++) if (!(i % 320 >= AT.x && i % 320 < AT.x + W && i < 320 * H)) fimg.data.set([...colour(screen[i]!), 255], 4 * i);
       pc.putImageData(fimg, 0, 0);

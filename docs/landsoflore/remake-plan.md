@@ -16,7 +16,7 @@ Started 2026-12-26. Rules from the user's `MAIN.EXE` only (`dosvga/game-rules.md
 
 1. **Rest of the conversations.** Timed scripts, pictures, the leave button and the frame are in (game-rules 4.3, 4.4); left: shop choices (134 and the click areas), `.TLC`.
 2. **The screen.** The panels the program draws over the frame (money, spell list, portraits).
-3. **Party and items.** Character records (four of 0x82 bytes at 2803:362d, game-rules 4.5), inventory, items on the
+3. **Items.** The champion's record, starting items and panel are in (game-rules 4.5). Next: inventory, items on the
    floor and in the hand (functions 15, 17, 73), shops.
 4. **Monsters and combat.** Monster records and their timers (56), attacks, damage, death.
 5. **Magic, camp and rest, automap, saving as the game does.**

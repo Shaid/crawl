@@ -1,4 +1,5 @@
 /** what `npm run lol:extract` writes under `public/assets/landsoflore/dosvga/engine/` (from the user's files; gitignored) */
+import { itemKinds } from './kinds.ts';
 import type { BlitShape } from '../blit.ts';
 import type { TextAssets } from './talk.ts';
 
@@ -32,6 +33,9 @@ export const parseText = (j: TextJson): TextAssets => ({
 export const parseFiles = (j: Record<string, string>): Record<string, Uint8Array> => Object.fromEntries(Object.entries(j).map(([n, d]) => [n, unb64(d)]));
 
 /** everything the engine reads besides the user's program */
+export interface ShapeJson { w: number; h: number; t?: string; d: string }
+export interface PartyJson { faces: ShapeJson[][]; /** base64: the program's start-up script */ onetime: string }
+
 export async function loadAssets(json: <T>(path: string) => Promise<T | null | undefined>) {
   const lj = await json<LevelsJson>('levels.json'), dj = await json<DecoJson>('deco.json');
   if (!lj || !dj) return null;
@@ -45,5 +49,7 @@ export async function loadAssets(json: <T>(path: string) => Promise<T | null | u
   if (!tj) return null;
   const sj = await json<Record<string, string>>('tim.json');
   if (!sj) return null;
-  return { levels, decos: parseDecos(dj), vmps, text: parseText(tj), tims: parseFiles(sj) };
+  const pj = await json<PartyJson>('party.json');
+  if (!pj) return null;
+  return { levels, decos: parseDecos(dj), vmps, text: parseText(tj), tims: parseFiles(sj), kinds: itemKinds(unb64(pj.onetime)), faces: pj.faces };
 }
