@@ -29,6 +29,7 @@
     "ishar:vm-extract": "npx tsx tools/ishar/amigaaga/vm-extract.ts",
     "eotb:extract": "npx tsx tools/eotb/remake/extract.ts",
     "eotb:sound": "npx tsx tools/eotb/sound/render.ts",
+    "lol:extract": "npx tsx tools/landsoflore/remake/extract.ts",
     "eotb2:extract": "npx tsx tools/eotb2/remake/extract.ts",
     "eotb2:sound": "npx tsx tools/eotb2/remake/sound-render.ts",
     "ap2:assets": "npx tsx tools/abandonedplaces2/amiga/export-walker.ts",

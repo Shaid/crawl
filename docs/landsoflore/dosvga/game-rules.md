@@ -1,0 +1,235 @@
+# Lands of Lore (DOS CD): rules of the program
+
+Read from the user's `MAIN.EXE`; round 1, 2026-12-26. Grades: **harness** = compared with the program's own routine
+under Unicorn (`tools/landsoflore/rules_oracle/`, made-up state), **code** = read from the disassembly, **hyp**, **open**.
+Addresses are `segment:offset` with the segment relative to the load module.
+
+## 1. The program
+
+Borland C++ large model with VROOMM overlays, 16-bit real mode: no DOS extender, nothing packed. MZ header 0x3800
+bytes, the `FBOV` overlay block behind the load module (77 units with entries), a segment table of 295 records.
+Default data segment 0x2e2d; a second data segment 0x2803 (0x3885 bytes: monsters 0x2e bytes each at 0x15fa, items
+16 bytes each at 0x1cfd, per-wall click type and automap byte, the level script record). The loader is EOB1's
+(`rules_oracle/exe.py`).
+
+## 2. Verified routines (harness)
+
+| Routine | Address | What | Vectors |
+|---|---|---|---|
+| random number | 0000:0a6a | the C library's generator, seed at DS:3e0c | 500 |
+| dice | 0845:0636 | times x 1..pips, divisor 0x8000 | 700 |
+| neighbouring square | 09aa:0183 | 32 x 32 torus, offsets at DS:2236 | 400 |
+| wall flag test | 0845:0cf7 | wall facing the mover, or any side; square flag 0x10 blocks | 600 |
+| may the party enter | 09aa:0404 | wall flag 1, or a monster in the square's object chain | 700 |
+| map coordinates | 1aff:030e | | 200 |
+| step, four pad buttons, two turns | 09aa:0458, 0197, 01e4, 0219, 026a, 02bb, 033f | calls in order and memory | 2100 |
+| door switch, door start, door timer | 13e8:0358, 03e9, 0bbc:004a | three moving doors at DS:4ed0 | 900 |
+| wall clicks and their dispatcher | 13e8:00d4, 011c, 017c, 01dc, 01f1, 02fa | types 1 to 5 by the wall's click type; 6 (13e8:0261) not ported | 1600 |
+| wall table loader | 2d2c:14a0 | `.WLL` records into five tables | 80 |
+| script interpreter | 0f28:032c, 035f, 04a0 | 550 made-up scripts, 23,232 steps, 1,385 native calls | 550 |
+| 9 script functions | see section 5 | | 1400 |
+
+Vectors left out: interpreter runs that left the code, underflowed the script stack or divided by zero (550 of 1100).
+Null controls in `__tests__/rules.test.ts` and `emc.test.ts`. Eye of the Beholder's routines on these vectors: the
+random number holds (500 of 500); the dice hold for the 480 of 700 cases whose arguments fit a signed byte (EOB takes
+bytes and a bonus; this program takes words). No other EOB routine was run here.
+
+## 3. Squares, walls, movement
+
+A level is 32 x 32 squares; the record in memory is 10 bytes at DS:8203: walls N E S W, object list, draw list, a
+direction byte (set to 5 on load), flags. The wall numbers index the level's `.WLL` tables: picture DS:53be, decoration
+DS:536e, flags DS:531e (1 blocks, 8 which side pair is the door, 0x10 open, 0x20 shut), click type 2803:0056,
+automap 2803:3835. A step writes the square, runs the scripts of the square left (flags 4, later 8) and entered
+(1, later 2), and clears the four walls of a square whose north wall is 0x1a. A turn runs flags 0x4000 and 0x10.
+The grid loader (2d2c:057c, code) copies the four walls of each square of the `.CMZ` and marks squares whose first
+wall has automap byte 0x11.
+
+## 4. Level scripts
+
+A function runs when the word before its start holds one of the flags asked for (0845:1343, code). Variables: 0 the
+flags, 1 0xffff, 5 the square, 6 the last step's direction. Function N is square N's; 0x400 is run once when the
+level's script is loaded (2d2c:158e). The interpreter is as `decode-emc.ts` describes; a jump target is taken modulo
+0x8000 words and nothing checks the stack's bounds.
+
+## 5. The script functions
+
+Calls in the user's `LEVELn.INF` / `.INI` (all 29 levels) and in the other two scripts; counts only, numbers never
+called are left out. 175 of 192 are called, 12704 calls; the 9 ported ones make 4132 of them.
+
+| No. | Address | In levels | Elsewhere | What it does | Grade |
+|---|---|---|---|---|---|
+| 0 | `0fbe:007f` | 907 | 0 | set a block's wall (one side or all four); a wall kind with bit 4 first removes monsters there | harness, ported |
+| 94 | `0fbe:1cf7` | 737 | 7 | a character says a line (text and speech) | code |
+| 87 | `0fbe:1a72` | 626 | 14 | play a sound effect | code |
+| 8 | `0fbe:02e8` | 632 | 6 | test a game flag | harness, ported |
+| 1 | `0fbe:00dd` | 612 | 0 | wall number on a side of a block | harness, ported |
+| 7 | `0fbe:0290` | 524 | 7 | set or clear a game flag | harness, ported |
+| 33 | `0fbe:0a52` | 477 | 0 | is the pointer inside a rectangle | code |
+| 3 | `0fbe:0053` | 433 | 6 | dice | harness, ported |
+| 48 | `0fbe:0e81` | 396 | 8 | set one of the game's variables by number (square, direction, item in hand, ...) | harness, ported |
+| 56 | `0fbe:1239` | 307 | 1 | - | open |
+| 14 | `2d50:0043` | 0 | 285 | - | open |
+| 28 | `0fbe:0a4a` | 274 | 5 | the party's direction | harness, ported |
+| 18 | `0fbe:04a8` | 199 | 60 | a property of an item | code |
+| 17 | `0fbe:03fc` | 228 | 0 | make an item and put it into the level | code |
+| 83 | `0fbe:1a1d` | 211 | 0 | the item in hand | harness, ported |
+| 26 | `0fbe:08cb` | 209 | 0 | - | open |
+| 73 | `0fbe:181b` | 204 | 3 | - | open |
+| 55 | `0fbe:1126` | 200 | 3 | - | open |
+| 148 | `2d2c:00b6` | 199 | 4 | load a named file (067a:084d) | hyp |
+| 25 | `2d5f:00d9` | 175 | 0 | - | open |
+| 98 | `2d5f:0106` | 174 | 0 | - | open |
+| 35 | `0fbe:0b0f` | 173 | 0 | - | open |
+| 111 | `0fbe:1fa0` | 131 | 8 | print a message | code |
+| 99 | `0fbe:1df1` | 134 | 0 | sound or music call | hyp |
+| 36 | `0fbe:0c11` | 133 | 0 | - | open |
+| 27 | `2d5f:00de` | 121 | 0 | - | open |
+| 100 | `0fbe:1e0e` | 121 | 0 | sound or music call | hyp |
+| 49 | `0fbe:0f94` | 111 | 0 | open or shut the door of a block | harness, ported |
+| 15 | `0fbe:0341` | 108 | 2 | make an item | code |
+| 69 | `0fbe:170f` | 103 | 0 | set up to three answer buttons | code |
+| 6 | `0fbe:0273` | 90 | 2 | wait a number of ticks | code |
+| 78 | `0fbe:1910` | 91 | 0 | load a timed animation script (.TIM) | code |
+| 80 | `0fbe:19e1` | 89 | 0 | release a timed animation script | code |
+| 117 | `0fbe:22fb` | 89 | 0 | - | open |
+| 4 | `0fbe:0168` | 85 | 0 | one of the pad and interface actions (step, turn) by number | code |
+| 34 | `0fbe:0aa2` | 85 | 0 | - | open |
+| 2 | `0fbe:014b` | 80 | 0 | redraw the view | code |
+| 12 | `0fbe:0322` | 68 | 12 | delete the item in hand | code |
+| 63 | `2d2c:00a7` | 78 | 1 | - | open |
+| 11 | `2d2c:0093` | 76 | 1 | - | open |
+| 79 | `0fbe:19ad` | 77 | 0 | run a timed animation script | hyp |
+| 47 | `0fbe:0dd3` | 69 | 6 | - | open |
+| 106 | `0fbe:1f39` | 73 | 0 | - | open |
+| 60 | `2d2c:00ca` | 71 | 0 | - | open |
+| 42 | `0fbe:0d17` | 69 | 0 | - | open |
+| 58 | `0fbe:11db` | 64 | 3 | - | open |
+| 103 | `0fbe:1e6c` | 67 | 0 | - | open |
+| 65 | `0fbe:155a` | 55 | 11 | - | open |
+| 57 | `0fbe:11cb` | 58 | 6 | - | open |
+| 122 | `0fbe:24e9` | 60 | 0 | - | open |
+| 72 | `0fbe:17d9` | 59 | 0 | - | open |
+| 96 | `0fbe:1a93` | 57 | 0 | - | open |
+| 114 | `0fbe:2188` | 54 | 3 | - | open |
+| 52 | `0fbe:1063` | 55 | 0 | - | open |
+| 41 | `0fbe:0c8a` | 49 | 3 | - | open |
+| 85 | `0fbe:1a27` | 49 | 0 | - | open |
+| 91 | `0fbe:1b20` | 47 | 0 | - | open |
+| 147 | `2d5f:00c0` | 45 | 0 | - | open |
+| 95 | `0fbe:1cea` | 40 | 2 | - | open |
+| 139 | `2d5f:0098` | 42 | 0 | - | open |
+| 70 | `0fbe:1784` | 40 | 1 | - | open |
+| 89 | `0fbe:1ad1` | 41 | 0 | - | open |
+| 138 | `2d5f:0093` | 40 | 0 | - | open |
+| 107 | `2d2c:00c5` | 39 | 0 | - | open |
+| 146 | `2d5f:00bb` | 37 | 0 | - | open |
+| 19 | `0fbe:0677` | 9 | 27 | - | open |
+| 29 | `0fbe:319d` | 36 | 0 | - | open |
+| 9 | `2d2c:0089` | 35 | 0 | - | open |
+| 39 | `0fbe:0c5a` | 33 | 0 | - | open |
+| 30 | `2d2c:00de` | 31 | 0 | - | open |
+| 10 | `2d2c:008e` | 29 | 0 | - | open |
+| 86 | `2d2c:00ac` | 29 | 0 | - | open |
+| 88 | `0fbe:177a` | 29 | 0 | - | open |
+| 174 | `2d7d:0025` | 28 | 0 | - | open |
+| 102 | `0fbe:1e28` | 27 | 0 | - | open |
+| 45 | `0fbe:0db9` | 26 | 0 | - | open |
+| 127 | `0fbe:25d1` | 25 | 1 | - | open |
+| 140 | `2d5f:009d` | 26 | 0 | - | open |
+| 132 | `0fbe:2798` | 25 | 0 | - | open |
+| 92 | `0fbe:1c17` | 18 | 5 | - | open |
+| 150 | `0fbe:2a1f` | 21 | 1 | - | open |
+| 24 | `2d2c:00a2` | 21 | 0 | - | open |
+| 133 | `0fbe:27f6` | 21 | 0 | - | open |
+| 136 | `0fbe:2922` | 21 | 0 | - | open |
+| 141 | `2d5f:00a2` | 21 | 0 | - | open |
+| 46 | `0fbe:0d8c` | 20 | 0 | - | open |
+| 187 | `0fbe:33b5` | 9 | 11 | - | open |
+| 110 | `0fbe:1f4e` | 19 | 0 | - | open |
+| 135 | `0fbe:28cc` | 19 | 0 | - | open |
+| 155 | `2d5f:00ca` | 18 | 0 | - | open |
+| 20 | `0fbe:079e` | 1 | 16 | - | open |
+| 21 | `2d2c:0098` | 17 | 0 | - | open |
+| 22 | `2d2c:009d` | 17 | 0 | - | open |
+| 68 | `0fbe:162c` | 17 | 0 | - | open |
+| 82 | `2d5f:0115` | 17 | 0 | - | open |
+| 51 | `0fbe:313b` | 15 | 0 | - | open |
+| 81 | `2d5f:0110` | 15 | 0 | - | open |
+| 154 | `2d5f:00c5` | 15 | 0 | - | open |
+| 40 | `0fbe:0c6a` | 14 | 0 | - | open |
+| 53 | `2d2c:00d4` | 14 | 0 | load a decoration record | code |
+| 54 | `2d2c:00cf` | 14 | 0 | clear the walls' decoration numbers | code |
+| 71 | `0fbe:17b8` | 14 | 0 | - | open |
+| 130 | `0fbe:269d` | 0 | 14 | - | open |
+| 116 | `0fbe:22dc` | 13 | 0 | - | open |
+| 156 | `2d5f:00cf` | 13 | 0 | - | open |
+| 185 | `0fbe:33a8` | 13 | 0 | - | open |
+| 37 | `0fbe:0c40` | 10 | 2 | - | open |
+| 38 | `0fbe:0c4d` | 10 | 2 | - | open |
+| 76 | `0fbe:1870` | 12 | 0 | - | open |
+| 172 | `0fbe:2f13` | 12 | 0 | - | open |
+| 176 | `0fbe:2f7d` | 1 | 10 | - | open |
+| 189 | `0fbe:3457` | 11 | 0 | - | open |
+| 16 | `0fbe:037f` | 10 | 0 | - | open |
+| 59 | `0fbe:122c` | 6 | 4 | - | open |
+| 134 | `0fbe:28b5` | 10 | 0 | - | open |
+| 152 | `0fbe:2aff` | 10 | 0 | - | open |
+| 163 | `0fbe:2e01` | 9 | 0 | - | open |
+| 178 | `2d5f:00ed` | 9 | 0 | - | open |
+| 109 | `0fbe:20c5` | 0 | 8 | - | open |
+| 123 | `0fbe:254c` | 8 | 0 | - | open |
+| 188 | `0fbe:342b` | 8 | 0 | - | open |
+| 75 | `2d74:002a` | 7 | 0 | - | open |
+| 112 | `0fbe:20df` | 4 | 3 | - | open |
+| 113 | `0fbe:2126` | 0 | 6 | - | open |
+| 179 | `2d5f:00e3` | 6 | 0 | - | open |
+| 181 | `0fbe:30f8` | 5 | 1 | - | open |
+| 97 | `0fbe:1d58` | 3 | 2 | - | open |
+| 124 | `0fbe:25aa` | 5 | 0 | - | open |
+| 142 | `2d5f:00a7` | 5 | 0 | - | open |
+| 173 | `0fbe:2f3f` | 0 | 5 | - | open |
+| 190 | `0fbe:34b8` | 5 | 0 | - | open |
+| 64 | `0fbe:151c` | 0 | 4 | - | open |
+| 90 | `0fbe:0110` | 4 | 0 | - | open |
+| 104 | `0fbe:1f05` | 4 | 0 | - | open |
+| 131 | `0fbe:2725` | 4 | 0 | - | open |
+| 143 | `2d5f:00ac` | 4 | 0 | - | open |
+| 151 | `0fbe:2a97` | 4 | 0 | - | open |
+| 153 | `0fbe:2ba4` | 4 | 0 | - | open |
+| 157 | `0fbe:2c12` | 4 | 0 | - | open |
+| 158 | `0fbe:2c5c` | 3 | 1 | - | open |
+| 167 | `0fbe:2eca` | 3 | 1 | - | open |
+| 180 | `2d5f:00e8` | 4 | 0 | - | open |
+| 31 | `2d5f:0124` | 3 | 0 | - | open |
+| 32 | `2d5f:0129` | 3 | 0 | - | open |
+| 115 | `0fbe:2290` | 2 | 1 | - | open |
+| 129 | `0fbe:2647` | 0 | 3 | - | open |
+| 165 | `0fbe:2e3f` | 3 | 0 | - | open |
+| 182 | `2d0a:002f` | 3 | 0 | - | open |
+| 184 | `0fbe:336f` | 2 | 1 | - | open |
+| 50 | `0fbe:0fe7` | 2 | 0 | - | open |
+| 93 | `0fbe:333f` | 2 | 0 | - | open |
+| 108 | `0fbe:2087` | 0 | 2 | - | open |
+| 120 | `2d86:0034` | 1 | 1 | - | open |
+| 164 | `2d46:004d` | 2 | 0 | - | open |
+| 171 | `0fbe:05fa` | 0 | 2 | - | open |
+| 186 | `2d5f:0138` | 2 | 0 | - | open |
+| 13 | `2d50:003e` | 0 | 1 | - | open |
+| 62 | `0fbe:1515` | 0 | 1 | - | open |
+| 74 | `0fbe:308b` | 0 | 1 | - | open |
+| 84 | `0fbe:3244` | 0 | 1 | - | open |
+| 101 | `0fbe:334b` | 1 | 0 | - | open |
+| 105 | `0fbe:3282` | 1 | 0 | - | open |
+| 121 | `0fbe:24b4` | 1 | 0 | - | open |
+| 125 | `2d77:0020` | 1 | 0 | - | open |
+| 126 | `0fbe:25c4` | 1 | 0 | - | open |
+| 137 | `0fbe:29f0` | 1 | 0 | - | open |
+| 159 | `0fbe:2cbe` | 1 | 0 | - | open |
+| 160 | `0fbe:2cf4` | 1 | 0 | - | open |
+| 166 | `0fbe:2e7d` | 1 | 0 | - | open |
+| 168 | `0fbe:2ec1` | 1 | 0 | - | open |
+| 169 | `0fbe:2ef6` | 0 | 1 | - | open |
+| 170 | `2cef:0039` | 0 | 1 | - | open |
+| 175 | `2d5f:00d4` | 1 | 0 | - | open |
+| 177 | `0fbe:3081` | 1 | 0 | - | open |
+| 183 | `0fbe:3218` | 1 | 0 | - | open |

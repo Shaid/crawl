@@ -1,0 +1,41 @@
+/**
+ * Lands of Lore's registration for the generic shell. In tools/remake/engines.ts:
+ * `import { lolEntry } from '../landsoflore/remake/shell-entry';` and add `lolEntry` to the list.
+ * Levels, scripts and wall sets come from `npm run lol:extract`.
+ */
+import type { EngineEntry } from '../../remake/registry';
+import { makeLolEngine, type LolCmd, type LolEvent, type LolView } from './engine';
+import { parseLevels, type LevelsJson } from './level-data';
+
+const k = (cmd: LolCmd, repeat = true) => ({ cmd, repeat });
+export const LOL_KEYMAP: Record<string, { cmd: LolCmd; repeat: boolean }> = {
+  KeyW: k({ kind: 'move', dir: 'forward' }), ArrowUp: k({ kind: 'move', dir: 'forward' }),
+  KeyS: k({ kind: 'move', dir: 'back' }), ArrowDown: k({ kind: 'move', dir: 'back' }),
+  KeyA: k({ kind: 'move', dir: 'left' }), KeyD: k({ kind: 'move', dir: 'right' }),
+  KeyQ: k({ kind: 'turn', dir: 'left' }), ArrowLeft: k({ kind: 'turn', dir: 'left' }),
+  KeyE: k({ kind: 'turn', dir: 'right' }), ArrowRight: k({ kind: 'turn', dir: 'right' }),
+  Space: k({ kind: 'click' }, false), Enter: k({ kind: 'click' }, false),
+  PageDown: k({ kind: 'level', step: 1 }, false), PageUp: k({ kind: 'level', step: -1 }, false),
+};
+
+export const describeEvent = (e: LolEvent): string | null =>
+  e.type === 'sound' ? null : e.type === 'blocked' ? 'You can\'t go that way.' : e.type === 'note' ? e.text : `error: ${e.text}`;
+
+export const lolEntry: EngineEntry = {
+  id: 'lol',
+  title: 'Lands of Lore (DOS), walking only',
+  dataDirs: ['landsoflore/dosvga'],
+  assetBase: '/assets/landsoflore/dosvga/engine',
+  engine: makeLolEngine(null),
+  bind: async assets => {
+    const j = await assets.json<LevelsJson>('levels.json');
+    return makeLolEngine(j ? parseLevels(j) : null);
+  },
+  hints: {
+    keymap: LOL_KEYMAP,
+    help: 'W/S step, A/D sidestep, Q/E turn; Space, or a click on the view, uses the wall ahead. PageUp / PageDown jump to another level (the remake\'s own keys). No party, items, monsters, sound or dialogue yet.',
+    describeEvent,
+    hud: (v: LolView) => [`level ${v.level} (${v.wallSet})  x ${v.x} y ${v.y}  facing ${'NESW'[v.facing]}`],
+    viewFactory: async ctx => (await import('./view-factory')).createLolView(ctx),
+  },
+};
