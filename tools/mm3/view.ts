@@ -94,7 +94,8 @@ export function redrawIndoor(m: Mem, o: ViewOpts = {}): void {
   composeIndoor(m, o);
 }
 
-export interface Draw { sheet: number; x: number; y: number; flags: number; frame: number }
+/** `first` marks the item straight after a sheet header */
+export interface Draw { sheet: number; x: number; y: number; flags: number; frame: number; first?: boolean }
 /**
  * The list as the blitter reads it. A header is a marker word, then a sheet pointer (0 = the end of the list). Straight
  * after a header only 0xFFFF starts the next header; after a drawn item any negative word does.
@@ -110,8 +111,8 @@ export function drawList(m: Mem): Draw[] {
       fresh = true;
       continue;
     }
+    out.push({ sheet, x: s16(first), y: s16(m.r16(g(at + 2))), flags: m.r16(g(at + 4)), frame: m.r16(g(at + 6)), ...(fresh ? { first: true } : {}) });
     fresh = false;
-    out.push({ sheet, x: s16(first), y: s16(m.r16(g(at + 2))), flags: m.r16(g(at + 4)), frame: m.r16(g(at + 6)) });
     at += 8;
   }
   return out;

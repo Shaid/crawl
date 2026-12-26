@@ -1,20 +1,23 @@
-/** The draw list painted into a 320x200 colour-index picture, as the blitter `R+0x2398` places the cells (code grade). */
+/** The draw list painted into a 320x200 colour-index picture, item by item as the blitter `R+0x2398` walks it (`../paint.ts`). */
+import { paintCell, prepare, type Cell } from '../paint.ts';
 import type { Draw } from '../view.ts';
 import { SHEET } from '../view.ts';
 import { sheetMark, type Mm3View } from './engine.ts';
 
-export interface Frame { x: number; y: number; w: number; h: number; px: string }
-export interface SheetsJson { palette: [number, number, number][]; sheets: Record<string, (Frame | null)[]> }
+/** `sheets.json`: the palette, the picture files' own bytes and the program's size-reduction tables */
+export interface SheetsJson { palette: [number, number, number][]; files: Record<string, string>; tables: string }
 export const CLEAR = 255;
-/** the view window: flag bit 1 keeps an item inside it */
-const WINDOW = { x0: 8, x1: 224, y0: 8, y1: 140 };
 
-const pixels = new WeakMap<Frame, Uint8Array>();
-const decode = (f: Frame) => {
-  let p = pixels.get(f);
-  if (!p) pixels.set(f, p = Uint8Array.from(atob(f.px), c => c.charCodeAt(0)));
-  return p;
-};
+const files = new WeakMap<SheetsJson, Map<string, Uint8Array>>();
+const bytesOf = (text: string) => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+function file(sheets: SheetsJson, name: string): Uint8Array | null {
+  let cache = files.get(sheets);
+  if (!cache) files.set(sheets, cache = new Map());
+  let f = cache.get(name);
+  const raw = sheets.files[name];
+  if (!f && raw) cache.set(name, f = bytesOf(raw));
+  return f ?? null;
+}
 
 /** which extracted file stands behind a sheet of the list */
 export function sheetName(mark: number, v: Pick<Mm3View, 'series' | 'night'>): string | null {
@@ -25,23 +28,18 @@ export function sheetName(mark: number, v: Pick<Mm3View, 'series' | 'night'>): s
 
 /** paint the list; returns the items that named no picture */
 export function paintView(screen: Uint8Array, sheets: SheetsJson, v: Pick<Mm3View, 'series' | 'night' | 'draws'>): Draw[] {
-  const missed: Draw[] = [];
+  const missed: Draw[] = [], data = bytesOf(sheets.tables);
+  // an item with flag bit 7 after a second run of the same file draws the cell prepared before it
+  let sheet = 0, same = false, last: Cell | null = null;
   for (const d of v.draws) {
-    const name = sheetName(d.sheet, v);
-    const f = name ? sheets.sheets[name]?.[d.frame] : null;
-    if (!f) { missed.push(d); continue; }
-    const px = decode(f);
-    const mirror = (d.flags & 1) !== 0, clip = (d.flags & 2) !== 0;
-    for (let yy = 0; yy < f.h; yy++) {
-      const y = d.y + f.y + yy;
-      if (y < 0 || y >= 200 || (clip && (y < WINDOW.y0 || y >= WINDOW.y1))) continue;
-      for (let xx = 0; xx < f.w; xx++) {
-        const c = px[yy * f.w + (mirror ? f.w - 1 - xx : xx)]!;
-        const x = d.x + f.x + xx;
-        if (c === CLEAR || x < 0 || x >= 320 || (clip && (x < WINDOW.x0 || x >= WINDOW.x1))) continue;
-        screen[y * 320 + x] = c;
-      }
-    }
+    if (d.sheet !== sheet) { same = false; sheet = d.sheet; }
+    else if (d.first) same = true;
+    const name = sheetName(d.sheet, v), bytes = name ? file(sheets, name) : null;
+    if (!bytes) { missed.push(d); continue; }
+    const cell: Cell | null = same && d.flags & 0x80 ? last : prepare(bytes, d.frame, d.flags, data);
+    if (!cell) continue;
+    last = cell;
+    paintCell(screen, cell, d.x, d.y, d.flags);
   }
   return missed;
 }

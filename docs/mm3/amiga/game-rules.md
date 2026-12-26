@@ -276,7 +276,7 @@ frame, position and flags go to the draw list at `A4+0x21FE`. The decisions are 
 `rules_oracle/gen_view_tables.py` into `view-tables.ts`; the vectors reach 636 of 638 graph nodes and all 308 sample
 values. Sheet slot `A4+0xC6A + 4(n-1)` holds `<series>wl<n>.vga`; the sky is `day.vga` / `night.vga` (day is minutes
 `0x12C..0x4EB`). A list entry is x, y, flags, frame; a header is a negative word and a sheet pointer, 0 ends.
-`R+0x2398` draws it: flag bit 0 mirrors, bit 1 clips to the view window. Not ported: monsters, objects, effects, the
+`R+0x2398` draws it (section 24). Not ported: monsters, objects, effects, the
 outdoor composer `OV4+0x5068`.
 
 ### 21.4 The starting state (code)
@@ -322,3 +322,28 @@ object and monster slots; `8AEE` also counts the monsters on the party's square 
 In the remake, monsters do not move (`R+0x98CA` is not ported), a monster on the party's square is only named once, and
 what a map held is kept by the engine when the party leaves and put back on return. The program's own map state save
 (before the loader, `A4-0x3398`) is not ported, so this is our rule, as is emptying that store at the program's map reset.
+
+## 24. The sprite painter `R+0x2398` (2026-12-26)
+
+`R+0x2398` walks the draw list (header: marker word, sheet pointer; item: x, y, flags, frame); `R+0x249A` paints one
+sprite. A picture file is a 2-byte head, then per frame two cell offsets (the second an overlay); a cell is x, y,
+height, width (words) and its planes: a mask plane, then five colour planes.
+
+| Flags | Meaning |
+|---|---|
+| high byte 0x80 | six raw planes |
+| high byte 0x40 | one mask row for every line, five planes; never mirrors |
+| high byte 0..3 | run-length planes (a count of words to copy, or its complement to skip, 0xFFFF ends; the overlay goes on top), drawn at full, 3/4, 1/2 or 1/4 size. 3/4 keeps three rows of four and packs four bytes into three through tables in the data segment (`+0xE20`..), 1/2 keeps every other row (`+0xD20`), 1/4 every fourth (`+0x920`..) |
+| low bit 0 | mirrored: rows reversed, then moved left by (row bytes x 8 - full width), also when shrunk |
+| low bits 0..6, any | clipped to columns 8..223; rows are never clipped |
+| low bit 7 | after a second header for the same file: draw the cell prepared last |
+
+Grade: **harness** by pixels (`rules_oracle/paint.py`, `paint.ts`, `__tests__/paint.test.ts`): 700 made-up sprites in
+all six modes, and 480 views of the user's indoor maps (walls and sky only, compared by hash, never committed). The
+harness has its own model of the area blitter; it is not compared with a real machine.
+
+Not compared, because the program's result is not a picture of the sprite:
+- a clipped sprite wholly outside columns 8..223 blits with width 0, which the hardware takes as 64 words: the port
+  draws nothing;
+- 3/4 size on a cell of 16 columns or fewer: the table index keeps high bits from the byte before and reads past the
+  tables, into bytes that depend on where the program sits in memory. The port reads the stored data.

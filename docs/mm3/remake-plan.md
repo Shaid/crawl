@@ -35,6 +35,12 @@ Not done from the round: the loop calls of `mm3-remake-loop` (only quest flags a
 
 Not done: pictures of monsters and objects, the outdoor view, the frame and font. The party can stand on a monster.
 
+## Round 4 (2026-12-26): the painter
+
+The sprite painter is ported and equal by pixels, and the engine draws with it (`paint.ts`, `amiga/game-rules.md` 24).
+Next: the object lists (`+0x8460`, `+0x11FF2`: regular enough for a table generator like the wall tables'), then the
+monster lists (`+0x8AEE`, `+0x126E2`).
+
 ## Missing, in the order of rounds
 
 3. **The view's contents and the outdoor view**: pictures of the objects and monsters the loader places, their

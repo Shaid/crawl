@@ -3,7 +3,7 @@ public/assets/mm3/amiga/engine/.
 
   world.json    the maze records, placement files and event scripts of the game's own starting state (mm3.cur inside global.cc), the
                 maps' text files, its party block and its roster, and which wall set each map draws with (the engine reads constant tables from the executable itself)
-  sheets.json   the indoor wall sets and skies as colour-index frames (with each cell's own offset), and the game's palette
+  sheets.json   the indoor wall sets and skies as the files' own bytes (painted by tools/mm3/paint.ts), and the game's palette
 """
 import base64, json, os, struct, sys
 
@@ -12,7 +12,6 @@ sys.path.insert(0, os.path.join(REPO, 'scripts'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mm3lib.amiga_cc import load_named_entries                                              # noqa: E402
 from current import current_files                                                            # noqa: E402
-from mm3lib.amiga_sprite import parse_frames                                                # noqa: E402
 
 DATA = os.path.join(REPO, 'data', 'mm3', 'amiga')
 OUT = os.path.join(REPO, 'public', 'assets', 'mm3', 'amiga', 'engine')
@@ -82,32 +81,14 @@ def main():
         raw = named.get(name.lower())
         if raw is None:
             print('  no file', name); return
-        frames = []
-        cells = parse_frames(raw)
-        offs = sorted({c for f in cells for c in f if c}) + [len(raw)]
-        for first, second in cells:
-            assert not second, name + ': a wall frame with an overlay cell'
-            x, y, h, w = struct.unpack_from('>HHHH', raw, first)
-            body = raw[first + 8:min(o for o in offs if o > first)]
-            row = 2 * ((w + 15) // 16)
-            plane = row * h
-            # raw bitplanes, rows top down: either a mask plane and 5 colour planes, or ONE mask row for every line and 5 planes
-            if len(body) == 6 * plane: mask_at, colour_at = lambda yy: yy * row, plane
-            elif len(body) == row + 5 * plane: mask_at, colour_at = lambda yy: 0, row
-            else: raise Exception('%s: cell of %d bytes for %dx%d' % (name, len(body), w, h))
-            px = bytearray(b'\xff' * (w * h))
-            for yy in range(h):
-                for xx in range(w):
-                    at, bit = xx >> 3, 0x80 >> (xx & 7)
-                    if body[mask_at(yy) + at] & bit:
-                        px[yy * w + xx] = sum(1 << k for k in range(5) if body[colour_at + k * plane + yy * row + at] & bit)
-            frames.append({'x': x, 'y': y, 'w': w, 'h': h, 'px': b64(bytes(px))})
-        sheets[name.lower()] = frames
+        sheets[name.lower()] = b64(raw)
     for s in series.values():
         for n in range(1, 5): add('%swl%d.vga' % (s, n))
     for s in skies: add(s if '.' in s else s + '.sky')
     pal = json.load(open(os.path.join(REPO, 'public', 'assets', 'mm3', 'amiga', 'palettes', 'game.json')))
-    json.dump({'palette': [c['rgb'] for c in pal['colors']], 'sheets': sheets}, open(os.path.join(OUT, 'sheets.json'), 'w'), separators=(',', ':'))
+    json.dump({'palette': [c['rgb'] for c in pal['colors']], 'files': sheets,
+               # the program's size-reduction tables, read by the painter
+               'tables': b64(d[:0x1800])}, open(os.path.join(OUT, 'sheets.json'), 'w'), separators=(',', ':'))
     print('mm3 engine assets: %d maze records, %d sheets -> %s' % (len(mazes), len(sheets), os.path.relpath(OUT, REPO)))
     print('series', series, 'skies', skies, 'order', order)
 

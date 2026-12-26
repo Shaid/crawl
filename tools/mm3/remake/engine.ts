@@ -297,7 +297,8 @@ export function viewOf(st: Mm3State): Mm3View {
 
 export const COVERAGE: CoverageRow[] = [
   { area: 'movement, turning, passability, lock on a walk, map edges', grade: 'harness' },
-  { area: 'indoor view: walls, floor, sky, scenery draw list', grade: 'harness', note: 'the list; the blit itself is code grade' },
+  { area: 'indoor view: walls, floor, sky, scenery draw list', grade: 'harness' },
+  { area: 'sprite painter: every mode, mirroring, clipping', grade: 'harness', note: 'by pixels, against our own blitter model' },
   { area: 'clock and time passing', grade: 'harness' },
   { area: 'new game: the party, place and clock of the user\'s own starting state', grade: 'code' },
   { area: 'outdoor view', grade: 'open' },

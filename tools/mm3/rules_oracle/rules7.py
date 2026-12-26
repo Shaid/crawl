@@ -315,4 +315,4 @@ def main():
     json.dump(v, open(sys.argv[2], 'w'), separators=(',', ':'))
     print(cmd, len(v))
 
-main()
+if __name__ == '__main__': main()

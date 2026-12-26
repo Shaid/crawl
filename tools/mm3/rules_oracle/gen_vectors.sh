@@ -60,3 +60,6 @@ for spec in recover:600 effects:400 skymap:256 ahead:1200; do
   .venv/bin/python rules9.py "$u" "generated/$u.json" --n "$n"
   .venv/bin/python rules9.py subset "generated/$u.json" "vectors/$u.json.gz" --n "$n"
 done
+# pass 10 (the sprite painter, pixels)
+.venv/bin/python paint.py cases generated/paint.json --n 700
+.venv/bin/python paint.py subset generated/paint.json vectors/paint.json.gz --n 700
