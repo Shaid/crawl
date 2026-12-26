@@ -48,3 +48,9 @@ for spec in view:1500:150 walk:6000:700 cross:3000:300 blocks:600:16 startsq:200
   $PY rules7.py subset generated/$unit.json vectors/$unit.json.gz --n $sub
 done
 $PY rules7.py retailview generated/retailview.json
+# pass 8 units (rules8.py): square events, their index, and the field test / take / set routines
+for spec in events:3000 index:40 cond:2500 take:2500 set:2500; do
+  IFS=: read unit n <<<"$spec"
+  $PY rules8.py $unit generated/$unit.json --n $n
+  $PY rules8.py subset generated/$unit.json vectors/$unit.json.gz --n $n
+done

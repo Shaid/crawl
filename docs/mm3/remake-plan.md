@@ -17,22 +17,29 @@ MM1/MM2 layer in `tools/mm-classic/`. The oracle is the user's `Might&MagicIII` 
 The engine keeps the game's own memory layout: an image of the executable's data segment (read from the user's file at
 load, nothing of it is run), with the ported routines working on it. Saves hold only the bytes that differ.
 
+## Round 2 (2026-12-26): squares
+
+| Part | Grade | Where |
+|---|---|---|
+| Event runner, event/text index, field test / take / give / set | harness | `events.ts`, `stats.ts`, `rules_oracle/rules8.py` |
+| The engine running them on arrival; windows, questions, typed answers, teleports | code | `remake/squares.ts`, `engine.ts` |
+
+Not done from the round: the loop calls of `mm3-remake-loop` (only quest flags and the walking message were settled).
+
 ## Missing, in the order of rounds
 
-1. **Events**: the square-action processor `OV4+0x9B86` over `maze<N>.evt` (stairs, signs, teleports, doors with
-   scripts, pick-ups). First a census of the event opcodes the user's files use. Harness with made-up scripts.
-2. **The view's contents and the outdoor view**: objects and monsters from `maze<N>.bin` (loader harnessed), their
+3. **The view's contents and the outdoor view**: objects and monsters from `maze<N>.bin` (loader harnessed), their
    draw loops in `OV4+0x3314`, the outdoor composer `OV4+0x5068`, the game's screen frame and party strip.
-3. **Battle**: the round loop, turn order, monster turn and damage are harnessed; missing are the player's command
+4. **Battle**: the round loop, turn order, monster turn and damage are harnessed; missing are the player's command
    input, the menus and the drawing.
-4. **Services**: inn, training, temple, shops, bank, camp/rest, the character page, spells and items.
-5. **Creation** and the roster; **sound and music** (`.mx` format is open).
+5. **Services**: inn, training, temple, shops, bank, camp/rest, the character page, spells and items.
+6. **Creation** and the roster; **sound and music** (`.mx` format is open).
 
 ## Risks
 
 - The outdoor composer and the monster draw loops are large; the decision-graph generator used for the indoor tables
   may not fit them.
 - The draw list's blit modes (flag bits 0x8000 / 0x4000) are understood only as far as the indoor view needs.
-- Events reach into most services, so round 1 will leave named stubs; list every host call the port makes against what
+- Events reach into most services, so named stubs remain; list every host call the port makes against what
   the engine answers.
 - Copy protection is not run, and no answers are read, typed or logged.

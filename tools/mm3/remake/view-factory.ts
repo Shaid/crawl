@@ -9,11 +9,22 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   if (!r.ok) throw new Error(`sheets.json: ${r.status}; run \`npm run mm3:extract\``);
   const sheets = await r.json() as SheetsJson;
   const screen = new Uint8Array(320 * 200), image = c.createImageData(320, 200);
-  let last = '';
+  let last = '', typed = '', asked: Mm3View['ask'] = null;
   return {
+    // a typed answer is collected here and sent whole
+    key(e) {
+      if (asked?.kind !== 'text' || e.ctrl || e.alt || e.meta) return false;
+      if (e.type !== 'down') return true;
+      if (e.code === 'Enter' || e.code === 'NumpadEnter') { ctx.command({ kind: 'type', text: typed }); typed = ''; }
+      else if (e.code === 'Escape') { ctx.command({ kind: 'type', text: '' }); typed = ''; }
+      else if (e.code === 'Backspace') typed = typed.slice(0, -1);
+      else if (e.key?.length === 1 && typed.length < 30) typed += e.key;
+      return true;
+    },
     render(view) {
       const v = view as Mm3View;
-      const key = JSON.stringify(v);
+      asked = v.ask;
+      const key = JSON.stringify(v) + typed;
       if (key === last) return;
       last = key;
       screen.fill(0);
@@ -33,8 +44,26 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         text(`${i + 1} ${m.name.slice(0, 14)}`, x, y, m.dead ? '#a55' : '#ddd');
         text(`${m.hp} hp  ${m.sp} sp`, x + 8, y + 8, '#9a9');
       });
+      const lines = [...v.window, ...(v.ask ? [v.ask.label, ...(v.ask.kind === 'text' ? [`> ${typed}_`] : [])] : [])].flatMap(t => wrap(t, 42));
+      if (lines.length) {
+        const shown = lines.slice(-9), h = shown.length * 9 + 6;
+        c.fillStyle = '#111c';
+        c.fillRect(10, 138 - h, 212, h);
+        shown.forEach((line, i) => text(line, 13, 141 - h + i * 9, '#eee'));
+      }
       v.log.slice(-2).forEach((line, i) => text(line.slice(0, 62), 8, 181 + i * 9, '#cc9'));
     },
     dispose() {},
   };
+}
+
+/** words into lines of at most `n` characters */
+function wrap(t: string, n: number): string[] {
+  const out: string[] = [];
+  let line = '';
+  for (const w of t.split(' ')) {
+    if (line && line.length + w.length + 1 > n) { out.push(line); line = ''; }
+    line = line ? `${line} ${w}` : w;
+  }
+  return line ? [...out, line] : out;
 }

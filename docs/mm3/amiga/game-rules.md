@@ -285,3 +285,19 @@ outdoor composer `OV4+0x5068`.
 `-0x1670`, facing `-0x1668`, x, y, map, town, time, food, gold, gems), `maze.chr` (30 records of 304 bytes) and
 `maze.nam` (`R+0x7F3E..0x7FBE`). Party slot *i* is the roster record named by the party block.
 
+
+## 22. Square events (2026-12-26)
+
+Method as before (`tools/mm3/rules_oracle/rules8.py`: every callee a logging stub with a scripted answer, all scripts, text, tables and party bytes made up; a service stub also sets the record count to 0 so the rescan ends). Ports: `tools/mm3/events.ts`, `stats.ts`; tests `__tests__/events.test.ts`.
+
+### 22.1 Files and index (harness for the index, 40 vectors; code for the loading)
+`maze<N>.evt` (mm3.cur) is a run of records `[size][x][y][side][line][opcode][params]`, `size` + 1 bytes long; `text<N>.maz` (global.cc) is NUL-separated strings; `N` is the party's map byte (the loader is called with map - 1 and adds one). `OV4+0x8158` builds the index at `A4+0x5C22` (10 bytes: x, y, side, line, data offset; filled with 0x80 first) and the string offsets at `A4+0x5B96` (70 words, entry 0 = 0; the index starts right behind them).
+
+### 22.2 The runner `OV4+0x9B86` (harness, 3,000; null controls: no side test 1,065, parameters read unsigned 52, no call stack 115)
+Lines of the party's square run in order: side 4 matches any facing; a handler may set the line (the scan then restarts from the top of the index). Parameter bytes are **signed**, except the bytes of a 2- or 4-byte value (field types 0x19/0x23 and 0x10/0x22). Opcodes: 1 / 0x20 message (0x20 puts the chosen member's name in), 2-4 sign, 5 speaker (`OV5+0x23B2`; yes/no when its second argument is 0, code), 6 sound, 7 / 0x1F teleport (0x1F then runs the new square; map 0 = the destination of the last typed word), 8-0x0A field test with jump, 0x0B move or toggle an object, 0x0C / 0x1C / 0x1D / 0x21 take and give, 0x0E use the square up, 0x0F choose a member, 0x10 place a monster, 0x11 service 0-8, 0x12 stop, 0x13 set a wall, 0x14 gated chest (`OV4+0xE16E`), 0x15 typed answer, 0x16 trap, 0x17 random jump, 0x18 change another line's opcode, 0x19 / 0x1A call and return, 0x1B set fields, 0x1E ending gate. On leaving: a spent object (kinds 4, 5, 12, 18, 20, 23, 33, 38, 40) is used up, a waiting reward goes to `OV4+0x13E14`, result 1 (after a service) restarts the scan.
+
+### 22.3 Field routines (harness, 2,500 each; null controls differ)
+One field number 0..0x63 for test `OV4+0xDBBA(field, value, mode >= / == / <=, member)`, take then give `OV4+0xCB20(field, value, field, value, member)` and set `OV4+0xD83E`. Quirks kept: the test compares whatever the caller held in D4 for fields it does not read; give of field 0x15 or 0x42 tests one member's slot on every pass of its loop.
+
+### 22.4 What the engine answers (code)
+`remake/squares.ts`. Wired: text windows, signs, yes/no, member and typed input (the command is replayed with the answer), fields, wall edits, teleports and map changes, traps, chests (`eventActions`), gold and gems rewards. Said to the player as missing: the services behind opcode 0x11, found items, pack changes, the ending. Typed answers are compared in memory with the line's strings or the 13 words at `A4-0x46EA` of the user's executable; none is stored or shown. A census run of every scripted record of the 66 maps (11,030 arrivals, yes answered at first then no) ended without an exception.

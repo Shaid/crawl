@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { fileSetFromMap } from '../../remake/engine';
 import { makeMm3Engine, type Mm3Cmd, type Mm3State, type WorldJson } from '../remake/engine';
 import { paintView, type SheetsJson } from '../remake/draw';
-import { MOVE, setWall } from '../walk';
+import { g } from '../rules-mem';
+import { MOVE, setWall, W } from '../walk';
 import { EXE } from './retail';
 
 const ASSETS = 'public/assets/mm3/amiga/engine';
@@ -20,7 +21,7 @@ describe.skipIf(!present)('mm3 shell engine', () => {
     let s = from * 7919 + 1;
     for (let i = 0; i < n; i++) {
       s = (Math.imul(s, 1103515245) + 12345) >>> 0;
-      const cmd: Mm3Cmd = st.ask !== null ? { kind: 'pick', who: 0 } : { kind: 'move', code: (s >>> 16) % 10 < 5 ? MOVE.forward : codes[(s >>> 8) % codes.length]! };
+      const cmd: Mm3Cmd = st.ask !== null ? (st.ask.kind === 'yesno' ? { kind: 'yes', yes: false } : st.ask.kind === 'text' ? { kind: 'type', text: 'nothing' } : { kind: 'pick', who: 0 }) : { kind: 'move', code: (s >>> 16) % 10 < 5 ? MOVE.forward : codes[(s >>> 8) % codes.length]! };
       engine.step(st, [cmd]);
     }
   };
@@ -42,10 +43,10 @@ describe.skipIf(!present)('mm3 shell engine', () => {
     const place = () => JSON.stringify([engine.view(st).x, engine.view(st).y, engine.view(st).minutes]);
     const before = place(), bytes = st.m.bytes.slice();
     engine.step(st, [{ kind: 'move', code: MOVE.forward }]);
-    expect(st.ask).toBe(MOVE.forward);
+    expect(st.ask?.code).toBe(MOVE.forward);
     expect(Buffer.from(st.m.bytes).equals(Buffer.from(bytes))).toBe(true);
     engine.step(st, [{ kind: 'move', code: MOVE.back }]);  // ignored while asking
-    expect(st.ask).toBe(MOVE.forward);
+    expect(st.ask?.code).toBe(MOVE.forward);
     engine.step(st, [{ kind: 'pick', who: -1 }]);
     expect(st.ask).toBeNull();
     expect(place()).toBe(before);
@@ -77,5 +78,38 @@ describe.skipIf(!present)('mm3 shell engine', () => {
     }
     expect(places).toBeGreaterThan(30);
     expect(missed).toBe(0);
+  });
+});
+
+describe.skipIf(!present)('mm3 engine: squares run their scripts', () => {
+  const engine = makeMm3Engine(present ? JSON.parse(readFileSync(`${ASSETS}/world.json`, 'utf8')) as WorldJson : null);
+  const files = fileSetFromMap(new Map(present ? [['Might&MagicIII', new Uint8Array(readFileSync(EXE))], ['global.cc', new Uint8Array(1)]] : []));
+  /**
+   * The party set down on every scripted square of the start map, from every side. Counts only: no text is read here.
+   */
+  it('every scripted square of the start map runs, asking for what it needs', () => {
+    const w = engine.load(files, 'amiga') as never;
+    let squares = 0, spoke = 0, asked = 0;
+    const base = engine.newGame(w, 1);
+    const events = base.world.events.get(base.m.r8(g(W.map)))!;
+    const places = new Set<string>();
+    for (let off = 0; off < events.length; off += events[off]! + 1) places.add(`${events[off + 1]},${events[off + 2]}`);
+    for (const place of places) {
+      for (let facing = 0; facing < 4; facing++) {
+        const st = engine.newGame(w, 2);
+        const [x, y] = place.split(',').map(Number);
+        st.m.w8(g(W.x), x!); st.m.w8(g(W.y), y!); st.m.w8(g(W.facing), facing);
+        st.m.w8(g(W.events), 1);
+        const out = engine.step(st, [{ kind: 'move', code: MOVE.wait }]);
+        for (let i = 0; i < 8 && st.ask; i++) {
+          asked++;
+          out.push(...engine.step(st, [st.ask.kind === 'yesno' ? { kind: 'yes', yes: true } : st.ask.kind === 'text' ? { kind: 'type', text: 'nothing' } : { kind: 'pick', who: 0 }]));
+        }
+        squares++;
+        if (out.some(e => e.type === 'message') || engine.view(st).window.length) spoke++;
+      }
+    }
+    console.log('mm3 start map: squares', places.size, 'arrivals', squares, 'that said something', spoke, 'questions', asked);
+    expect(spoke).toBeGreaterThan(10);
   });
 });
