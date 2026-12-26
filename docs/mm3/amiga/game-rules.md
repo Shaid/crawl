@@ -422,3 +422,29 @@ no walls, every monster too big, facing reversed) differ.
 
 After a command `R+0x12150` says whether the round is over. `R+0x11B6E` writes the panel naming the engaged monsters.
 
+## 28. A fight as a whole `R+0x11502` (2026-12-27, harness)
+
+Entered by the redraw (`OV4+0x001E..0x004C`) when a monster is engaged, mode `A4-0x104A` 2. Ported in
+`tools/mm3/fight.ts`; whole made-up fights with scripted command codes compared under Unicorn
+(`rules_oracle/rules12.py`, `__tests__/fight.test.ts`).
+
+- **Start:** mode 2, order list and done / block flags cleared, order = party order, initiative, the round loop up to
+  the first member; pending monster movement, then the wait.
+- **Each wait** (`+0x115F0`): initiative again, and the target mark `A4+0x715C` chooses `A4-0x3F2B`.
+- **Commands:** fight (quick action `+0x7C`: 0 blows, 1 cast, 2 block, 3 run), attack, block, run, target 1-3, turn.
+  A turn does not use up the member's turn; monsters whose move is pending take it.
+- **Run:** if the run ends the fight (mode 1), the finds are cleared and the party is put at the map's way in
+  (`OV4+0x0060`, block byte `+0x313`).
+- **Round over** (`+0x119BE`): flags cleared, initiative, round loop, type 0x37 restored to full, held monsters
+  recover, monsters move and shoot, the redraw, one minute passes.
+- **End:** no monster engaged (after one more minute and redraw), or the party wiped, or mode left 2. If some ran and
+  the rest then fell, the party is put at the way in and those in conditions 8, 11, 12, 14, 15 are marked dead.
+  `A4-0x3307` set = game over (the main loop returns at `R+0x707A`).
+- **Finds** `OV4+0x13E14`: gold `A4+0x70A0` and gems `+0x709C` join `A4-0x1308` / `-0x1304` (code); the item hand-out
+  is not ported.
+- **Quirk:** the monster's choice of another target indexes the order list twice; after members ran it can read past
+  the party, and past the data segment if that byte of the first record is large. The vectors keep it small.
+- `CODE+0x122DE` (monster type 0x19): a blow against it marks equipped items of kinds below 0x1E broken (code).
+
+Not compared: the panel, messages and sounds (the remake's own words), casting, items, the quick-action chooser,
+the information screens, the volley inside these vectors (`+0xC5FA` is stubbed there; section 19 has it).

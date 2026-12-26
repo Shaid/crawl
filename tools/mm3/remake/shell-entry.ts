@@ -26,7 +26,7 @@ export const mm3Entry: EngineEntry = {
   bind: async assets => makeMm3Engine(await assets.json<WorldJson>('world.json') ?? null),
   hints: {
     keymap: MM3_KEYMAP,
-    help: 'W/S step, A/D sidestep, Q/E or the left and right arrows turn, Space waits a moment. Walking into a locked door lets one member try the lock: 1-8 choose, Esc leaves it. Squares run their scripts: answer with Y or N, a number key, or type and press Enter. Not in yet: shops and other services, found items, fighting and monsters\' shots, the outdoor view, items, spells, camp, character making, sound. Needs npm run mm3:extract.',
+    help: 'W/S step, A/D sidestep, Q/E or the left and right arrows turn, Space waits a moment. Walking into a locked door lets one member try the lock: 1-8 choose, Esc leaves it. Squares run their scripts: answer with Y or N, a number key, or type and press Enter. In a fight: A attack, F quick action, B block, R run, 1-3 choose the target, arrows turn. Not in yet: shops and other services, found items, casting and using items in a fight, fights out of doors, the outdoor view, camp, character making, sound. Needs npm run mm3:extract.',
     describeEvent: (e: unknown) => { const ev = e as Mm3Event; return ev.type === 'message' ? ev.text : null; },
     hud: (v: unknown) => { const s = v as Mm3View; return [`map ${s.map}  x ${s.x} y ${s.y}  facing ${'NSEW'[s.facing]}`]; },
     viewFactory: async ctx => (await import('./view-factory')).createMm3View(ctx),

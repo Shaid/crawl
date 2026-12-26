@@ -24,9 +24,9 @@ export const G = {
 
 /** R+0xA1DC the monster's attack routine (arg: monster id). Calls: 'hit' = R+0x9E02(char, partySlot, monster); 'miss' = R+0x971C(2) (miss cue); 'end' = R+0xD1AE.
  *  Returns the logged calls (the stubbed callees); opts are null-control switches. */
-export function monsterTurn(m: Mem, monId: number, opts: { noAutoHit?: boolean; flatAc?: boolean } = {}): Call[] {
+export function monsterTurn(m: Mem, monId: number, opts: { noAutoHit?: boolean; flatAc?: boolean; onHit?: (ch: number, slot: number, mon: number) => void; outside?: () => void } = {}): Call[] {
   const calls: Call[] = [];
-  const hit = (ch: number, slot: number, mon: number) => calls.push(['hit9E02', [ch, u16(slot), u16(mon)]]);
+  const hit = (ch: number, slot: number, mon: number) => { calls.push(['hit9E02', [ch, u16(slot), u16(mon)]]); opts.onHit?.(ch, u16(slot), u16(mon)); };
   const miss = () => calls.push(['ui971c', [2]]);
   let d6 = u16(monId);
   const order = (i: number) => m.r8(g(G.order) + i);
@@ -78,7 +78,10 @@ export function monsterTurn(m: Mem, monId: number, opts: { noAutoHit?: boolean; 
       else if (n === 8) d5 = randRange(m, 1, 12) === 12 ? 7 : randRange(m, 0, 6);
     }
     void nextTarget;
+    // a position past those still in the fight: the record it names lies outside the data segment (0xFF in the order list)
+    const astray = () => opts.outside !== undefined && d5 >= 0 && order(d5) === 0xff;
     for (;;) {                                                // one pass per target (several in all-members mode)
+      if (astray()) { opts.outside!(); break; }
       if (!all && !skipToAttack) {
         // an incapacitated pick (paralysed .. eradicated) is replaced by a uniform choice among the others
         const cond = worstCondition(m, chr(d5));
@@ -94,6 +97,7 @@ export function monsterTurn(m: Mem, monId: number, opts: { noAutoHit?: boolean; 
           d5 = order(s16(r < list.length ? list[r] : 0xffff));
         }
       }
+      if (astray()) { opts.outside!(); break; }
       const ch = chr(d5);
       if ((!opts.noAutoHit && m.r8(g(MT.dmgT) + s16(d6)) !== 0) || m.r8(ch + 0x11b) !== 0) hit(ch, d5, d6);
       else {
@@ -172,7 +176,7 @@ const CLEAR_SLOT = [0x1f73, -0x1ba, -0x1b9, 0x3264, 0x3259, 0x3252, 0x3261, 0x32
  * (unless the byte at A4-0x1665 is 0x6A), a `Trea` loot roll (rand(1,100) <= A4-0x3518[t-1]) appends one generated item (max 10, parallel arrays at A4+0x70A4..0x70D6),
  * then the slot's group-index byte is cleared. Callees R+0x971C (cue), OV4+0 (redraw), R+0x122DE, R+0xB83A (item generator) are logged / injected.
  */
-export function monsterDamage(m: Mem, ch: number, dmgIn: number, mode: number, lootGen: (type: number, buf: number) => void, opts: { noPhysResist?: boolean; noKill?: boolean } = {}): Call[] {
+export function monsterDamage(m: Mem, ch: number, dmgIn: number, mode: number, lootGen: (type: number, buf: number) => void, opts: { noPhysResist?: boolean; noKill?: boolean; redraw?: () => void } = {}): Call[] {
   const calls: Call[] = [];
   const ui = (x: number) => calls.push(['ui971c', [x]]);
   let d4 = u16(dmgIn), d7 = 0;
@@ -215,6 +219,7 @@ export function monsterDamage(m: Mem, ch: number, dmgIn: number, mode: number, l
   if (!(hp > d4)) { d7 = 1; m.w16(g(G.monHp) + 2 * t(), 0); }
   else m.w16(g(G.monHp) + 2 * t(), hp - d4);
   calls.push(['ov4_0', []]);
+  opts.redraw?.();
   if (!d7) return calls;
   ui(0); ui(3);
   xpSplit(m, m.r32(g(MT.exp) + 4 * monId()));
@@ -244,6 +249,7 @@ export function monsterDamage(m: Mem, ch: number, dmgIn: number, mode: number, l
   const k = m.r8(g(D.idx));
   if (k < 12) m.w8(g(CLEAR_SLOT[k]), 0);
   calls.push(['ov4_0', []]);
+  opts.redraw?.();
   if (m.r8(g(G.grpA)) !== 0) { m.w8(g(TARGET), m.r8(g(G.grpA)) - 1); m.w8(g(D.idx), 0); }
   return calls;
 }

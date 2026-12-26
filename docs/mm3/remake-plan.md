@@ -52,29 +52,31 @@ layers with splats, `.mon` pictures in the extract, movement `R+0x98CA` with its
 of an indoor map are drawn and come to the party after a step; the first arrival is said once and the party walks on.
 Outdoor maps: nothing is drawn and nobody moves. Command dispatcher traced (section 27).
 
-## Before a first fight can be played
+## Round 7 (2026-12-27): the first fight
+
+Game-rules section 28. Indoors a fight can be won, lost and run from: A attack, F quick action, B block, R run, 1-3
+target, arrows turn. The panel (names coloured by health, target mark, whose turn), the messages and the layout are
+the remake's. `over(state)` reports a lost game. Fights save and load.
+
+## What is still missing from fights
 
 | Piece | State |
 |---|---|
-| Monsters placed by the loader, held states, timers | harness, wired |
-| Monsters seen: places in the view, engaged count `+0x8AEE` | harness, wired |
-| Monsters drawn: four layers, animation, `.mon` pictures | harness, wired |
-| Attack poses and hit splats | drawing harnessed; nothing sets their counters until fights are wired |
-| Monster movement `R+0x98CA` | harness, wired (indoors) |
-| Monsters' shots `R+0xC522` / `+0xC5FA`, missiles in the view (`A4+0x21E8`) | not ported; a shot does nothing |
-| Turn order, round loop, monster's turn, damage both ways, kill rewards, loot, XP, run | harness, not wired |
-| The player's battle command dispatch | traced (code); not ported |
-| Item use, quick action, block in battle | read only / not ported |
-| Spells in battle | 75 of 77 handlers harnessed, not wired; the spell choosing screen not ported |
-| Battle panel: monster names, health colours, messages | not ported |
-| Party dead, fight won, what follows | wipe check only; screens not ported |
+| Round loop, order, blows both ways, block, run, target, turn, end of fight | harness as a whole, wired |
+| Monsters' shots and the volley | wired; missiles are not drawn |
+| Gold and gems of the finds | code; wired |
+| Found items hand-out `OV4+0x13E14`, XP shown to the player | not ported (XP is awarded by the ported kill) |
+| Casting (quick action 1 and C) | handlers harnessed; the spell choosing screen not ported |
+| Items (U), quick-action chooser (O), information screens (I, Q), member view | not ported |
+| Hit splats | wired; timing against the program's redraws not compared |
+| Sound, the program's own panel, messages and death screen | not ported |
+| Fights out of doors | not ported (no outdoor view or movement) |
 
 ## Missing, in the order of rounds
 
-3. **The rest of the view**: the outdoor composer `OV4+0x5068`, the game's screen frame and party strip.
-4. **Battle**: the round loop, turn order, monster turn and damage are harnessed; missing are the player's command
-   input, the menus and the drawing.
-5. **Services**: inn, training, temple, shops, bank, camp/rest, the character page, spells and items.
+3. **Casting and items in fights**, then the found-item hand-out.
+4. **The rest of the view**: the outdoor composer `OV4+0x5068`, the game's screen frame and party strip.
+5. **Services**: inn, training, temple, shops, bank, camp/rest, the character page.
 6. **Creation** and the roster; **sound and music** (`.mx` format is open).
 
 ## Risks

@@ -57,7 +57,7 @@ describe.skipIf(!present)('mm3 shell engine', () => {
     expect(place()).toBe(before);
   });
 
-  it('lets a monster walk up to the party, says so once, and lets the party go on', () => {
+  it('lets a monster walk up to the party, which starts a fight and holds the party', () => {
     const st = engine.newGame(world() as never, 1), { x, y } = engine.view(st);
     const m = st.m, word = (base: number, i: number, v: number) => m.w16(g(base) + 2 * i, v);
     // the start map's monsters are put aside for one made-up one behind the party's square
@@ -66,7 +66,51 @@ describe.skipIf(!present)('mm3 shell engine', () => {
     for (const [wx, facing] of [[x - 1, 1], [x, 1], [x, 3], [x + 1, 3]] as const) setWall(m, wx, y, facing, 0);
     const events = [] as ReturnType<typeof engine.step>;
     for (let i = 0; i < 6; i++) events.push(...engine.step(st, [{ kind: 'move', code: i % 2 ? MOVE.back : MOVE.forward }]));
-    expect(events.filter(e => e.type === 'message' && /reached the party/.test(e.text)).length).toBe(1);
+    expect(events.filter(e => e.type === 'message' && /^A fight!/.test(e.text)).length).toBe(1);
+    expect(engine.view(st).fight).not.toBeNull();
+  });
+
+  /** one made-up monster stepped into on the start map: the fight it starts */
+  const brawl = (hp: number) => {
+    const st = engine.newGame(world() as never, 3), { x, y } = engine.view(st), m = st.m;
+    m.w8(g(0x1f72), 1);
+    for (const [base, v] of [[0xf42, x + 1], [0xdee, y], [0x11ea, 0], [0x1096, 0], [0x188e, 1], [0x133e, 0], [0x1492, hp], [0x173a, 1]] as const) m.w16(g(base), v);
+    setWall(m, x, y, 1, 0);
+    engine.step(st, [{ kind: 'move', code: MOVE.forward }]);
+    return st;
+  };
+  const press = (st: Mm3State, code: number, until: () => boolean, most = 300) => {
+    const said: string[] = [];
+    for (let i = 0; i < most && !until(); i++) for (const e of engine.step(st, [{ kind: 'fight', code }])) if (e.type === 'message') said.push(e.text);
+    return said;
+  };
+
+  it('fights a monster to its end, with a save in the middle', () => {
+    const st = brawl(60);
+    expect(engine.view(st).fight?.foes[0]).toBeTruthy();
+    expect(engine.view(st).fight!.actor).toBeGreaterThanOrEqual(0);
+    engine.step(st, [{ kind: 'fight', code: 65 }]);
+    const copy = engine.restore(world() as never, engine.save(st)) as Mm3State;
+    const rest = press(st, 65, () => !engine.view(st).fight);
+    expect(press(copy, 65, () => !engine.view(copy).fight)).toEqual(rest);
+    expect(rest.some(t => / kills the /.test(t))).toBe(true);
+    expect(engine.view(st).lost).toBe(false);
+  });
+  it('lets the party run', () => {
+    const st = brawl(5000);
+    st.m.w8(g(-0xde) + 0x307, 101);                       // a made-up certain escape
+    const said = press(st, 82, () => !engine.view(st).fight, 20);
+    expect(said.filter(t => / gets away/.test(t)).length).toBe(engine.view(st).party.length);
+    expect(engine.view(st).fight).toBeNull();
+    expect(engine.view(st).lost).toBe(false);
+  });
+  it('ends the game when the whole party falls', () => {
+    const st = brawl(60000);
+    for (let i = 0; i < engine.view(st).party.length; i++) st.m.w16(g(-0xc78) + i * 0x130 + 0x126, 1);
+    press(st, 66, () => !engine.view(st).fight, 2000);
+    expect(engine.view(st).lost).toBe(true);
+    expect(engine.over!(st)).toBe(true);
+    expect(engine.step(st, [{ kind: 'move', code: MOVE.forward }])).toEqual([]);
   });
 
   it('wanders, saves and restores to the same play', () => {

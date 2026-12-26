@@ -705,7 +705,8 @@ export function compactParty(m: Mem): void {
   }
 }
 /** scripted callee results of the round loop harness: whether the monster turn A1DC leaves the party-wiped flag set, in call order */
-export interface RoundIo { wipe: number[] }
+/** `turn` runs the monster's turn where the harness stubs it */
+export interface RoundIo { wipe: number[]; turn?: () => void }
 /**
  * R+0x11FA0: advance the battle to the next actor who needs the player (a command is requested through R+0xC166) or to the end.
  * Logs: monsterTurn = R+0xA1DC(0), command = R+0xC166(actor), and the initiative rebuild is the real OV4+0x1307C port.
@@ -754,6 +755,7 @@ export function roundLoop(m: Mem, io: RoundIo, opts: { noWipeStop?: boolean; noS
     if (!acts) continue;
     if (s8(m.r8(g(ACTOR))) >= m.r8(g(PARTY_N))) {
       calls.push(['monsterTurn', [0]]);
+      io.turn?.();
       if (io.wipe.length) m.w8(g(WIPED), io.wipe.shift()!);
       if (m.r8(g(WIPED))) return calls;
       continue;

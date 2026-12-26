@@ -350,7 +350,7 @@ export function breakWeapons(m: Mem, c: number, opts: { allIds?: boolean } = {})
     if (m.r8(c + 0xdc + i) < 0x1e || opts.allIds) if (m.r8(c + 0x7d + i)) m.w8(c + 0x90 + i, m.r8(c + 0x90 + i) | 0x80);
   }
 }
-export interface VolleyIo { resource: number[] }
+export interface VolleyIo { resource: number[]; turn?: (monster: number) => void }
 export interface VolleyOpts { noWipeTest?: boolean; noModeRestore?: boolean; alwaysIdentity?: boolean }
 /**
  * R+0xC5FA encounter-start volley, called when a battle opens with the **ranged-attack list** `A4+0x1F4E[36]` (0xFF = empty) filled by the caller.
@@ -383,7 +383,7 @@ export function encounterVolley(m: Mem, io: VolleyIo, opts: VolleyOpts = {}): Ca
     for (let i = 0; i < m.r8(g(-0x1672)); i++) m.w8(g(-0xc81) + i, i);
     m.w8(g(0x1f74), m.r8(g(-0x1672)));
   }
-  for (d4 = 0; d4 < 0x24; d4++) if (m.r8(g(LIST) + d4) !== 0xff) calls.push(['monturn', [m.r8(g(LIST) + d4)]]);
+  for (d4 = 0; d4 < 0x24; d4++) if (m.r8(g(LIST) + d4) !== 0xff) { calls.push(['monturn', [m.r8(g(LIST) + d4)]]); io.turn?.(m.r8(g(LIST) + d4)); }
   m.w8(g(-0x33a9), 0); m.w8(g(-0x33aa), 0);
   if (!opts.noWipeTest) wipeCheck(m);
   if (m.r8(g(-0x104a)) === 5 && !opts.noModeRestore) {

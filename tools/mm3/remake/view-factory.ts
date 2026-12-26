@@ -1,3 +1,6 @@
+/** the program's dispatcher codes behind the letters of a fight */
+const FIGHT_KEYS: Record<string, number> = { KeyF: 70, KeyA: 65, KeyB: 66, KeyR: 82, KeyC: 67, KeyU: 85, KeyO: 79, KeyI: 73, Digit1: 49, Digit2: 50, Digit3: 51 };
+
 /** The shell picture: the program's view draw list in its window, and the remake's own panel beside and under it. */
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { paintView, type SheetsJson } from './draw';
@@ -9,11 +12,18 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   if (!r.ok) throw new Error(`sheets.json: ${r.status}; run \`npm run mm3:extract\``);
   const sheets = await r.json() as SheetsJson;
   const screen = new Uint8Array(320 * 200), image = c.createImageData(320, 200);
-  let last = '', typed = '', asked: Mm3View['ask'] = null;
+  let last = '', typed = '', asked: Mm3View['ask'] = null, fighting = false;
+  let flashed = '', flashAt = 0;
   return {
     // a typed answer is collected here and sent whole
     key(e) {
-      if (asked?.kind !== 'text' || e.ctrl || e.alt || e.meta) return false;
+      if (e.ctrl || e.alt || e.meta) return false;
+      // in a fight the letters are commands, not steps
+      if (fighting && !asked && e.code in FIGHT_KEYS) {
+        if (e.type === 'down') ctx.command({ kind: 'fight', code: FIGHT_KEYS[e.code]! });
+        return true;
+      }
+      if (asked?.kind !== 'text') return false;
       if (e.type !== 'down') return true;
       if (e.code === 'Enter' || e.code === 'NumpadEnter') { ctx.command({ kind: 'type', text: typed }); typed = ''; }
       else if (e.code === 'Escape') { ctx.command({ kind: 'type', text: '' }); typed = ''; }
@@ -24,13 +34,19 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
     render(view) {
       const v = view as Mm3View;
       asked = v.ask;
+      fighting = v.fight !== null;
       // the composer's redraws, played back; how fast the machine ran them is not known
+      // a hit or miss shows once, ahead of the loop
+      const hit = JSON.stringify(v.flash);
+      if (hit !== flashed) { flashed = hit; flashAt = performance.now(); }
+      const early = Math.floor((performance.now() - flashAt) / 200);
+      const showing = early < v.flash.length ? v.flash[early]! : null;
       const step = v.frames.length > 1 ? Math.floor(performance.now() / 200) % v.frames.length : 0;
-      const key = `${step}:${JSON.stringify(v)}${typed}`;
+      const key = `${showing ? `f${early}` : step}:${JSON.stringify(v)}${typed}`;
       if (key === last) return;
       last = key;
       screen.fill(0);
-      if (!v.outdoor) paintView(screen, sheets, { ...v, draws: v.frames[step] ?? v.draws });
+      if (!v.outdoor) paintView(screen, sheets, { ...v, draws: showing ?? v.frames[step] ?? v.draws });
       for (let i = 0; i < screen.length; i++) image.data.set([...(sheets.palette[screen[i]!] ?? [0, 0, 0]), 255], i * 4);
       c.putImageData(image, 0, 0);
       c.textBaseline = 'top';
@@ -41,10 +57,16 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       text(`Map ${v.map}  ${v.x},${v.y}  ${['North', 'South', 'East', 'West'][v.facing]}`, 232, 10);
       text(`Day ${v.day}  Year ${v.year}`, 232, 20);
       text(`${String(Math.floor(v.minutes / 60)).padStart(2, '0')}:${String(v.minutes % 60).padStart(2, '0')}`, 232, 30);
+      // the engaged monsters, lettered; the colour of a name is its health, the arrow whom a blow goes to
+      v.fight?.foes.forEach((f, i) => {
+        if (f) text(`${v.fight!.target === i ? '>' : ' '}${i + 1} ${f.name.slice(0, 13)}`, 232, 48 + i * 10, { full: '#eee', hurt: '#dc4', low: '#e55' }[f.health]);
+      });
+      if (v.fight) ['A attack', 'F quick', 'B block', 'R run', '1-3 target'].forEach((t, i) => text(t, 238, 86 + i * 9, '#99a'));
+      if (v.lost) { c.fillStyle = '#111d'; c.fillRect(44, 62, 132, 16); text('The party has fallen.', 54, 66, '#f77'); }
       v.party.forEach((m, i) => {
         const x = 8 + (i % 4) * 78, y = 144 + Math.floor(i / 4) * 18;
-        text(`${i + 1} ${m.name.slice(0, 14)}`, x, y, m.dead ? '#a55' : '#ddd');
-        text(`${m.hp} hp  ${m.sp} sp`, x + 8, y + 8, '#9a9');
+        text(`${v.fight?.actor === i ? '*' : i + 1} ${m.name.slice(0, 14)}`, x, y, v.fight?.actor === i ? '#ff6' : m.dead ? '#a55' : '#ddd');
+        text(m.condition ? `${m.hp} hp ${m.condition}` : `${m.hp} hp  ${m.sp} sp`, x + 8, y + 8, m.condition ? '#c97' : '#9a9');
       });
       const lines = [...v.window, ...(v.ask ? [v.ask.label, ...(v.ask.kind === 'text' ? [`> ${typed}_`] : [])] : [])].flatMap(t => wrap(t, 42));
       if (lines.length) {
@@ -53,7 +75,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         c.fillRect(10, 138 - h, 212, h);
         shown.forEach((line, i) => text(line, 13, 141 - h + i * 9, '#eee'));
       }
-      v.log.slice(-2).flatMap(t => wrap(t, 62)).slice(-2).forEach((line, i) => text(line, 8, 181 + i * 9, '#cc9'));
+      v.log.slice(-4).flatMap(t => wrap(t, 62)).slice(-2).forEach((line, i) => text(line, 8, 181 + i * 9, '#cc9'));
     },
     dispose() {},
   };
