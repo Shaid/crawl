@@ -56,6 +56,7 @@ function makeHost(world: World, screen: Screen, from?: Host): Host {
   for (const [n, b] of from?.disk ?? world.saves) host.disk.set(n, b.slice());
   from?.memory.forEach((v, k) => host.memory.set(k, v));
   if (from) { host.rng = from.rng; from.missing.forEach((v, k) => host.missing.set(k, v)); }
+  host.tables = world.transfer;
   host.onFree = index => screen.gfx.releaseOwned(index);
   return host;
 }
@@ -74,6 +75,7 @@ function pump(s: State, events: Eotb3Event[]): void {
       if (!s.host.launched && !ended) break;
       const args = ended ? ['exit'] : s.host.launched!.filter(a => a);
       events.push({ type: 'program', name: args.join(' ') });
+      if (args.some(a => /chgen/i.test(a))) events.push({ type: 'note', text: 'Making a new party is not in the remake yet: the ready-made party can be played.' });
       if (restarts >= 3) throw new Error('the program keeps replacing itself');
       s.gfx = new Gfx(s.world.res, s.world.codes, newGfx());
       s.host = makeHost(s.world, s, s.host);
@@ -160,6 +162,19 @@ function partyDead(s: State): boolean {
     members++;
   }
   return members > 0;
+}
+
+/**
+ * The game started as after the character maker (which CHGEN.EXE does itself): the party file on its disk and the
+ * maker's word in low memory, from which the game's scripts build the four and go to the first level.
+ */
+export function startWithParty(s: State, file: Uint8Array): Eotb3Event[] {
+  const events: Eotb3Event[] = [];
+  s.host.disk.set('CREATE.SAV', file);
+  s.host.memory.set(1264, 0x4348474e);
+  s.host.launched = ['sop.exe'];
+  pump(s, events);
+  return events;
 }
 
 export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3Cmd, Eotb3Event, Eotb3View> {

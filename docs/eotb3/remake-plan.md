@@ -5,7 +5,7 @@ own verified TypeScript VM (`docs/remake-architecture.md`, "Engine script byteco
 runtime functions in TypeScript, an offline export of every resource, and the shell. No rule is ported one by one, and
 no interpreter of machine code runs in play.
 
-## Where it stands (round 5, 2026-12-26)
+## Where it stands (round 6, 2026-12-27)
 
 | Piece | State | Grade |
 |---|---|---|
@@ -23,7 +23,9 @@ no interpreter of machine code runs in play.
 | All 14 levels (round 5) | each entered by the game's level change (kernel message 27), 12 named by teleporters, 7 and 8 asked for directly (debug aid); 3,000 random actions on each: no error, no stuck wait, no unanswered function but `play_sequence` | seen |
 | By intent (round 5) | prayer and a cure, a scroll read and one refused at scribing, keys in locks (party and key placed by debug aid), level-up after a fight (experience preset), a dead human raised, party death and the game-over screen | seen, not compared with `INTERP.EXE` |
 | Old shell saves | a save from before the sound says so once | code |
-| Music (`load_music`, `play_sequence`), introduction, party creation, party transfer | surveyed (below) | open |
+| Party creation: rules (`remake/chargen.ts`, `maker.ts`) | menu lines, dice, rolls, hit-point bounds, gear, armour class, first spells, the party file's read part | harness (`chargen_oracle/chargen.py`); order of calls code; screens open |
+| Party file natives (`remake/transfer.ts`) | the game reads `CREATE.SAV` and builds the four | harness (150 made-up files, 9,000 calls) |
+| Music (`load_music`, `play_sequence`), introduction, the maker's screens, EOB2 transfer as a choice | | open |
 
 Census of the 376 class objects (`npx tsx tools/eotb3/remake/census.ts`): 1,154 handlers, 73,823 reachable
 instructions, no decode failure, 83 of 88 opcodes used (LADA, SADA, LEAA, LXDA, BRK are not), 118 runtime functions
@@ -59,14 +61,20 @@ called.
   `A32ADLIB.DLL` under Unicorn, comparing port writes as for EOB1. Estimate: one full round. The vendor is said to have
   released the AIL 2 source later; its terms are not checked, and it was not read.
 
-## Party creation: survey (2026-12-26)
+## Party creation (2026-12-27)
 
-- `CHARGEN/CHGEN.EXE`, 152,512 B: Borland C++ (1991) real mode, 136,944 B image with 805 relocations, 15,568 B of
-  overlays (`FBOV`), about 458 framed procedures.
-- Names in it: `CHARGEN.CPS` / `CHARPICS.BMP` pictures, `FONT6.FNT` / `FONT8.FNT`, `ITEM.DAT`, `ITEMTYPE.DAT`,
-  `EOSPREFS.DAT`, `CREATE.SAV` (46,891 B), `EOBDATA.SAV` (an EOB2 party); it writes level temporary files and a save.
-- Not traced. Estimate: three rounds (rules under a harness, the screens, the saved game it writes), a fourth for
-  the EOB2 transfer. `tools/eotb2/` creation is a sibling to check first, not to assume.
+- `CHARGEN/CHGEN.EXE`: Borland C++ real mode with three overlay units; `tools/eotb/rules_oracle/exe.py` loads it
+  unchanged. Its rules are a sibling of EOB2's (same record of 0x159 bytes) with their own routines and tables:
+  experience from per-class tables, the dice divide by 0x8000, weapons and armour class differ.
+- Routines (address at load segment 0x1000): menus 0x62037 / 0x6220E, roll 0x61BCD with limits 0x61E52, hit points
+  0x1B251, editor bounds 0x1B3A3 (most) / 0x1B45E (least), gear 0x629CC, armour class 0x63277, spells 0x62CB4,
+  0x62D14 copy, save 0x636ED, portrait picker 0x60AE7, ability editor 0x612E0 (screens: not ported).
+- `CREATE.SAV` is the EOB2 saved-game layout: header 0x14, six records of 0x159, 0x5C bytes, 600 items of 14; the
+  program writes more behind them, which the game's natives never read and the remake leaves out.
+- The way into the game: low memory 0x4F0 holds the word `start` looks for after the maker, class `xfer` message 16
+  opens `CHARGEN\CREATE.SAV` and builds the party.
+- Checked beside the harness: our armour class for the four members of the shipped `CREATE.SAV` equals the stored one.
+- Left: the screens (race, class, alignment, portrait, name, ability editor), then the menu's third line leads to them.
 
 ## Decisions
 

@@ -1055,6 +1055,16 @@ and calls: every window buffer, the DAC, the fade and tint tables and the text p
   stubs; how long a voice stays busy is the sample's length in the port (the program asks its mixer).
 - Music (`load_music`, `play_sequence`) is not traced.
 
+### 11.8 The party file (2026-12-27): harness (`vm_oracle/transfer.py`)
+
+- `open_transfer_file(name)` (0x13ba0) reads the whole file, then for the first four records: a name equal (without
+  case) to one of six in the program sets a portrait letter at file offset `0x159 * n + 0x38` (record byte 0x24);
+  values above 0x56 become 0x56; capitals after the first letter of a word become small.
+- `player_attrib(p, offset, size)`: byte or word signed, else long, at `0x14 + 0x159 p + offset`.
+- `item_attrib(p, n, which)`: the item in inventory slot `slots[n]` (a table of the program's); -1 without one; byte 2
+  unsigned, byte 4 or byte 13 signed of its 14-byte record at `0x886 + 14 i`.
+- `arrow_count(p)`: the length of the ring of items from inventory slot 16, linked by the word at item offset 10.
+
 ## Still open
 
 | Item | Status | Notes |

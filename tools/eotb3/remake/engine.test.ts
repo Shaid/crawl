@@ -1,7 +1,8 @@
 /** The engine on the user's extracted files (skipped without them): menu, restore, steps, save and load. */
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { makeEotb3Engine, type State } from './engine.ts';
+import { makeEotb3Engine, startWithParty, type State } from './engine.ts';
+import { makeParty, makerMemory } from './maker.ts';
 import { parsePack, type PackFile } from './pack.ts';
 
 const FILE = 'public/assets/eotb3/dosvga/engine/game.json';
@@ -92,5 +93,30 @@ describe.skipIf(!existsSync(FILE))('EOB3 engine', () => {
     const notes = () => e.step(t, []).filter(x => x.type === 'note').length;
     expect(notes()).toBe(1);
     expect(notes()).toBe(0);
+  }, 120_000);
+
+  it('takes a party made by the maker\'s rules into the game, through the game\'s own scripts', () => {
+    const e = engine(), world = e.load(null as never, 'dosvga') as ReturnType<typeof parsePack>;
+    const names = ['Orlo', 'Vessa', 'Brannic', 'Tilde'], free = makerMemory(world.maker, 1);
+    const picks = names.map((name, k) => {
+      const sexRace = [0, 1, 6, 2][k]!, cls = [...Array(15).keys()].find(c => free.classesFor(sexRace) & (1 << c))!;
+      return { name, sexRace, cls, alignment: [...Array(9).keys()].find(a => free.alignmentsFor(cls) & (1 << a))!, portrait: k + 1 };
+    });
+    const s = e.newGame(world, 1) as State;
+    for (let i = 0; i < 100; i++) e.step(s, []);
+    startWithParty(s, makeParty(world.maker, picks, 4242).file);
+    for (let i = 0; i < 300; i++) e.step(s, []);
+    const pc = world.classes.find(c => c.name === 'PC')!, at = pc.exportedVars.get('B:name')!;
+    const found: string[] = [];
+    for (let i = 0; i < 1000; i++) {
+      if (s.host.sys.classOf(i) !== pc.number) continue;
+      const v = s.host.sys.staticsOf(i)!, o = s.host.sys.staticBase(pc.number) + at;
+      found.push(Buffer.from(v.subarray(o, v.indexOf(0, o))).toString('latin1'));
+    }
+    expect(found.filter(n => names.includes(n)).sort()).toEqual([...names].sort());
+    const still = e.view(s).pixels;
+    click(e, s, 165, 133);
+    expect(same(still, e.view(s).pixels)).toBe(false);
+    expect(s.stopped).toBeNull();
   }, 120_000);
 });

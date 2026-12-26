@@ -5,6 +5,7 @@
  * `missing` and answers 0; nothing is guessed.
  */
 import { Interpreter, ObjectSystem, Space, makeAddr, type NativeFrame, type SopClassData, type Value } from '../../aesop/vm.ts';
+import { arrowCount, itemAttrib, playerAttrib, prepareParty, type TransferTables } from './transfer.ts';
 import { Events, type Dispatch } from './events.ts';
 
 export const START_OBJECT = 2000; // the program object the interpreter creates at boot
@@ -27,6 +28,9 @@ export class Host {
   readonly events = new Events();
   /** the game's files by upper-case name; what it writes stays here */
   readonly disk = new Map<string, Uint8Array>();
+  /** the party file while it is open (opened, read and closed in one run of the program) */
+  party: Uint8Array | null = null;
+  tables: TransferTables = { names: [], slots: [] };
   /** the few bytes of low memory the programs use to talk across restarts */
   readonly memory = new Map<number, number>();
   rng = 1;
@@ -253,6 +257,18 @@ export const RUNTIME: Record<string, HostFn> = {
     return 1;
   },
 
+  open_transfer_file: (h, [name], vm) => {
+    // the program names the file with its directory; the remake's disk is flat
+    const file = h.disk.get(h.string(vm, name!).split(/[\\/]/).at(-1)!.toUpperCase());
+    if (!file?.length) return 0;
+    h.party = file.slice();
+    prepareParty(h.party, h.tables);
+    return 1;
+  },
+  close_transfer_file: h => { h.party = null; },
+  player_attrib: (h, [p, offset, size]) => playerAttrib(h.party!, p!, offset!, size!),
+  item_attrib: (h, [p, slot, which]) => itemAttrib(h.party!, h.tables, p!, slot!, which!),
+  arrow_count: (h, [p]) => arrowCount(h.party!, p!),
   create_initial_binary_files: () => {}, // the .BIN files are shipped; nothing is converted
   read_initial_items: h => h.load(itemsBin(0), 0, ITEMS, 0),
   write_initial_tempfiles: h => {
