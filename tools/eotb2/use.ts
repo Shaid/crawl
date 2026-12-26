@@ -6,7 +6,7 @@
 import { hurt } from './blow.ts';
 import { heal } from './member.ts';
 import { CH, H } from './items.ts';
-import { memberAt } from './party.ts';
+import { memberAt, present, setHand } from './party.ts';
 import { BOOK, castSpell, M, type Far } from './spells.ts';
 import { charTimer, dropTimer, special } from './timers.ts';
 import { B, type Game2 } from './remake/rules.ts';
@@ -91,10 +91,30 @@ function drink(g: Game2, c: number, hand: number): void {
   if (which !== 3 || !(g.u8(m + 1) & 2)) g.call('potion.say', SAY.potion, c, which);
 }
 
+/** eating: the thing on the pointer, or with the keyboard the chosen slot of the member shown (0x1E592) */
+const EAT = { keys: 0x6655, shown: 0x9317, slot: 0xe5a4, dead: 0x35c6, spoiled: 0x35e8, not: 0x361b, food: 0x1f } as const;
+const chosen = (g: Game2) => (g.u8(EAT.keys) ? g.u16(memberAt(g.s8(EAT.shown)) + CH.inventory + 2 * g.s8(EAT.slot)) : g.u16(H.hand));
+
+/** 0x1C2E1: member `c` eats it */
+export function eat(g: Game2, c: number): void {
+  const m = memberAt(c);
+  if (!present(g, c, 5)) { g.call('spell.say', EAT.dead, (m + M.name) & 0xffff); return; }
+  const n = chosen(g), at = item(n);
+  if (g.u8(at + 4) !== EAT.food) { if (n) g.call('spell.say', EAT.not); return; }
+  const value = g.s8(at + 0xd);
+  if (value === -1) { g.call('spell.say', EAT.spoiled); return; }
+  g.w8(m + M.food, g.u8(m + M.food) + value > 100 ? 100 : g.u8(m + M.food) + value);
+  g.w16(at + 6, 0xffff);
+  setHand(g, 0);                                                 // (the pointer is cleared, whichever it was)
+  g.call('char.redraw', c);
+  g.call('sound', 9);
+}
+
 /** what member `c` does with a thing of use `use` in `hand`; returns whether a spell is asking for a member */
 export function useThing(g: Game2, far: Far, c: number, hand: number, use: number): boolean {
   const at = item(held(g, c, hand)), value = g.s8(at + 0xd), page = g.u8(USE.page);
-  if (use === 9 && !page) return castFromThing(g, far, c, value, hand);
+  if (use === 7) { if (g.u8(EAT.keys)) eat(g, c); }
+  else if (use === 9 && !page) return castFromThing(g, far, c, value, hand);
   if (use === 10 && !page) return castFromThing(g, far, c, value, hand);
   if (use === USES.potion) drink(g, c, hand);
   else if (use === USES.wand && !page) {

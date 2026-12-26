@@ -6,6 +6,7 @@
  */
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { monsterCast } from '../burst.ts';
+import { expireForces } from '../near.ts';
 import { useThing } from '../use.ts';
 import { farReader, readDataSegment, readStart } from './exe.ts';
 import { bookButton, button, handUnder, held, memberButton, newParty, panelCalls, pressParty, screenBytes } from './party-state.ts';
@@ -217,7 +218,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
           // 0x1DE5B: a mage's book (5) or a priest's symbol (6) used on the party panel opens the spell book; scrolls,
           // wands, potions and the like are `use.ts`
           if (args[2] === 5 || args[2] === 6) { if (!st.g.u8(0xee3a)) openBook(st.g, args[0]!, args[2] === 6); }
-          else if ([9, 10, 14, 18, 19, 20].includes(args[2]!)) { if (useThing(st.g, world.far, args[0]!, args[1]!, args[2]!)) st.choosing = true; }
+          else if ([7, 9, 10, 14, 18, 19, 20].includes(args[2]!)) { if (useThing(st.g, world.far, args[0]!, args[1]!, args[2]!)) st.choosing = true; }
           else skipped('using that is not in the remake yet');
         } else if (name === 'spell.end') endSpell(st.g, world.far, args[0]!, args[1]!, !!args[2]);
         else if (name === 'spell.say') say(spellLine(st, args));
@@ -415,6 +416,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     }
     runMonsterTimers(g, st.tick, script);
     runMemberTimers(g, st.tick);
+    expireForces(g);                                            // walls of force whose time is past (0x280CE)
     if (g.u16(0xee1e) && g.s16(B.steps) > g.s16(0xee1e)) { script(0, 0x20); g.w16(B.steps, 0); }
   };
   /** a command while a conversation screen is up: left and right move the cursor, use or a button answers */

@@ -559,8 +559,7 @@ confidence: confirmed, routines only).
 - Conjured weapons (items 11 to 17) need a free hand and no conjured weapon already; their end takes them back, and
   one of them also clips hit points to the maximum.
 
-Not ported: turning the dead (`0x24B59`), the wall of force (`0x24443`), the two seeing spells and resurrection; the
-removal of a wall of force by another spell (through `DS:DF10`).
+Not ported: the two seeing spells and resurrection (turning and the wall of force: section 29).
 
 ## 28. Using scrolls, wands and potions (2026-12-26)
 
@@ -580,8 +579,48 @@ A cast from a thing (`DS:71C8` = hand + 1) spends nothing from the lists, uses u
 wand's low six bits of item byte 2 are its charges) and ends by busying that hand for 18 ticks and putting the book's
 member back (`0x20FFF`). Spells for conjured weapons are refused before anything is spent when the hands are full.
 
-Not ported: uses 7 and 11 (`0x1BB3:7B1`, `0x3AF4:9D`), and eating, which is not a use of a hand (the dispatcher has no
-food case).
+Not ported: use 11 (`0x3AF4:9D`). Use 7 is eating (section 29).
+
+> **Correction:** this section said eating was not a use of a hand. Use 7 calls the eating routine; it acts only in the
+> keyboard mode.
 
 Picture of a burst (`0x22D19`): read, not ported. It is a sound, a visibility test per view square and one of four
 calls of the particle animation `0x20E2:2117`, which would have to be ported for anything to show.
+
+## 29. Monsters' own spells, turning, wall of force, eating, two scenes (2026-12-26)
+
+Port and harness: `burst.ts`, `near.ts`, `rules_oracle/turn.py` (660 cases), `use.ts`, `rules_oracle/use.py` (now with
+80 eating cases). Confirmed on made-up state, routines only.
+
+**Spells 65 to 69** (launch entries 9 to 13; the record's routine is the spell entry's +0xE). All but the first act only
+when they reach the party's square.
+
+| Spell | Routine | What |
+|---|---|---|
+| 65 | `0x24EAD` | 18 points, by the flying harm of section 26 |
+| 66 | `0x24CDA` | up to 1d4 members below level 8 lose 300 points, from a place drawn by lot |
+| 67 | `0x24C66` | the first member drawn loses 300 points |
+| 68 | `0x24D51` | the first member drawn loses 3d8+3 |
+| 69 | `0x24DB3` | dice are thrown for every member and nothing follows |
+
+The throw `0x204A0` makes a saving throw and then compares a second d20 with its answer (0 or 1), so it always halves;
+spells 67 and 69 use it (as compiled).
+
+**Turning** (`0x24B59`, `0x1EC1F`): the first five monsters on the square ahead whose type has bit 2 of +0x16 and which
+were not tried before (+0x16 bit 4). One d20 for all; the need is `DS:346A[14 x type+0x29 + min(level, 14)]`; -1 destroys
+(500 points), else they turn away for 0x28.
+
+**Wall of force** (`0x24443`): on an empty square ahead, walls 0x4A on all four sides; five slots at `DS:9346` (square,
+clock), the oldest replaced; it lasts half of (mage level x 0x222) plus 0x222 clock ticks; `0x280CE` removes what is past.
+Disintegrate clears such a wall through the far pointer `DS:DF10`, for which no writing instruction was found by a search
+for its address: not ported.
+
+**Eating** (`0x1C2E1`): the member must be standing; the thing is the pointer's (in keyboard mode, `DS:6655`, the chosen
+slot of the member shown); type 0x1F; value -1 is spoiled; food = min(100, food + value); the thing is gone. Reached by
+the plate button of the page (button record 47, `0x1C3E6`; the button wiring is code grade) and by hand use 7.
+
+**Scenes.** Instruction 0xE2 kind 0 (`0x278A2`) shakes the view: it writes only the redraw marks (harness). Kind 6
+(`0x6A4BE`) plays an animation (read: it writes drawing buffers only). Both are now stepped over and said so. Kinds 1 to
+5 change the party and 0xE6 (`0x6D3AE`) is not traced: these still end the script. Of the scripted squares run as in
+section 6: 1023 equal, 6 stop (three 0xE6, three 0xE2 of kinds 1, 3 and 4), none differ. The harness stubs what a scene
+calls, so for kind 6 this count is not a test of the scene itself.

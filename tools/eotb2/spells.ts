@@ -9,7 +9,7 @@ import { clearMember, heal } from './member.ts';
 import { charTimer, dropTimer, rearmTimers } from './timers.ts';
 import { launchSpell } from './burst.ts';
 import { spendThing, thingDone } from './use.ts';
-import { burningHands, coneOfCold, conjure, fear, onOne, touch, unconjure } from './near.ts';
+import { burningHands, coneOfCold, conjure, fear, onOne, turnUndead, wallOfForce, touch, unconjure } from './near.ts';
 import { B, type Game2 } from './remake/rules.ts';
 
 export type Far = (segment: number, offset: number) => number;
@@ -113,6 +113,7 @@ export const HANDLERS: Record<number, Handler> = {
   19: g => fear(g), 23: (g, _t, c) => coneOfCold(g, c),
   26: (g, _t, c) => onOne(g, 26, c), 27: (g, _t, c) => onOne(g, 27, c), 30: (g, _t, c) => onOne(g, 30, c), 31: (g, _t, c) => onOne(g, 31, c),
   [PRIEST + 23]: (g, _t, c) => onOne(g, 30, c),
+  25: (g, _t, c) => wallOfForce(g, c), [PRIEST + 29]: (g, _t, c) => turnUndead(g, c),
   [PRIEST + 2]: (g, _t, c) => touch(g, c, 1, 8, 0), [PRIEST + 15]: (g, _t, c) => touch(g, c, 2, 8, 1),
   [PRIEST + 19]: (g, _t, c) => touch(g, c, 3, 8, 3), [PRIEST + 25]: (g, _t, c) => touch(g, c, -1, -1, -1),
   10: none,                                                          // invisibility

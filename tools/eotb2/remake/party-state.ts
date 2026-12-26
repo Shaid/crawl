@@ -8,6 +8,7 @@ import { closeBook } from '../spells.ts';
 import * as party from '../party.ts';
 import { Painter, type DrawCall } from '../party-draw.ts';
 import { importParty, parseSave } from '../save.ts';
+import { eat } from '../use.ts';
 import { B, type Game2 } from './rules.ts';
 
 /** DS:39B8, 0x3C bytes each: the program's button records, rectangle at +0x1E, argument at +0x38 */
@@ -109,6 +110,7 @@ export function pressParty(g: Game2, ds: Uint8Array, x: number, y: number): bool
       else if (i >= 18 && i <= 21 || i === 83 || i === 84) { if (party.present(g, r.arg)) closeBook(g); party.nameClick(g, r.arg); }
       else continue;
     } else if (i >= 22 && i <= 46 || i === 85 || i === 86) party.slotClick(g, r.arg);
+    else if (i === 47) eat(g, g.s8(party.P.current));               // the food on the page: what the pointer holds
     else if (i === 48) party.turnPage(g);
     else if (i === 49) party.closePage(g);
     else if (i === 60) party.stepMember(g, -1);

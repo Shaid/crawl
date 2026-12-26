@@ -452,7 +452,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', (
     for (let c = 1; c < 6; c++) g.w8(m + 0x159 * c + 1, 0);
     g.w8(m + 1, 1); g.w16(m + 0x1b, 5); g.w16(m + 0x1d, 30); g.w8(m + 0x26, 5); g.w32(m + 0x149, 0); g.w8(m + 0x20, 0);
     for (let i = 0; i < 80; i++) g.w8(m + 0x89 + i, 0);
-    [3, 1, 29].forEach((n, i) => g.w8(m + 0x89 + i, n));                         // cure, bless, turning (not ported)
+    [3, 1, 24].forEach((n, i) => g.w8(m + 0x89 + i, n));                         // cure, bless, true seeing (not ported)
     const symbol = Array.from({ length: 599 }, (_, i) => i + 1).find(i => g.s8(0x71ca + 14 * i + 4) === 0x1e)!;
     g.w16(m + 0xdd, symbol);
     g.w8(0x1f9a + g.s8(m + 0x22), 0xff);                                         // whatever the class, it may hold it
@@ -461,9 +461,9 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', (
     expect(book()?.filter(o => o[0] === 'text').length).toBeGreaterThan(2);
     const line = (n: number) => say({ kind: 'press', x: 80, y: 133 + 6 * n });
     line(2);                                                                     // not ported: said, nothing spent
-    expect([list(0), list(1), list(2), st.log.join(' ').includes('not in the remake')]).toEqual([3, 1, 29, true]);
+    expect([list(0), list(1), list(2), st.log.join(' ').includes('not in the remake')]).toEqual([3, 1, 24, true]);
     line(0);
-    expect([engine.view(st).choosing, list(0), list(1), list(8)]).toEqual([true, 1, 29, -3]);
+    expect([engine.view(st).choosing, list(0), list(1), list(8)]).toEqual([true, 1, 24, -3]);
     const back = engine.restore(st.world, engine.save(st));
     expect([back.choosing, engine.view(back).book?.length]).toEqual([true, book()!.length]);
     say({ kind: 'press', x: 200, y: 20 });                                       // the first member's box
@@ -511,6 +511,17 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', (
     expect(back.choosing).toBe(true);
     engine.step(st, [{ kind: 'press', x: 200, y: 20 }]);                         // the first member's box
     expect([engine.view(st).choosing, g.u16(m + 0xdd), g.s16(m + 0x1b) > 5, g.u16(0x71c8)]).toEqual([false, 0, true, 0]);
+  });
+
+  it('food taken up and put to the food button on a member\'s page is eaten', async () => {
+    const { st } = await meet(), g = st.g;
+    for (let k = 0; k < M.count; k++) g.w16(M.base + M.size * k + 2, 0);
+    const m = 0xe608, item = (n: number) => 0x71ca + 14 * n;
+    const food = Array.from({ length: 599 }, (_, i) => i + 1).find(i => g.u8(item(i) + 4) === 0x1f && g.s8(item(i) + 0xd) > 0)!;
+    g.w8(m + 1, 1); g.w16(m + 0x1b, 20); g.w8(m + 0x25, 3);
+    g.w8(0x6655, 0); g.w8(0xee3a, 1); g.w8(0x9317, 0); g.w16(0x6dd6, food);
+    engine.step(st, [{ kind: 'press', x: 250, y: 45 }]);
+    expect([g.u16(0x6dd6), g.u8(m + 0x25)]).toEqual([0, Math.min(100, 3 + g.s8(item(food) + 0xd))]);
   });
 
   it('a monster comes to the party and strikes it; the hit shows and passes', async () => {

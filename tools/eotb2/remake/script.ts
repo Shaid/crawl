@@ -283,7 +283,7 @@ function step(g: Game2, p: Cursor, op: number): void {
       return;
     }
     case -25: scriptIdentify(g, p.u16()); return;
-    case -26: stop('a special scene'); return;
+    case -26: stop(`a special scene (E6 kind ${p.u8()})`); return;
     case -27: p.skip(2); return;                                 // wait
     case -28: return;                                            // draw the screen
     case -29: {                                                  // dialogue screens
@@ -297,7 +297,12 @@ function step(g: Game2, p: Cursor, op: number): void {
       }
       return;
     }
-    case -30: stop('a special scene'); return;
+    case -30: {                                                  // scenes the program plays itself
+      const kind = p.u16();
+      if (kind === 0) { g.w8(0x62a5, 0); g.w8(B.redraw, 1); skip(g, 'the view shakes'); return; }
+      if (kind === 6) { skip(g, 'an animation is shown'); return; }  // writes nothing of the game's (read, not run)
+      stop(`a special scene (E2 kind ${kind})`); return;           // 1 to 5 change the party
+    }
   }
 }
 

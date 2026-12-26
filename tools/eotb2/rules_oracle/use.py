@@ -19,6 +19,7 @@ def local(name):
     return mod
 NE = local('near')
 FL, ST = NE.FL, NE.ST
+ST.REAL.add((0x18ae, 0x197))
 
 P = 33
 # spells a thing can carry here: each is ported
@@ -62,6 +63,12 @@ def case(rng, kind, ds):
     w8(0xd0b0, r(6)); w8(0xe4c6, pick((0, 1))); w8(0xe441, 0); w16(0x71c8, 0)
     w16(0x6dd6, 0); w16(0xcc32, 0)
     who = 0xe608 + 0x159 * c
+    if kind == 'eat':
+        w8(0x6655, pick((0, 0, 1))); w8(0x9317, c); w8(0xe5a4, hand)
+        w8(rec + 4, pick((0x1f, 0x1f, 0x1f, 5))); w8(rec + 0xd, pick((10, 40, 90, 127, -1, -20)))
+        w8(at + 1, pick((1, 1, 1, 1, 0))); w16(at + 0x1b, pick((30, 30, 30, 0, -12)))
+        w16(0x6dd6, pick((n, n, n, 0)))
+        return mem, [c], who
     if kind == 'choose':
         spell = pick((P + 3, P + 22, 9))
         w8(0xdf2a, spell); w8(0xd0b0, c); w16(0x71c8, hand + 1); w16(0xef46, r(6)); w16(0xef4a, pick((0, 1)))
@@ -83,12 +90,13 @@ def main():
     rng, out, failed = random.Random(59), [], {}
     while len(out) < 700:
         kind = 'choose' if rng.randrange(8) == 0 else 'use'
+        if len(out) >= 620: kind = 'eat'
         mem, args, who = case(rng, kind, ds)
         pokes = dict(mem)
         pokes.update({0xe5a8: who & 0xff, 0xe5a9: who >> 8, 0xe5aa: ds & 0xff, 0xe5ab: ds >> 8})
         for o in (0x58d4, 0x58d8, 0x58dc, 0x58e0, 0xdf12):
             pokes[o], pokes[o + 1] = ds & 0xff, ds >> 8
-        entry = (0x20e2, 0x7df) if kind == 'choose' else (0x1cbe, 0x1140)
+        entry = {'choose': (0x20e2, 0x7df), 'use': (0x1cbe, 0x1140), 'eat': (0x1bb3, 0x7b1)}[kind]
         try:
             res = m.call(ST.MM.runs(pokes), entry, [0xf000, ds] if kind == 'choose' else args)
         except Exception as e:

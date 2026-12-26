@@ -5,7 +5,7 @@
  * docs/eotb2/dosvga/game-rules.md section 27.
  */
 import { settle } from './burst.ts';
-import { M, monAt, type Run } from './monsters.ts';
+import { direction, M, monAt, T, type Run } from './monsters.ts';
 import { levelOf, memberAt } from './party.ts';
 import { facing, hits, holdMonster, hurtMonster, monsterBlow } from './strike.ts';
 import { dropTimer } from './timers.ts';
@@ -158,4 +158,64 @@ export function onOne(g: Game2, n: 26 | 27 | 30 | 31, c: number): void {
   else if (n === 30) {
     if (holdMonster(g, i, 3, true, 4, run(g)) === 0) hurtMonster(g, i, g.roll(2, 8, 1), run(g), true);
   } else if (g.s16(monAt(i) + 0xe) < 0x5a) holdMonster(g, i, 2, true, 5, run(g));
+}
+
+/** data segment: the wall of force and its slots (six bytes: square, the clock at which it goes); turning's table */
+export const FORCE = { wall: 0x4a, slots: 0x9346, line: 0x593b, clock: 0x6684, turnTable: 0x346a } as const;
+const HOUR = 0x222;
+
+/** 0x24443: a wall of force on the empty square ahead, for half the mage's level and one of the program's hours */
+export function wallOfForce(g: Game2, c: number): void {
+  const block = ahead(g), at = g.block(block);
+  if ([0, 1, 2, 3].some(k => g.u8(at + k)) || g.u16(at + 4) & 7) { g.call('spell.say', FORCE.line); return; }
+  let i = 0, oldest = 0, first = 0xffffffff;
+  for (; i < 5 && g.u16(FORCE.slots + 6 * i); i++) {
+    const until = g.u32(FORCE.slots + 6 * i + 2);
+    if (until < first) { first = until; oldest = i; }
+  }
+  if (i === 5) { g.removeForce(oldest); i = oldest; }           // five at most: the oldest goes
+  for (let k = 0; k < 4; k++) g.w8(at + k, FORCE.wall);
+  g.w16(FORCE.slots + 6 * i, block);
+  const life = (((levelOf(g, c, false) * HOUR) << 16) >> 17) + HOUR;
+  g.w32(FORCE.slots + 6 * i + 2, (g.u32(FORCE.clock) + life) >>> 0);
+  g.w8(B.redraw, 1);
+}
+
+/** 0x280CE: the walls of force whose time is past go */
+export function expireForces(g: Game2): void {
+  for (let i = 0; i < 5; i++) if (g.u16(FORCE.slots + 6 * i) && g.u32(FORCE.slots + 6 * i + 2) < g.u32(FORCE.clock)) g.removeForce(i);
+}
+
+/** 0x1EC1F: one of the dead against a priest of `level`, the die rolled once for all of them */
+function turnOne(g: Game2, i: number, roll: number, level: number, tier: number): number {
+  const m = monAt(i), need = g.s8(FORCE.turnTable + 14 * tier + Math.min(level, 14));
+  if (need === -1) { monsterBlow(g, i, 0, 0, 500, 0x200, 5, 3, run(g)); return 1; }     // destroyed outright
+  if (roll < need) return 0;
+  g.w8(m + 8, 0);
+  g.w8(m + 0x16, g.u8(m + 0x16) | 8);
+  g.w8(m + 0xb, 0x28);
+  g.w8(m + 5, (((direction(g, g.u16(m + 2), g.u16(B.party)) ^ 4) << 16) >> 17) & 0xff);
+  return 1;
+}
+
+/** 0x24B59: turning the dead on the square ahead: the first five there, each only once */
+export function turnUndead(g: Game2, c: number): void {
+  const block = ahead(g);
+  if (!(g.u16(g.block(block) + 4) & 7)) return;
+  const there: number[] = [];
+  for (let i = 0; i < M.count; i++) if (g.u16(monAt(i) + 2) === block) there.push(i);
+  const level = levelOf(g, c, true), roll = g.roll(1, 20, 0);
+  let turned = 0;
+  for (const i of there.slice(0, 5)) {
+    const m = monAt(i), type = T.base + T.size * g.s8(m);
+    if (!(g.u16(type + 0x16) & 4) || g.u8(m + 0x16) & 0x10) continue;
+    g.w8(0xe5a2, 1);
+    g.w8(m + 0x16, g.u8(m + 0x16) | 0x10);
+    turned |= turnOne(g, i, roll, level, g.s8(type + 0x29));
+  }
+  if (turned) {
+    g.call('sound', 0x5f);
+    settle(g, turned, run(g));
+  }
+  g.w8(0xe5a2, 0);
 }

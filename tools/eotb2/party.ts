@@ -24,7 +24,7 @@ const itemAt = (i: number) => (B.items + 14 * i) & 0xffff;
 const typeAt = (g: Game, i: number) => (B.itemTypes + 16 * g.s8(itemAt(i) + 4)) & 0xffff;
 /** the pointer's item: DS:6DD6 (the keyboard's way of choosing is not ported) */
 const held = (g: Game) => g.u16(H.hand);
-const setHand = (g: Game, item: number) => { g.w16(H.hand, item); g.call('item.picked', item); };
+export const setHand = (g: Game, item: number) => { g.w16(H.hand, item); g.call('item.picked', item); };
 
 /** 0x1E929: bit 0: in the party; bit 1: above -10 and not turned to stone; bit 2: above 0 and not stone; bit 3: not
  * held or stone */

@@ -7,9 +7,9 @@
 import { make } from './items.ts';
 import { hurt, monsterHits } from './blow.ts';
 import { FLYING, launch } from './flight.ts';
-import { awardExperience, blowDamage } from './member.ts';
+import { awardExperience, blowDamage, saves } from './member.ts';
 import { M, monAt, removeMonster, type Run } from './monsters.ts';
-import { levelOf, present } from './party.ts';
+import { levelOf, memberAt, present } from './party.ts';
 import { hits, holdMonster, monsterBlow } from './strike.ts';
 import { special } from './timers.ts';
 import { B, type Game2 } from './remake/rules.ts';
@@ -174,8 +174,69 @@ export function impact(g: Game2, far: Far, o: number, run: Run): number {
       return hit;
     }
   }
+  if (index >= 9 && index <= 13) return monsterSpell(g, far, o, index, run);
   g.call('skip:a flying spell');
   return 0;
+}
+
+/** the lines the monsters' spells print (data segment); where the members' walk keeps its count */
+const MONSTER_SAY = { many: 0x59c5, one: 0x59a9, hurt: 0x59f1 } as const, WALKED = 0xef48;
+/** 0x239E7: the first member present, from a place drawn by lot; -1 when there is none */
+function firstMember(g: Game2): number {
+  let c = g.roll(1, 6, 0);
+  for (g.w16(WALKED, 0); g.u16(WALKED) < 6; g.w16(WALKED, g.u16(WALKED) + 1)) {
+    if (present(g, c, 3)) return c;
+    if (++c > 6) c = 0;
+  }
+  return -1;
+}
+/** 0x23A36: the next one (as compiled, places passed over do not count) */
+function nextMember(g: Game2, after: number): number {
+  let c = after + 1;
+  g.w16(WALKED, g.u16(WALKED) + 1);
+  for (let k = 0; g.u16(WALKED) < 6 && k < 64; k++) {
+    if (present(g, c, 3)) return c;
+    if (++c > 6) c = 0;
+  }
+  return -1;
+}
+
+/**
+ * 0x204A0: a saving throw, then a second die held against its answer (0 or 1) instead of against what is needed: as
+ * compiled, the amount is always halved
+ */
+function thrown(g: Game2, c: number): void {
+  saves(g, c, 4, 1);
+  g.roll(1, 20, 0);
+}
+
+/** spells 65 to 69, which only monsters have (0x24EAD, 0x24CDA, 0x24C66, 0x24D51, 0x24DB3) */
+function monsterSpell(g: Game2, far: Far, o: number, index: number, run: Run): number {
+  if (index === 9) return damageWhere(g, far, o, 0, 0, 18, 0, run);
+  if (g.u16(o + 4) !== g.u16(B.party)) return 0;                    // the rest do their work on the party only
+  if (index === 10) {                                               // up to 1d4 of those below level 8 are slain
+    let left = g.roll(1, 4, 0), c = firstMember(g);
+    g.call('spell.say', MONSTER_SAY.many);
+    for (; c !== -1 && left > 0; c = nextMember(g, c)) {
+      if (g.s8(0xe608 + 0x159 * c + 0x26) < 8) { hurt(g, c, 300); left--; }
+    }
+  } else if (index === 11) {                                        // one dies, whatever the throw
+    const c = firstMember(g);
+    if (c !== -1) {
+      thrown(g, c);
+      hurt(g, c, 300);
+      g.call('spell.say', MONSTER_SAY.one, (memberAt(c) + 2) & 0xffff);
+    }
+  } else if (index === 12) {                                        // one is hurt: 3d8+3
+    const c = firstMember(g);
+    if (c !== -1) {
+      g.call('spell.say', MONSTER_SAY.hurt, (memberAt(c) + 2) & 0xffff);
+      hurt(g, c, g.roll(3, 8, 3));
+    }
+  } else {                                                          // 69: every throw is made and nothing follows
+    for (let c = firstMember(g); c !== -1; c = nextMember(g, c)) thrown(g, c);
+  }
+  return 1;
 }
 
 /** 0x1A333's end: monster record `m` uses `entry` of its type's list: a thing thrown, a spell, or the holding gaze */

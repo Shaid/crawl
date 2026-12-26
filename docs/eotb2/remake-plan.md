@@ -152,6 +152,15 @@ Done: `near.ts`, `use.ts`; compared with `START.EXE` on made-up state (`game-rul
 a fireball scroll, a lightning wand, a healing potion. Open: the burst's particle picture, turning, wall of force, the
 spell some monsters launch (flying kind 9), uses 7 and 11.
 
+## Round 15: monsters' spells, turning, wall of force, eating, two scenes (2026-12-26)
+
+Done: `game-rules.md` § 29. Seen in the browser: eating on a member's page, a rest, a square that shakes the view.
+
+Missing before the game can be played from start to end, roughly in order: the scenes that still stop scripts (0xE6;
+0xE2 kinds 1 to 5); script damage out of a weapon; spells cast by scripts and the pictures scripts show; a playthrough
+to find what blocks (none has been made); the ending (not traced); the squares the harness never finished (18);
+resurrection and the seeing spells; sound.
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).
