@@ -38,4 +38,16 @@ describe('EOB2 monster attack equals START.EXE', () => {
     expect(vectors.filter(v => !play(v, held)).length).toBeGreaterThanOrEqual(knocked);
     expect(knocked).toBeGreaterThan(20);
   });
+  it('stays on a member who lies unconscious, and passes to the next one only when that one is dead', () => {
+    const struck = (first: number) => {
+      const g = new Game2({ call: () => 0 });
+      g.w8(0xcd1a + 1, 20); g.w8(0xcd1a + 6, 1); g.d.set([1, 4, 0], 0xcd1a + 7);       // one sure attack of 1d4
+      g.d.set([0, 1, 2, 3, 4, 5], 0x30a6);                                               // the order: member 0 first
+      for (let c = 0; c < 6; c++) { g.w8(0xe608 + 0x159 * c + 1, 1); g.w16(0xe608 + 0x159 * c + 0x1b, c ? 30 : first & 0xffff); g.w8(0xe608 + 0x159 * c + 0x1f, 100); }
+      const before = [0, 1].map(c => g.s16(0xe608 + 0x159 * c + 0x1b));
+      for (let n = 0; n < 40 && [0, 1].every(c => g.s16(0xe608 + 0x159 * c + 0x1b) === before[c]); n++) monsterAttack(g, 0);
+      return [0, 1].filter(c => g.s16(0xe608 + 0x159 * c + 0x1b) !== before[c]);
+    };
+    expect([struck(30), struck(0), struck(-9), struck(-10)]).toEqual([[0], [0], [0], [1]]);
+  });
 });

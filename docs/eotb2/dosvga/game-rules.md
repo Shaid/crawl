@@ -717,7 +717,7 @@ preference (DS:65FA) off.
 
 **Main loop** (*code*). Each pass ends with a request for sound 0 at the party (0x1CAE8), which lets a stored sound out.
 Before it, when a clock time has passed, sound 0x1B or 0x1C is asked for near the party (0x1CA4C); it draws on the dice
-and is not in the remake.
+(ported since: "Background sound of the main loop" below).
 
 **In the remake** (*code*). `npm run eotb2:sound` renders the seven dungeon sets (164 clips, 32 MB, gitignored);
 `remake/sound.ts` mixes them by the first game's voice rules. As there, a clip stands for a program: levels become a
@@ -754,6 +754,30 @@ game: the program calls the unit at 0x71070 (entries 0x71070 and 0x72396), then 
 
 *Code* only, not compared: how the screen driver draws what is asked for (the page wipe is a plain copy, fades are
 linear), which members get a face (flag byte +1 bit 0), and the picture on screen as a whole.
+
+## Whom a monster goes on striking (2026-12-26)
+
+A member who lies unconscious (0 to -9 hit points) is still struck: `0x1AEAD` passes over only the dead (-10) and the
+turned to stone, so a monster keeps at the first fallen member of its order until that one dies. Checked from the
+engine's own state in the program: 24 monsters of several levels, four kinds of seeds and states, 432 attacks, the same
+member for the same damage in all. (105 of the states
+differ in other bytes; that this is only what the harness stubs - seed, timers, special touches - is assumed, not shown.)
+
+## The answer buttons and the pointed member (2026-12-26)
+
+**Answer buttons** (*code*, `0x6CC2A`, `0x6CBC3`): 95 by 9, x from DS:1484, y from DS:1492 under the printed text
+(line number plus one, times DS:6289, plus DS:F106 and 4), rows of three 12 lines apart; the pointed one's words are in
+colour 9, the others' in 15. The remake has the sizes, the columns and the row step; its rows stand at the bottom of
+the screen, since the program's text position was not traced.
+
+**Pointed member** of the camp's choosers (*code*, `0x1E791`): a one-pixel box from the table at DS:545C, its colour
+taken from the list at DS:23CC, one entry a tick. The remake draws it in the list's first colour, without flashing.
+
+## Background sound of the main loop (2026-12-26)
+
+`0x1CA4C` (*confirmed*, `rules_oracle/ambient.py`, 300 made-up states, and 60 for the setting before the loop at
+`0x1C9DF`): every 4 to 13 seconds sound 0x1B or 0x1C up to eleven squares along the party's row, on every level.
+Port `tools/eotb2/loop.ts`. This corrects "not in the remake" in section 32's main-loop note.
 
 ## Conversations: pictures and the text window (2026-12-26)
 

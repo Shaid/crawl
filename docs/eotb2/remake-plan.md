@@ -310,3 +310,12 @@ and 0xFF); the fade of a picture; the buttons' places and the text window's own 
 
 The script opcodes themselves (`TODO.md` `eotb2-remake-vm`: the run loop at linear 0x27B47 accepts 30, read from
 the code), the save format, XGA.OVL, the spell list beyond EOB1's.
+
+## Round 29 (2026-12-26)
+
+- A monster keeps striking a member who lies unconscious until that one is dead: the program's own rule, the port's
+  attack equals it from the engine's states (432 attacks).
+- The main loop's background sound is ported (`loop.ts`).
+- The camp's mark on the pointed member is the program's box (not flashing); answer rows are 12 lines apart.
+- Not done: the burst's particles (`0x22F37`, read: up to 150 pixel particles that also read the screen), the rising
+  animation, a picture's dissolve, where the program hangs the answers, the long sequences of 0xE6.

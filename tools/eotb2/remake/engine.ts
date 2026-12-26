@@ -8,6 +8,7 @@ import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { monsterCast } from '../burst.ts';
 import { expireForces } from '../near.ts';
 import { useThing } from '../use.ts';
+import { AMBIENT, ambientSound, ambientStart } from '../loop.ts';
 import { pictureBlits, pictureCalls, type Blit } from '../picture.ts';
 import { choosable, choose, join, meeting, NOBODY, raise, raiseOffers } from '../scenes.ts';
 import { farReader, readDataSegment, readStart } from './exe.ts';
@@ -128,8 +129,9 @@ export function talkLine(file: Uint8Array | null, n: number): string {
 const cstr = (b: Uint8Array, at: number) => { let s = ''; for (let i = at; b[i] && s.length < 80; i++) if (b[i]! >= 32 || b[i] === 13) s += String.fromCharCode(b[i]!); return s; };
 /** the answers' buttons: columns from the program's table at DS:1484 (two answers use its entries 0-1, three 2-4); the row is ours */
 function talkButtons(ds: Uint8Array, count: number) {
-  // a longer list (the dead to raise) stands in rows of three above the last one; that layout is ours
-  if (count > 3) return Array.from({ length: count }, (_, i) => ({ x: ds[0x1486 + (i % 3)]!, y: 187 - 9 * (Math.ceil(count / 3) - 1 - Math.floor(i / 3)), w: 0x5f, h: 9 }));
+  // a longer list stands in the program's rows of three, 12 lines apart (DS:1484, DS:1492); that the last row is
+  // at 187 is ours (the program hangs the rows under the text)
+  if (count > 3) return Array.from({ length: count }, (_, i) => ({ x: ds[0x1486 + (i % 3)]!, y: 187 - 12 * (Math.ceil(count / 3) - 1 - Math.floor(i / 3)), w: 0x5f, h: 9 }));
   const first = count === 3 ? 2 : 0;
   return Array.from({ length: count }, (_, i) => ({ x: count === 1 ? 113 : ds[0x1484 + first + i]!, y: 187, w: 0x5f, h: 9 }));
 }
@@ -152,6 +154,7 @@ const KEPT: [number, number][] = [
   [0x65fa, 2], [0x6d42, 1],
   // added with casting: whether the book is open, whose it is and where, and the spell waiting for its member
   [BOOK.open, 1], [BOOK.priest, 1], [BOOK.member, 1], [BOOK.level, 1], [BOOK.line, 1], [BOOK.page, 1], [BOOK.spell, 1],
+  [AMBIENT.next, 4],                                          // last, so that older saves still load
 ];
 const b64 = (a: Uint8Array) => btoa(Array.from(a, c => String.fromCharCode(c)).join(''));
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -561,6 +564,9 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         } else if (!st.talk.length && !st.create && !fallen(st) && !st.won) {
           if (++st.tick >= st.due) { st.g.doorStep(); st.due = st.tick + DOOR_TICKS; }
           monsters(st);
+          // the loop's own sound, every 4 to 13 seconds (none yet set: the loop is starting)
+          if (st.g.u32(AMBIENT.next)) ambientSound(st.g);
+          else ambientStart(st.g);
         }
         // the book shuts when its member falls, is held or turns to stone (0x20B09, 0x20BD7)
         const reader = CH.records + CH.size * st.g.u8(BOOK.member);

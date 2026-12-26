@@ -215,9 +215,12 @@ export function campOps(h: CampHost, far: Far): Op[] {
   } else if (c.at === 'message') { d.menu(c.then === 'options' ? 1 : 0); d.message(c.id); }
   else if (c.at === 'who') {
     const blocked = [0, 1, 2, 3, 4, 5].filter(m => !c.offered.includes(m) && g.u8(0xe608 + 0x159 * m + 1) & 1);
-    const b = d.chooser(c.job, blocked), r = buttonAt(far, b[0]! + 1 + c.offered[c.cursor]!);
-    for (const [x1, y1, x2, y2] of [[0, 0, r.w - 1, 0], [0, r.h - 1, r.w - 1, r.h - 1], [0, 0, 0, r.h - 1], [r.w - 1, 0, r.w - 1, r.h - 1]] as const)
-      d.ops.push(['fill', r.x + x1, r.y + y1, r.x + x2, r.y + y2, 6]);
+    d.chooser(c.job, blocked);
+    // 0x1E791: the pointed member's box, its table at DS:545C. The program flashes it through the colours listed at
+    // DS:23CC; the camp has no clock here, so it stands in the list's first
+    const m = c.offered[c.cursor]!, at = (o: number) => g.s16(0x545c + 8 * m + o);
+    const colour = g.u8(0x23cc), [x1, y1, x2, y2] = [at(0), at(2), at(4), at(6)];
+    for (const [a, b, z, w] of [[x1, y1, x2, y1], [x1, y2, x2, y2], [x1, y1, x1, y2], [x2, y1, x2, y2]] as const) d.ops.push(['fill', a, b, z, w, colour]);
   } else if (c.at === 'spells') { d.menu(4); d.spells(c.w, nothingShown()); }
   else if (c.at === 'scribe') d.scrolls(spells.offered(g, c.member, c.scrolls).map(s => s.spell), c.cursor);
   else if (c.at === 'rest') {
