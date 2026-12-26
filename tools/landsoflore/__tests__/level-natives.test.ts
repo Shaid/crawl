@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { LolRules, loadSegments } from '../rules';
 import { EmcState } from '../emc';
-import { giveItem, levelNative, setParty, swingSound } from '../level-natives';
+import { giveItem, levelNative, setParty, swingSound, useUp } from '../level-natives';
+import type { FloorHost } from '../floor';
 
 type Poke = [string, number, string];
 interface Case { k: number; a: number[]; i: Poke[]; w: Poke[]; r: number; c?: [string, number[]][]; x?: number[] }
@@ -30,6 +31,12 @@ describe.skipIf(!existsSync(EXE))('the level functions of the scripts', () => {
     const calls: [string, number[]][] = [];
     const [a0, a1, a2] = c.a.map(v => (v ^ skew) & 0xffff) as [number, number, number];
     if (c.k === 74) return swingSound(g, a0, c.a[1]!) !== c.c![0]![1][0];
+    if (c.k === 112) {
+      const told: number[][] = [];
+      useUp(g, c.a[0]!, { blockScript: (b: number, flags: number, item: number) => told.push([b, flags, item]) } as unknown as FloorHost);
+      const theirs = c.c!.map(([, a]) => [a[0], a[1], a[3]]);
+      return (skew === 0 && JSON.stringify(told) !== JSON.stringify(theirs)) || !Buffer.from(g.fs).equals(Buffer.from(want.fs)) || !Buffer.from(g.ds).equals(Buffer.from(want.ds));
+    }
     const r = c.k === 1003 ? +giveItem(g, a0 & 0xff, a1, a2) : c.k === 1004 ? (setParty(g, c.a[0]!, a1), 1)
       : levelNative(g, c.k, e, (seg, o) => exe[0x3800 + seg * 16 + o] ?? 0, {
         state: (at, s) => calls.push(['state', [at, s]]),

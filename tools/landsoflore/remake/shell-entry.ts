@@ -16,6 +16,8 @@ export const LOL_KEYMAP: Record<string, { cmd: LolCmd; repeat: boolean }> = {
   KeyE: k({ kind: 'turn', dir: 'right' }), ArrowRight: k({ kind: 'turn', dir: 'right' }),
   Space: k({ kind: 'click' }, false), Enter: k({ kind: 'click' }, false),
   Digit1: k({ kind: 'answer', button: 1 }, false), Digit2: k({ kind: 'answer', button: 2 }, false), Digit3: k({ kind: 'answer', button: 3 }, false),
+  KeyR: k({ kind: 'rest' }, false),
+  KeyU: k({ kind: 'use', member: 0 }, false),
   PageDown: k({ kind: 'level', step: 1 }, false), PageUp: k({ kind: 'level', step: -1 }, false),
 };
 

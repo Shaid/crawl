@@ -114,6 +114,30 @@ def main():
             lost += 1
             continue
         out.append(dict(k=74, a=[kind, group], c=e.calls, i=[], w=[], r=r))
+    # function 112: a thing is used up, wherever it lies
+    for n in range(200):
+        e.reset()
+        e.unstub()
+        e.stub('0845:1343', 'script', 6, lambda emu, a: 0)
+        block = rnd.choice([0, rnd.randrange(1, 1024)])
+        ids = rnd.sample(range(1, 40), rnd.randrange(1, 6))
+        item = rnd.choice(ids)
+        for i, nxt in zip(ids, ids[1:] + [0]):
+            rec = bytearray(rnd.getrandbits(8) for _ in range(16))
+            struct.pack_into('<HHHH', rec, 0, nxt, nxt, rnd.getrandbits(16), block if i == item else rnd.randrange(1024))
+            struct.pack_into('<H', rec, 5, block)
+            e.poke('fs', ITEMS + 16 * i, rec)
+        if block:
+            e.poke('ds', 0x8203 + 10 * block, bytes(rnd.getrandbits(8) for _ in range(4)))
+            e.poke('ds', 0x8207 + 10 * block, struct.pack('<HH', ids[0], ids[0]))
+            e.poke('ds', 0x8203 + 10 * block + 8, bytes([rnd.choice([0, 0, 5])]))
+        emc_args(e, [item])
+        r = e.run(native_addr(112), [0, 0x8000], count=300000)
+        if r is None:
+            lost += 1
+            continue
+        out.append(dict(k=112, a=[item], c=e.calls, i=[p for p in e.inputs if p[0] != 'buf'],
+                        w=[c for c in e.changes() if c[0] != 'buf'], r=r))
     save('play', out, lost)
 
 

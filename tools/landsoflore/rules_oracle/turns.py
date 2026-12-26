@@ -21,6 +21,7 @@ import gzip
 import json
 import struct
 import sys
+from pathlib import Path
 from collections import Counter
 
 from unicorn import UC_HOOK_CODE
@@ -48,7 +49,11 @@ CLASS = 0x3000
 
 def main():
     # `items`: fights with the user's own item scripts (from build/, the output goes there too: it holds their bytes)
-    own = None
+    own = start_file = None
+    if sys.argv[1:2] == ['start']:
+        # `start FILE [runs]`: a fight from a state the remake was in (build/, the user's bytes), with other dice
+        start_file = json.loads(Path(sys.argv[2]).read_text())
+        sys.argv = [sys.argv[0], 'items', *sys.argv[3:]]
     if sys.argv[1:2] == ['items']:
         own = json.loads((HERE.parents[2] / 'build/lol-remake/r17/iteminf.json').read_text())
     fights = own is not None or sys.argv[1:2] == ['fights']
@@ -384,30 +389,70 @@ def main():
             e.poke('ds', BLOCKS + 10 * b + 4, struct.pack('<HHBB', 0x8000 | ids[0], 0, 5, 0))
         return px, py, area, odds
 
+    def begin(made):
+        """the state itself over the party just made: the bytes it has changed from the program's file"""
+        e.reset()
+        kinds = bytearray(13 * 256)
+        for k, (fn, byte) in enumerate(start_file['kinds'][:256]):
+            kinds[13 * k + 7], kinds[13 * k + 10] = fn, byte
+        party_kinds = start_file['kinds']
+        e.poke('buf', 0x4000, kinds)
+        e.poke('buf', 0x1000, struct.pack(f'>{len(own["code"]) // 4}H', *struct.unpack(f'>{len(own["code"]) // 4}H', bytes.fromhex(own['code']))))
+        e.poke('buf', 0x3000, struct.pack(f'<{len(own["order"])}H', *own['order']))
+        for seg, ofs, h in start_file['state']:
+            e.poke(seg, ofs, bytes.fromhex(h))
+        e.poke('ds', 0x7fb2, struct.pack('<HH', 0x4000, BUF))
+        e.poke('fs', 0x35fd + 4, struct.pack('<HHHH', 0x1000, BUF, 0x3000, BUF))
+        e.poke('fs', 0x35fd + 0xe, struct.pack('<HH', 0x600, BUF))
+        # the members' class pointers hold the file's segment numbers in the remake; the loader would add its own
+        for at in [0x362d + 0x82 * m + 0x15 for m in range(4)]:
+            seg = e.w(SEGS['fs'] * 16 + at)
+            if seg:
+                e.poke('fs', at, struct.pack('<H', seg + X.load))
+        e.poke('ds', 0x3842, bytes(rnd.getrandbits(8) for _ in range(3)))     # the two generators
+        e.poke('ds', 0x3e0c, bytes(rnd.getrandbits(8) for _ in range(4)))
+        natives = bytearray(4 * 192)
+        for k in (3, 12, 18, 19, 20, 64, 65, 74, 87, 92, 108, 109, 113, 181):
+            seg, off = native_addr(k)
+            struct.pack_into('<HH', natives, 4 * k, off, seg)
+        e.uc.mem_write(BUF * 16 + 0x600, bytes(natives))
+        made['members'] = 1
+        made['kinds'] = party_kinds
+
     out, lost = [], 0
     for _ in range(worlds):
         e.reset()
         e.drawn = []
-        px, py, area, odds = world()
-        made = party() if fights else {}
+        if start_file:
+            made = party()
+            px = py = area = odds = None
+            begin(made)
+        else:
+            px, py, area, odds = world()
+            made = party() if fights else {}
         if fights:
             made['members'] = sum(1 for m in range(4) if e.w(SEGS['fs'] * 16 + 0x362d + 0x82 * m) & 1)
         start = [p for p in e.inputs if p[0] != 'buf']
         steps, first = [], rnd.randrange(2)
-        for t in range(48 if fights else 24):
+        for t in range(420 if start_file else 48 if fights else 24):
             e.inputs, e.drawn = [], []
-            if t and rnd.random() < 0.2:
+            if t and not start_file and rnd.random() < 0.2:
                 dx, dy = rnd.choice([(1, 0), (-1, 0), (0, 1), (0, -1)])
                 px, py = min(30, max(1, px + dx)), min(30, max(1, py + dy))
                 place_party(px, py)
                 e.poke('ds', DIR, [rnd.randrange(4)])
-            if rnd.random() < 0.05:
+            if not start_file and rnd.random() < 0.05:
                 walls_of(rnd.choice(area), 0.5)
             arg = (first + t) & 1
             if fights and t % 5 == 4:
                 arg = 2
             member = None
-            if fights and t % 3 == 1:
+            if start_file:      # as the clock has them: the two monster timers every 6 ticks, the members' every 15
+                arg = (0, 1, 0, 1, 2, 0, 1, 0, 1, 0, 1, 2, 4)[t % 13]
+            if start_file and t % 13 == 12:
+                arg, member = 4, 0
+                e.poke('buf', 0x238, struct.pack('<H', member))
+            elif fights and not start_file and t % 3 == 1:
                 arg, member = 4, rnd.randrange(made['members'])
                 at = 0x362d + 0x82 * member
                 flags = e.w(SEGS['fs'] * 16 + at)
@@ -435,7 +480,7 @@ def main():
                     steps.append(step)
                     break
             steps.append(step)
-            if fights and t % 7 == 3:
+            if fights and not start_file and t % 7 == 3:
                 # a blow's special effect on its own (`0d6c:0acc`), so that each kind of it has many cases
                 alive = [i for i in range(30) if e.w(SEGS['fs'] * 16 + MONSTERS + 0x2e * i + 0x21)]
                 n, m = rnd.choice(alive), rnd.randrange(made['members'])
@@ -444,7 +489,7 @@ def main():
                 e.uc.mem_write(STACK * 16 + 0xc000, bytes(0x3000))
                 assert e.run('0d6c:0acc', [MONSTERS + 0x2e * n, 0x2803 + X.load, m, how[2]], count=1000000) is not None
                 steps.append(dict(a=5, h=how, i=[p for p in e.inputs if p[0] != 'buf'], w=[c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)], c=e.drawn, lost=0))
-            if fights and t % 11 == 7:
+            if fights and not start_file and t % 11 == 7:
                 # `0a21:06fd` as a script function calls it (a step of its own)
                 how = [rnd.randrange(4), rnd.randrange(2), rnd.choice([0, 1, 5, 30, 0xffff, 0xfff0, 300]), rnd.choice([0, 0, 1, 2])]
                 e.uc.mem_write(STACK * 16 + 0xc000, bytes(0x3000))
@@ -453,11 +498,15 @@ def main():
                 steps.append(dict(a=3, h=how, i=[], w=[c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)], c=[], lost=0))
         if steps:
             out.append(dict(i=start, s=steps, **made))
-    if own:
+    if start_file:
+        (HERE.parents[2] / 'build/lol-remake/r18/play.json.gz').write_bytes(gzip.compress(json.dumps(out).encode(), mtime=0))
+        print('from the state:', len(out), 'fights,', sum(len(v['s']) for v in out), 'runs,', lost, 'without verdict')
+    elif own:
         (HERE.parents[2] / 'build/lol-remake/r17/itemfights.json.gz').write_bytes(gzip.compress(json.dumps(out).encode(), mtime=0))
         print('item fights:', len(out), 'worlds,', sum(len(v['s']) for v in out), 'runs,', lost, 'without verdict;', 'clicks', sum(1 for v in out for s in v['s'] if s['a'] == 4))
         return
-    save('fights' if fights else 'turns', out, lost)
+    if not start_file:
+        save('fights' if fights else 'turns', out, lost)
     if fights:
         print('special effects by number', sorted(effects.items()))
         print('answers to a blow by number, levels', answers.most_common())

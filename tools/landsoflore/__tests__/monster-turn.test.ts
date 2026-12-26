@@ -31,7 +31,7 @@ const DS_PARTS: [number, number][] = [[0x1f3b + 16 * 13, 0x1f3b + 16 * 14], [0x2
 let ran = 0;
 
 /** a world played through; the number of the first run that differs, or -1 */
-function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () => {}, fight = false): number {
+function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () => {}, fight = false, image = false): number {
   const { ds, fs } = loadSegments(exe);
   const g = new LolRules({ call: () => 0 }, ds, fs);
   const put = (to: { ds: Uint8Array; fs: Uint8Array }, pokes: Poke[]) => {
@@ -79,7 +79,10 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
     cry: id => { calls.push(['cry', id]); },
     // in a fight the whole blow runs; else the program's to-hit is a stub that only says who struck
     blow: at => { if (fight) monsterBlow(g, at, host); else calls.push(['blow', (at - 0x15fa) / 0x2e]); },
-    classWord: (m, o) => g.f16(g.f16(0x362d + 0x82 * m + 0x13) + o),
+    // a state of play keeps the classes where the program's file has them; the made-up worlds keep theirs in the far segment
+    classWord: image
+      ? (m, o) => { const p = 0x3800 + (g.f16(0x362d + 0x82 * m + 0x15) - 0x1000) * 16 + g.f16(0x362d + 0x82 * m + 0x13) + o; return exe[p]! | (exe[p + 1]! << 8); }
+      : (m, o) => g.f16(g.f16(0x362d + 0x82 * m + 0x13) + o),
     memberItemScript: (m, item, event) => tell(m, item, event, 0, 0),
     deleteItem: item => { calls.push(['delete', item]); },
     timedEnd: () => { calls.push(['timedEnd']); },
@@ -167,5 +170,23 @@ describe.skipIf(!existsSync(EXE) || !existsSync(OWN))('the items\' own scripts',
     const differ = worlds.filter(w => play(exe, w, twist, true) >= 0).length;
     console.log('control differs in', differ);
     expect(differ).toBeGreaterThan(5);
+  });
+});
+
+// a fight the remake was in, run again in the program from the same bytes with other dice (`turns.py start`, build/)
+const PLAY = join(__dirname, '../../../build/lol-remake/r18/play.json.gz');
+
+describe.skipIf(!existsSync(EXE) || !existsSync(PLAY))('a fight from a state of play', () => {
+  it('equals the program blow for blow', () => {
+    const exe = readFileSync(EXE), worlds = JSON.parse(gunzipSync(readFileSync(PLAY)).toString()) as World[];
+    expect(worlds.map((w, i) => [i, play(exe, w, undefined, true, true)]).filter(([, n]) => n! >= 0).slice(0, 8)).toEqual([]);
+    const at = (w: World, o: number) => { const { fs } = loadSegments(exe); for (const [seg, ofs, h] of [...w.i, ...w.s.flatMap(x => x.w)]) if (seg === 'fs') fs.set(hex(h), ofs); return fs[o]! | (fs[o + 1]! << 8); };
+    const lost = worlds.filter(w => w.s.at(-1)!.lost).length, hp = worlds.map(w => at(w, 0x362d + 0x39));
+    const dealt = worlds.map(w => {
+      const before = loadSegments(exe).fs;
+      for (const [seg, ofs, h] of w.i) if (seg === 'fs') before.set(hex(h), ofs);
+      return Array.from({ length: 30 }, (_, i) => 0x15fa + 0x2e * i + 0x1d).reduce((n, o) => n + Math.max(0, ((before[o]! | (before[o + 1]! << 8)) << 16 >> 16) - Math.max(0, at(w, o) << 16 >> 16)), 0);
+    });
+    console.log('fights', worlds.length, 'party lost', lost, 'hit points left', hp.join(' '), 'harm to monsters', dealt.join(' '), 'clicks', worlds.reduce((n, w) => n + w.s.filter(x => x.a === 4).length, 0));
   });
 });

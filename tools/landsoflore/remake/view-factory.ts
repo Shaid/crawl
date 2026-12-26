@@ -327,7 +327,7 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
     pointer(e) {
       const k = ctx.canvas.width / 320, x = Math.floor(e.x / k), y = Math.floor(e.y / k);
       mouse.x = x; mouse.y = y;
-      if (e.type === 'down' && (reading || choosing || padAt(pad, x, y) || y >= 143 || paged || (out && x >= out.x && x < out.x + out.w && y >= out.y && y < out.y + out.h) || (x >= AT.x && y >= AT.y && x < AT.x + W && y < AT.y + H))) ctx.command({ kind: 'click', at: { x, y } });
+      if (e.type === 'down' && (reading || choosing || padAt(pad, x, y) || y >= 143 || paged || (out && x >= out.x && x < out.x + out.w && y >= out.y && y < out.y + out.h) || (x >= AT.x && y >= AT.y && x < AT.x + W && y < AT.y + H))) ctx.command({ kind: 'click', at: { x, y }, ...(e.button === 'right' ? { alt: true } : {}) });
     },
     dispose() {},
   };

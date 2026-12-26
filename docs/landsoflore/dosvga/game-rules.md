@@ -458,6 +458,49 @@ in every case found but the last:
 Where play ends now: the bot leaves level 1, fights on level 2 and on some runs passes on to another level before the
 champion falls; it has no tactics, and the camp (rest) is not ported.
 
+### 4.12 The camp, using a thing, the loaders (2026-12-27)
+
+**The camp** (`2d7a:0020`, `tools/landsoflore/camp.ts`; button record 89, callback `2d7a:0020`, at 32,178, 22 x 22).
+**Harness** (`rules_oracle/camp.py`, 146 whole rests on made-up parties, 4 more without verdict):
+
+- Members present and not down are looked at. A poisoned one counts as poisoned, not as short of hit points. If nobody
+  is short of hit points or magic there is no camp, only a line (two different ones, with and without poisoned).
+- Ticks between gains: `600 / best maximum + 1`, at most 30, for hit points and the same for magic; half of that for
+  the poisoned, at most 15, from their highest current hit points. One point to each a time. There are no hours.
+- One first pass runs the monsters' two timer routines, the doors and record 4 sixteen times (32 with DS:1f3a set)
+  before anybody gains; every later pass four times (8), then looks for a key or click, then the poison and the gains.
+  The monsters are called directly, not by their timers, so their pace is the machine's.
+- A poisoned member loses a point at each of its times (`070c:07f5`); one brought down is no longer counted.
+- The rest ends when nobody is short any more, on a key or click, or when DS:20d3 is set: by a monster's turn in
+  state 5 (**code**; `0a21:168b` also sets it, on a path of its own not reached from the camp).
+- A member at no hit points and not down is never healed (`070c:0a8f`), so such a rest ends only from outside.
+- Waking: a member struck during the rest cries and shows another face.
+
+The port's one choice of its own: one pass per program tick (**ours**; the program runs as fast as the machine). The
+camp's lines are in the remake's words. Record 4 (`0bbc:040b`) is taken to be drawing only (**hyp**).
+
+**Using a thing** (`0ca0:04dc`, the right button on a member's panel; **code**, not compared as a whole): a kind with
+bit 1 in its word +3 runs its own script with flags 0x400, then the square's level script with 0x400; a member down
+takes only a kind with bit 0x20. Otherwise one of three lines of the program's. The level script's member variable is
+not passed by the remake. Of the 46 kinds of the user's table that can be used, 10 run without reaching an unported
+function when tried once each; the rest are spells and things like them (functions 37, 38, 97, 120, 129, 130, 171,
+173 and others), and 14 of those stop with a script error.
+
+Functions 112 (**harness**, `play.py`, 200 cases) and 187 (**code**: stepped over, never "still playing").
+
+**The loaders** that feed both sides of the other comparisons, against the program's own on the user's files
+(**harness**, `rules_oracle/loadset.py`): the wall table and grid of all 29 levels (`2d2c:14a0`, `2d2c:057c`) and the
+unpacker `2ded:0214` on 4 grids and 12 each of `.VCN`, `.VMP`, `.CPS` and `.SHP`: all equal. A grid read one byte on
+differs. Not compared this way: the `EMC2` file reader, the `.TIM` and `.WSA` containers (the codecs inside were),
+the frame tables of shape files, the item kinds (set by the start-up script, **code**) and the string files.
+
+**The first fight on level 2.** The state the bot was in when it met it was laid over the program's memory
+(`turns.py start`, output in `build/`) and both ran the same schedule (both monster timers every 6 ticks, the members'
+effects every 15, a click on the weapon whenever the schedule came round), 100 runs with other dice, 35,965 steps:
+equal in every step, and the lone champion fell in 61 of them. So the loss is the program's arithmetic for a party
+that stands and strikes there, not the port's. **Not** established: whether level 2 can be passed by other play (the
+bot has no tactics), and nothing was compared with the running game.
+
 ## 5. Clocks
 
 The sound library calls 2318:0002 at 60 Hz (2db6:0000, code); it counts 16 words at DS:384c. The program's timers are
@@ -579,7 +622,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 136 | `0fbe:2922` | 21 | 0 | - | open |
 | 141 | `2d5f:00a2` | 21 | 0 | - | open |
 | 46 | `0fbe:0d8c` | 20 | 0 | set one of the level's 16 global words | harness, ported |
-| 187 | `0fbe:33b5` | 9 | 11 | - | open |
+| 187 | `0fbe:33b5` | 9 | 11 | speak a recorded line, stop it, or ask whether one plays | code, stepped over |
 | 110 | `0fbe:1f4e` | 19 | 0 | - | open |
 | 135 | `0fbe:28cc` | 19 | 0 | - | open |
 | 155 | `2d5f:00ca` | 18 | 0 | - | open |
@@ -615,7 +658,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 123 | `0fbe:254c` | 8 | 0 | is the first monster with a tag no longer waiting | harness, ported |
 | 188 | `0fbe:342b` | 8 | 0 | - | open |
 | 75 | `2d74:002a` | 7 | 0 | - | open |
-| 112 | `0fbe:20df` | 4 | 3 | - | open |
+| 112 | `0fbe:20df` | 4 | 3 | an item is used up: taken off its square if it lies on one, then freed | harness, ported |
 | 113 | `0fbe:2126` | 0 | 6 | - | harness, ported |
 | 179 | `2d5f:00e3` | 6 | 0 | - | open |
 | 181 | `0fbe:30f8` | 5 | 1 | - | open |

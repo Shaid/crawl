@@ -2,6 +2,7 @@
  * Script functions a level's start and its people use: 30, 68, 72, 85 and 123. Compared with the program in
  * `rules_oracle/play.py`.
  */
+import { unlink, type FloorHost, type FloorMemory } from './floor.ts';
 import type { EmcState } from './emc.ts';
 import { deleteItem } from './inventory.ts';
 import { makeItem } from './party.ts';
@@ -166,4 +167,12 @@ export function levelNative(g: LevelMemory, k: number, e: EmcState, far: (seg: n
     }
     default: return null;
   }
+}
+
+/** script function 112 (`0fbe:20df`): a thing is used up; one lying on a square leaves its list first */
+export function useUp(g: FloorMemory, item: number, h: FloorHost): number {
+  const b = g.fs[0x1cfd + 16 * item + 5]! | (g.fs[0x1cfd + 16 * item + 6]! << 8);
+  if (b) unlink(g, item, b, h);
+  deleteItem(g, item);
+  return 1;
 }

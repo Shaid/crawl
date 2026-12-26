@@ -26,6 +26,18 @@ export function padButtons(exe: Uint8Array): PadButton[] {
   throw new Error('padButtons: the button list does not end');
 }
 
+/** the camp's button: the record whose callback is the camp (`2d7a:0020`) */
+export function campButton(exe: Uint8Array): { x: number; y: number; w: number; h: number } {
+  const u16 = (seg: number, ofs: number) => { const at = HEADER + seg * 16 + ofs; return exe[at]! | (exe[at + 1]! << 8); };
+  for (let n = 0; n < 200; n++) {
+    const id = u16(0x25eb, 2 * n);
+    if (id === 0xffff) break;
+    const r = (w: number) => u16(0x2568, id * 22 + 2 * w);
+    if (r(3) === 0x20 && (r(4) === 0x2d7a || r(4) === 0x2d7a + LOAD)) return { x: r(5), y: r(6), w: r(7), h: r(8) };
+  }
+  throw new Error('campButton: the button list has none');
+}
+
 /** the inventory row's areas: records 50..58 its nine places, 60 and 61 the arrows (code) */
 export interface RowButton { x: number; y: number; w: number; h: number; place: number | null; step: number }
 

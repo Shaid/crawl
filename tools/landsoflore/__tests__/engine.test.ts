@@ -139,6 +139,35 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
     engine.step(t, []);
   });
 
+  it('the camp heals a hurt party, a command gets it up, and a save made at rest goes on resting', async () => {
+    const { engine, world } = await setup();
+    const s = engine.newGame(world, 4) as LolState;
+    engine.step(s, [{ kind: 'champion', n: 0 }]);
+    // the opening: turn away from it and read what it says
+    for (let i = 0; i < 6000 && (i < 100 || s.talk.pages.length || s.held || s.g.u16(0x7fd6) & 2 || s.g.fs[0]); i++)
+      engine.step(s, i % 40 !== 39 ? [] : [s.talk.buttons ? { kind: 'answer' } : s.held || s.talk.pages.length ? { kind: 'more' } : { kind: 'turn', dir: 'left' }]);
+    const hp = () => s.g.f16(0x362d + 0x39), most = s.g.f16(0x362d + 0x3b);
+    const hurtTo = (n: number) => { s.g.fw8(0x362d + 0x39, n); s.g.fw8(0x362d + 0x3a, 0); };
+    hurtTo(2);
+    engine.step(s, [{ kind: 'click', at: { x: 40, y: 185 } }]);
+    expect(s.camp).not.toBeNull();
+    for (let i = 0; i < 20; i++) engine.step(s, []);
+    const t = engine.restore(world, engine.save(s)) as LolState;
+    expect(t.camp).toEqual(s.camp);
+    // any command ends it, and does nothing else
+    const block = s.g.u16(0x7fd0), part = hp();
+    engine.step(t, [{ kind: 'move', dir: 'forward' }]);
+    expect(t.camp).toBeNull();
+    expect(t.g.u16(0x7fd0)).toBe(block);
+    for (let i = 0; i < 3000 && s.camp; i++) engine.step(s, []);
+    expect(s.camp).toBeNull();
+    expect(part).toBeLessThan(most);
+    expect(hp()).toBe(most);
+    // nobody short of anything: no camp
+    engine.step(s, [{ kind: 'rest' }]);
+    expect(s.camp).toBeNull();
+  });
+
   it('the level\'s monsters are placed, drawn, saved, and shut the square they stand on', async () => {
     const { engine, world } = await setup();
     const s = engine.newGame(world, 1) as LolState;

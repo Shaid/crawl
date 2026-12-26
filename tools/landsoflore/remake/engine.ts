@@ -10,10 +10,11 @@ import { EMC, EmcState, loadEmc, type EmcScript } from '../emc.ts';
 import { NATIVES, NATIVE_INFO } from '../natives.ts';
 import type { Decos, LevelFiles } from './level-data.ts';
 import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
-import { floorButtons, inArea, needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
-import { giveItem, levelNative, swingSound, scriptTimers, setParty } from '../level-natives.ts';
+import { campButton, floorButtons, inArea, needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
+import { giveItem, levelNative, swingSound, scriptTimers, setParty, useUp } from '../level-natives.ts';
+import { campEnd, campPass, campStart, type CampHost, type CampState } from '../camp.ts';
 import { clearAt, clearMonsters, monsterTimer, MONSTER_TIMERS, TURN_STATE } from '../monster-turn.ts';
-import { changePoints, monsterBlow, partyLost, shockAll, timedTick } from '../monster-blow.ts';
+import { changePoints, hurt, monsterBlow, partyLost, shockAll, timedTick } from '../monster-blow.ts';
 import { attack, attackNative, type AttackHost } from '../attack.ts';
 import { BLOOD, moveMonster, setState, type MonsterHost } from '../monsters.ts';
 import { deleteItem } from '../inventory.ts';
@@ -32,7 +33,11 @@ import { copyRegion, openPicture, emptyTimRun, timArm, timLoad, timStep, TIM_TIC
 export type LolCmd =
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' }
   | { kind: 'turn'; dir: 'left' | 'right' }
-  | { kind: 'click'; at?: { x: number; y: number } }
+  /** the camp's button */
+  | { kind: 'rest' }
+  /** use the thing in hand on a member (the right button on its panel in the program) */
+  | { kind: 'use'; member: number }
+  | { kind: 'click'; at?: { x: number; y: number }; alt?: boolean }
   /** a labelled addition for looking around: the game changes level by script, which is not ported */
   | { kind: 'level'; step: 1 | -1 }
   /** read on: the next screenful, or the end of a wait that has no buttons */
@@ -94,7 +99,7 @@ export interface LolState {
   world: LolWorld; level: number; g: LolRules; script: EmcScript; emc: EmcState | null;
   events: LolEvent[]; tick: number; doorsAt: number;
   /** the program's 60 Hz clock as the monster timers see it, and when each of the two is next due */
-  clock: number; due: [number, number]; /** the members' timed effects (record 3, period 15) */ effectsDue: number; missing: Record<number, number>; told: Set<string>;
+  clock: number; due: [number, number]; /** the members' timed effects (record 3, period 15) */ effectsDue: number; /** a rest under way */ camp: CampState | null; missing: Record<number, number>; told: Set<string>;
   /** what a level left behind keeps: its squares and its 16 global words, by level number */
   kept: Record<number, { blocks: Uint8Array; globals: Uint8Array; monsters?: Uint8Array }>;
   /** a level change a script asked for; done when the script has ended */
@@ -394,6 +399,17 @@ function keepLevel(s: LolState): void {
   s.kept[s.level] = { blocks: s.g.ds.slice(L.blocks, L.blocks + 0x2800), globals: s.g.ds.slice(GLOBALS, GLOBALS + 32), monsters };
 }
 
+/** `2d2c:057c` once the file is unpacked: the four walls of each block, and the automap's mark on a kind of wall */
+export function loadGrid(g: LolRules, cmz: Uint8Array): void {
+  const size = cmz[4]! | (cmz[5]! << 8);
+  for (let b = 0; b < 0x400; b++) {
+    for (let side = 0; side < 4; side++) g.setWall(b, side, cmz[6 + b * size + side] ?? 0);
+    const at = g.block(b);
+    g.w8(at + 8, 5);
+    if (g.f8(L.wallAutomap + ((g.wall(b, 0) << 24) >> 24)) === 0x11) g.w8(at + 9, (g.u8(at + 9) & 0xef) | 0x20);
+  }
+}
+
 /** the wall tables (2d2c:14a0) and the grid (2d2c:057c) of a level, over cleared blocks */
 function loadLevel(s: LolState, n: number): void {
   const files = s.world.levels.find(l => l.level === n);
@@ -420,14 +436,7 @@ function loadLevel(s: LolState, n: number): void {
   g.ds.fill(0, 0x5412, 0x5a52 + 0x48 * 64);
   wallTableSet(s, files.wll[0]! | (files.wll[1]! << 8));
   g.loadWalls(files.wll, 1);
-  const cmz = files.cmz;
-  const size = cmz[4]! | (cmz[5]! << 8);
-  for (let b = 0; b < 0x400; b++) {
-    for (let side = 0; side < 4; side++) g.setWall(b, side, cmz[6 + b * size + side] ?? 0);
-    const at = g.block(b);
-    g.w8(at + 8, 5);
-    if (g.f8(L.wallAutomap + ((g.wall(b, 0) << 24) >> 24)) === 0x11) g.w8(at + 9, (g.u8(at + 9) & 0xef) | 0x20);
-  }
+  loadGrid(g, files.cmz);
   runIni(s, n, 0);
 }
 
@@ -475,7 +484,7 @@ function jump(s: LolState, n: number): void {
 function makeState(world: LolWorld): LolState {
   const { ds, fs } = loadSegments(world.exe);
   const g = new LolRules({ call: host(() => st) }, ds, fs);
-  const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, clock: 0, due: [...MONSTER_TIMERS.first], effectsDue: 0, missing: {}, told: new Set(), kept: {}, pending: null,
+  const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, clock: 0, due: [...MONSTER_TIMERS.first], effectsDue: 0, camp: null, missing: {}, told: new Set(), kept: {}, pending: null,
     shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, champion: -1, tim: emptyTimRun(), compass: newCompass(), compassOps: [], pointer: null, page: -1 };
   return st;
 }
@@ -516,6 +525,23 @@ function hand(s: LolState): HandHost {
 }
 
 const itemCode = new WeakMap<Uint8Array, EmcScript>();
+
+/** `0ca0:04dc`: the thing in hand is used on a member; its own script hears 0x400, then the square's */
+function useOn(s: LolState, member: number): void {
+  const g = s.g, item = g.u16(HAND);
+  if (!item) return;
+  const kind = s.world.kinds?.[kindOf(g, item)], flags = (kind?.[3] ?? 0) | ((kind?.[4] ?? 0) << 8);
+  const line = (id: number, args: Uint8Array[] = []) => say(g, s.world.text, s.talk, getString(g, s.world.text, s.level, id), args);
+  if (!(flags & 1)) { line(flags & 8 ? 0x4029 : flags & 0x10 ? 0x402a : 0x402b); return; }
+  const a = RECORDS + RECORD * member;
+  if (g.f16(a) & 8 && !(flags & 0x20)) {
+    const name = g.fs.subarray(a + 2, a + 13);
+    line(0x402c, [name.subarray(0, Math.max(0, name.indexOf(0)))]);
+    return;
+  }
+  itemScript(s, member, item, 0x400);
+  floor(s).blockScript(g.u16(L.party), 0x400, item);
+}
 
 /** `07bc:047f`: a kind's own script, with an interpreter of its own */
 function itemScript(s: LolState, member: number, item: number, flags: number, target = 0, wait = 0): void {
@@ -707,17 +733,57 @@ function setClock(s: LolState): void {
   s.g.w16(0x3858, s.clock & 0xffff); s.g.w16(0x385a, s.clock >>> 16);
 }
 
+/** the program's lines of the camp, in our own words */
+const CAMP_LINES: Record<number, string> = {
+  0x4057: 'The party settles down to rest.', 0x4058: 'Nobody needs rest.',
+  0x4059: 'The party gets up.', 0x405a: 'Rest does not help the poisoned.',
+};
+
+function campHost(s: LolState, stirred: () => boolean): CampHost {
+  const g = s.g, far = farByte(s.world.exe);
+  let host: AttackHost | null = null;
+  const blows = (): AttackHost => host ?? (host = noticing(s));
+  return {
+    // the camp counts the program's tick count, which the remake keeps as one with its timers' clock
+    now: () => s.clock,
+    turn: half => { if (!partyLost(g)) monsterTimer(g, half, far, blows()); },
+    doors: () => g.doorTimer(),
+    portraits: () => {},                              // record 4 draws; nothing the rules read
+    stirred,
+    poison: m => { hurt(g, m, 1, 0x8000, 1, 0x80, blows()); },
+    cry: m => { s.events.push({ type: 'sound', id: g.fs[RECORDS + RECORD * m + 0x12]! }); },
+    message: id => { s.events.push({ type: 'note', text: CAMP_LINES[id] ?? '' }); },
+  };
+}
+
+/** the camp's loop for one of the remake's ticks. The program runs a pass as fast as the machine does; here one pass
+ *  goes to each program tick (ours), so its monsters take their turns at that pace too */
+function campTick(s: LolState, stirred: boolean): void {
+  const g = s.g, h = campHost(s, () => stirred);
+  for (let t = 0; t < TIM_TICKS && s.camp; t++) {
+    s.clock++;
+    setClock(s);
+    if (campPass(g, s.camp, h) || partyLost(g)) {
+      campEnd(g, h);
+      s.camp = null;
+      s.due = [s.clock + MONSTER_TIMERS.period, s.clock + MONSTER_TIMERS.period];
+    }
+  }
+  if (partyLost(g)) note(s, 'The party has fallen. Load a saved game or start a new one.');
+}
+
+/** noticing reads the columns the party's view left open (the program draws as it goes; here: before the turns) */
+function noticing(s: LolState): AttackHost {
+  const view = viewDraw(viewMemory(s));
+  view.walls(s.g.u16(L.party), s.g.u16(L.dir));
+  view.scene();
+  return fighting(s);
+}
+
 function runTimers(s: LolState): void {
   const g = s.g, far = farByte(s.world.exe);
   let host: AttackHost | null = null;
-  const blows = (): AttackHost => {
-    if (host) return host;
-    // noticing reads the columns the party's view left open (the program draws as it goes; here: before the turns)
-    const view = viewDraw(viewMemory(s));
-    view.walls(g.u16(L.party), g.u16(L.dir));
-    view.scene();
-    return (host = fighting(s));
-  };
+  const blows = (): AttackHost => host ?? (host = noticing(s));
   for (let t = 0; t < TIM_TICKS; t++) {
     s.clock++;
     setClock(s);
@@ -766,6 +832,9 @@ function itemNative(k: number, s: LolState, e: EmcState): number | null {
     return item;
   }
   if (k === 12) return deleteHand(s.g, hand(s));
+  if (k === 112) return useUp(s.g, e.arg(0), floor(s));
+  // a recorded voice: the remake plays none, so one asked about is never still playing
+  if (k === 187) return e.arg(0) === 0xffff ? 0 : 1;
   if (k === 15) return makeItem(s.g, e.arg(0), e.arg(1), e.arg(2));
   if (k === 73) return makeInHand(s.g, e.arg(0), e.arg(1), hand(s));
   if (k === 18) return itemProperty(s.g, e.arg(0), e.arg(1), hand(s));
@@ -839,7 +908,9 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       s.tick++;
       if (s.champion >= 0 && partyLost(s.g)) return s.events;
       try {
-        for (const given of cmds) {
+        // while the party rests, anything the player does gets it up and does nothing else
+        const resting = !!s.camp, woken = resting && cmds.length > 0;
+        for (const given of resting ? [] : cmds) {
           let c = given;
           if (s.champion < 0) {
             // the choice the program gets from its opening (made there by a picture; here by a line of the remake)
@@ -852,6 +923,22 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
           if (c.kind === 'click' && c.at && !s.talk.pages.length && !s.held) {
             const b = rowAt(rowButtons(s.world.exe), c.at.x, c.at.y);
             if (b) c = b.place === null ? { kind: 'rowScroll', step: b.step as -1 | 1 } : { kind: 'row', place: b.place };
+          }
+          if (c.kind === 'click' && c.alt && c.at) {      // the right button: a panel takes the thing in hand
+            const { x, y } = c.at, m = y >= 143 && y < 177 && !s.talk.pages.length && !s.held && s.page < 0 ? panelPlaces(partySize(s.g)).findIndex(p => x >= p && x < p + 0x42) : -1;
+            if (m < 0) continue;
+            c = { kind: 'use', member: m };
+          }
+          if (c.kind === 'use') { if (!s.held && !s.talk.pages.length && !s.g.fs[SCENE] && c.member < partySize(s.g)) useOn(s, c.member); continue; }
+          // the camp's button in the frame, by the program's own record
+          if (c.kind === 'click' && c.at && !s.talk.pages.length && !s.held && s.page < 0) {
+            const b = campButton(s.world.exe), { x, y } = c.at;
+            if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) c = { kind: 'rest' };
+          }
+          if (c.kind === 'rest') {
+            if (!s.held && !s.talk.pages.length && !s.g.fs[SCENE] && s.page < 0) { setClock(s); s.camp = campStart(s.g, campHost(s, () => false)); }
+            if (s.camp) break;
+            continue;
           }
           // the weapon buttons of the panels (the program puts records 7 to 10 at the panel's +0x2c, row 0x8f)
           if (c.kind === 'click' && c.at && !s.talk.pages.length && !s.held && s.page < 0) {
@@ -930,6 +1017,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
           if (r.ended || !tim.loop) resume(s, r.choice);
         }
         if (!s.held && !s.talk.pages.length && !(s.g.u16(0x7fd6) & 2) && !s.g.fs[SCENE]) { s.tim.pics = {}; s.tim.parts = []; }
+        if (s.camp) { if (resting) campTick(s, woken); return s.events; }
         if (!s.held && !s.talk.pages.length && s.tick - s.doorsAt >= DOOR_TICKS) { s.doorsAt = s.tick; s.g.doorTimer(); }
         // monsters wait while text, a question or a shop is in front, and until a champion is chosen (ours)
         if (s.champion >= 0 && !s.held && !s.talk.pages.length && !s.g.fs[SCENE] && !(s.g.u16(0x7fd6) & 2)) runTimers(s);
@@ -978,7 +1066,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 5, page: s.page, scene: s.g.fs[SCENE], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters)] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, due: s.due, effectsDue: s.effectsDue, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
+        v: 5, page: s.page, scene: s.g.fs[SCENE], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters)] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
@@ -997,6 +1085,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       s.g.fs.fill(0, MONSTERS, KINDS);
       if (j.monsters) s.g.fs.set(unb64(j.monsters), MONSTERS);
       else clearMonsters(s.g);
+      s.camp = (j as { camp?: CampState | null }).camp ?? null;
       s.clock = j.clock ?? 0; s.due = j.due ?? [...MONSTER_TIMERS.first]; s.effectsDue = j.effectsDue ?? s.clock + EFFECTS_PERIOD;
       TURN_STATE.forEach(([a], i) => { if (j.turn) s.g.ds.set(unb64(j.turn[i]!), a); });
       if (j.timers) s.g.ds.set(unb64(j.timers), SCRIPT_TIMERS[0]);
