@@ -19,12 +19,15 @@ const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
 const two = (n: number) => String(n).padStart(2, '0');
 
 const numbers = Array.from({ length: 29 }, (_, i) => i + 1);
-ensureExtracted(iso, CACHE_DIR, numbers.map(n => `DATA/L${two(n)}.PAK`));
+ensureExtracted(iso, CACHE_DIR, [...numbers.map(n => `DATA/L${two(n)}.PAK`), 'DATA/STARTUP.PAK', 'DATA/GENERAL.PAK']);
 
 const levels: LevelJson[] = [];
+const strings: Record<number, string> = {};
 for (const n of numbers) {
   const files = readPak(readFileSync(join(CACHE_DIR, 'DATA', `L${two(n)}.PAK`)));
   const get = (ext: string) => files.get(`LEVEL${n}.${ext}`);
+  const eng = files.get(`LEVEL${two(n)}.ENG`);
+  if (eng) strings[n] = b64(eng);
   const cmz = get('CMZ'), wll = get('WLL'), inf = get('INF'), ini = get('INI');
   let wallSet = '';
   try { wallSet = ini ? decodeIniWallSet(ini) : ''; } catch { wallSet = ''; }
@@ -58,5 +61,12 @@ for (const set of sets) {
   } catch (e) { console.log(`  wall set ${set}: ${(e as Error).message}`); }
 }
 writeFileSync(join(out, 'deco.json'), JSON.stringify(deco));
+const pak = (name: string) => readPak(readFileSync(join(CACHE_DIR, 'DATA', name)));
+const general = pak('GENERAL.PAK');
+writeFileSync(join(out, 'text.json'), JSON.stringify({
+  global: b64(pak('STARTUP.PAK').get('LANDS.ENG')!), levels: strings, font: b64(general.get('FONT9PN.FNT')!),
+  /** the play picture's own 256 colours, VGA 6-bit */
+  palette: b64(general.get('PLAYFLD.CPS')!.subarray(10, 10 + 768)),
+}));
 writeFileSync(join(out, 'levels.json'), JSON.stringify({ levels: levels.filter(l => done.has(l.wallSet)) }));
 console.log(`${levels.filter(l => done.has(l.wallSet)).length} levels, ${done.size} wall sets -> ${out}`);

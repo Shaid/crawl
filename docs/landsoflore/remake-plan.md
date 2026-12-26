@@ -14,7 +14,7 @@ Started 2026-12-26. Rules from the user's `MAIN.EXE` only (`dosvga/game-rules.md
 
 ## Missing, in the order proposed
 
-1. **Text and dialogue.** `.TLC` / `LANDS.ENG`, functions 94, 111, 69, 78 to 80 (`.TIM` animation scripts); 98, 25, 27.
+1. **Timed scripts.** `.TIM` (functions 78 to 80, 98, 25, 27) and `.TLC`; text, buttons and the wait are in (game-rules 4.2).
 2. **The screen.** The play frame, compass and font.
 3. **Party and items.** Character records (0xb5 bytes at DS:4ee0, code), choosing a champion, inventory, items on the
    floor and in the hand (functions 15, 17, 73), shops.

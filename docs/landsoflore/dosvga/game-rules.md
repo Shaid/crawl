@@ -104,6 +104,27 @@ Seen in the view and equal to the program: thin posts (tall narrow shapes of the
 corners of walls), small pictures in the middle of walls (26 x 22 shapes of the set), and on level 1 four columns of a
 thing behind a door showing over the right jamb (the window is in steps of 8 pixels).
 
+### 4.2 Text and answers (`tools/landsoflore/text.ts`, `remake/talk.ts`)
+
+- Strings: a file is a table of word offsets and 0-ended strings (the level's `LEVELnn.ENG`; `LANDS.ENG` for a number
+  with 0x4000). A byte with the high bit is two characters (tables DS:38b0, 38c0; `212a:00e5`), then 0x1b makes the
+  next byte a character from 128 up (`212a:0005`). Harness, 300 made-up strings.
+- Font (`.FNT`; dialogue uses `FONT9PN`): word offsets at 4 (height, width), 6 (glyphs), 8 (widths), 12 (blank rows
+  above, rows stored). Pixels are 4 bits, low nibble first, through 16 colours the program holds at 1e07:000e (entry 0
+  the background, 1 the letter); 0 is not painted. `1f6c:0006`, harness, 220 made-up fonts.
+- Printer (`14b3:0284`, `0731`, `062d`; window set up by `14b3:0122`): breaks at the last space that fits, `\r` ends a
+  line, a full box scrolls and waits first when DS:3644 is set, keeping room for DS:284f characters. Harness, 600
+  made-up texts in made-up windows. Other control codes than `\r`, form feed, `%d` and `%s` are not ported.
+- Function 94 (speaker, ?, string), 111 (type, string, sound, seven values; colour DS:21db + type, sound DS:21d6 +
+  type) and 69 (number of buttons, three strings) as read from the code. The text window is 3, or 4 when DS:7fd6 bit 1
+  is set; the buttons are 74 x 9 along the bottom of window 5 (`13e8:0903`, harness).
+- Function 88 (`13e8:06a1`) returns 0 until a button is chosen, then its number from 1 (code). The remake holds the
+  script at the call (its stack and position, in the save) and hands the number back.
+
+The remake's own: screenfuls wait in a queue instead of stopping the script, a new line starts after a spoken one, the
+button's frame and fill, keys 1 to 3. The speaker's name, speech, portraits and palette changes are left out. A line
+asked for by a timed script (`.TIM`, functions 78 to 80) does not appear yet.
+
 ## 5. Clocks
 
 The sound library calls 2318:0002 at 60 Hz (2db6:0000, code); it counts 16 words at DS:384c. The program's timers are

@@ -6,17 +6,24 @@
  */
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { LolRules, L, loadSegments, DGROUP } from '../rules.ts';
-import { EmcState, loadEmc, type EmcScript } from '../emc.ts';
+import { EMC, EmcState, loadEmc, type EmcScript } from '../emc.ts';
 import { NATIVES, NATIVE_INFO } from '../natives.ts';
 import type { Decos, LevelFiles } from './level-data.ts';
 import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
+import { BUTTON as BUTTON_BOX, buttonPlaces, type Spacing } from '../text.ts';
+import { emptyTalk, textNative, windowOf, type BoxLine, type Buttons, type Talk, type TextAssets } from './talk.ts';
 
 export type LolCmd =
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' }
   | { kind: 'turn'; dir: 'left' | 'right' }
   | { kind: 'click'; at?: { x: number; y: number } }
   /** a labelled addition for looking around: the game changes level by script, which is not ported */
-  | { kind: 'level'; step: 1 | -1 };
+  | { kind: 'level'; step: 1 | -1 }
+  /** read on: the next screenful, or the end of a wait that has no buttons */
+  | { kind: 'more' }
+  /** answer button 1 to 3; `select` moves the highlight as the arrow keys do */
+  | { kind: 'answer'; button?: number }
+  | { kind: 'select'; step: 1 | -1 };
 export type LolEvent = { type: 'blocked' } | { type: 'sound'; id: number } | { type: 'note'; text: string } | { type: 'error'; text: string };
 
 export interface LolView {
@@ -28,10 +35,12 @@ export interface LolView {
   /** the distance shading the level's script asks for: the colour things fade to, the percent lost per level. A
    *  shape operation's `table` is its light level counted from 1 */
   shade: [number, number];
+  /** the text box: the lines to show, whether more follows, the answer buttons while one is asked for */
+  box: { lines: BoxLine[]; more: boolean; waiting: boolean; /** the font's 16 colours and its spacing */ colours: number[]; spacing: Spacing; buttons: (Buttons & { places: { x: number; y: number }[] }) | null };
 }
 export interface ShapeRef { file: string; index: number }
 
-export interface LolWorld { levels: LevelFiles[]; exe: Uint8Array; decos: Decos; vmps: Record<string, Uint16Array> }
+export interface LolWorld { levels: LevelFiles[]; exe: Uint8Array; decos: Decos; vmps: Record<string, Uint16Array>; text: TextAssets }
 
 export interface LolState {
   world: LolWorld; level: number; g: LolRules; script: EmcScript; emc: EmcState | null;
@@ -43,6 +52,9 @@ export interface LolState {
   /** the pictures loaded so far, the loaded decoration set and the program's cache of it */
   shapes: ShapeRef[]; cache: Uint8Array; datName: string; shpName: string; doorName: string;
   shade: [number, number];
+  talk: Talk;
+  /** a script stopped in function 88: which script and where */
+  held: Held | null;
   /** where the pointer was when a click came */
   pointer: { x: number; y: number } | null;
 }
@@ -141,8 +153,11 @@ function note(s: LolState, text: string): void {
   s.events.push({ type: 'note', text });
 }
 
-/** one function of the current script, run to its end */
-function runFunction(s: LolState, e: EmcState, what: string): void {
+interface Held { ini: boolean; level: number; ip: number; w: [number, number][]; what: string }
+
+/** one function of a script, run to its end or to a wait for the reader */
+function runFunction(s: LolState, e: EmcState, what: string, ini = false): void {
+  if (s.held) return;                                    // one script waits at a time
   s.emc = e;
   try {
     for (let n = 0; n < 20000; n++) {
@@ -152,11 +167,19 @@ function runFunction(s: LolState, e: EmcState, what: string): void {
         // 2d2c:1613 loads the wall set: the files are chosen at export, its second and third word are the shading
         if (k === 9) { s.shade = [state.arg(1), state.arg(2)]; return 1; }
         if (LOADING.has(k)) return 0;
+        const text = textNative(k, state, s.g, s.world.text, s.talk, s.level, id => s.events.push({ type: 'sound', id }));
+        if (text !== null) return text;
         s.missing[k] = (s.missing[k] ?? 0) + 1;
         const info = NATIVE_INFO[k];
         note(s, `Script function ${k}${info ? ` (${info[0]})` : ''} is not ported yet.`);
         return 0;
       });
+      if (s.talk.waiting) {
+        const w: [number, number][] = [];
+        e.w.forEach((v, i) => { if (v) w.push([i, v]); });
+        s.held = { ini, level: s.level, ip: e.ip, w, what };
+        return;
+      }
       if (!live) return;
     }
     s.events.push({ type: 'error', text: `${what} did not end` });
@@ -165,6 +188,22 @@ function runFunction(s: LolState, e: EmcState, what: string): void {
   } finally {
     s.emc = null;
   }
+}
+
+/** the waiting script goes on: function 88 gives the chosen button's number (1 without buttons) */
+function resume(s: LolState, chosen: number): void {
+  const h = s.held;
+  if (!h) return;
+  s.held = null;
+  s.talk.waiting = false;
+  s.talk.buttons = null;
+  const files = s.world.levels.find(l => l.level === h.level)!;
+  const e = new EmcState(h.ini ? loadEmc(files.ini) : s.script);
+  for (const [i, v] of h.w) e.w[i] = v;
+  e.ip = h.ip;
+  e.set(EMC.result, chosen);
+  runFunction(s, e, h.what, h.ini);
+  changeLevel(s);
 }
 
 /** 0845:1343: a level function runs when its event mask holds one of the flags */
@@ -229,7 +268,7 @@ function loadLevel(s: LolState, n: number): void {
 function runIni(s: LolState, n: number, fn: number): void {
   const e = new EmcState(loadEmc(s.world.levels.find(l => l.level === n)!.ini));
   e.reset();
-  if (e.start(fn)) runFunction(s, e, `set-up script ${fn} of level ${n}`);
+  if (e.start(fn)) runFunction(s, e, `set-up script ${fn} of level ${n}`, true);
 }
 
 /** a place to stand when the level's scripts name none: the first open square with an open neighbour (ours) */
@@ -269,7 +308,7 @@ function makeState(world: LolWorld): LolState {
   const { ds, fs } = loadSegments(world.exe);
   const g = new LolRules({ call: host(() => st) }, ds, fs);
   const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, missing: {}, told: new Set(), kept: {}, pending: null,
-    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], pointer: null };
+    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, pointer: null };
   return st;
 }
 
@@ -281,7 +320,7 @@ const SAVED: [number, number][] = [[L.blocks, 0x2800], [0x804c, 0x100], [L.party
   // the wall tables, and the decorations' slots, pictures and counts (a level script may load more)
   [0x531e, 0xf0], [0x5412, 0x640 + 0x48 * 64], [0x4b46, 4]];
 
-export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorld, 'decos' | 'vmps'>): Engine<LolWorld, LolState, LolCmd, LolEvent, LolView> {
+export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorld, 'decos' | 'vmps' | 'text'>): Engine<LolWorld, LolState, LolCmd, LolEvent, LolView> {
   return {
     id: 'lol',
     timing: { tickMs: 50 },
@@ -315,7 +354,24 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       s.tick++;
       try {
         for (const c of cmds) {
-          if (c.kind === 'move') s.g.step(c.dir, BUTTON);
+          if (s.talk.pages.length) {                     // the reader has not read on yet: nothing else happens
+            if (c.kind === 'more' || c.kind === 'click') s.talk.pages.shift();
+          } else if (s.held) {
+            const b = s.talk.buttons;
+            if (!b) { if (c.kind === 'more' || c.kind === 'click' || c.kind === 'answer') resume(s, 1); }
+            else if (c.kind === 'select' || c.kind === 'turn') {      // the arrow keys move the highlight
+              const step = c.kind === 'select' ? c.step : c.dir === 'left' ? -1 : 1;
+              b.selected = ((b.selected - 1 + step + b.labels.length) % b.labels.length) + 1;
+            }
+            else if (c.kind === 'answer') { const n = c.button ?? b.selected; if (n >= 1 && n <= b.labels.length) resume(s, n); }
+            else if (c.kind === 'click' && !c.at) resume(s, b.selected);
+            else if (c.kind === 'click' && c.at) {
+              const at = c.at;
+              const i = buttonPlaces(b.labels.length, windowOf(s.g, 5)).findIndex(p => at.x >= p.x && at.x <= p.x + BUTTON_BOX.w && at.y >= p.y && at.y <= p.y + BUTTON_BOX.h);
+              if (i >= 0) resume(s, i + 1);
+            }
+          } else if (c.kind === 'more' || c.kind === 'answer' || c.kind === 'select') continue;
+          else if (c.kind === 'move') s.g.step(c.dir, BUTTON);
           else if (c.kind === 'turn') s.g.turn(c.dir, BUTTON);
           else if (c.kind === 'click') { s.pointer = c.at ?? null; s.g.clickAhead(); s.pointer = null; }
           else {
@@ -325,7 +381,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
             s.events.push({ type: 'note', text: `Level ${next.level} (jumped to: the remake's own key).` });
           }
         }
-        if (s.tick - s.doorsAt >= DOOR_TICKS) { s.doorsAt = s.tick; s.g.doorTimer(); }
+        if (!s.held && !s.talk.pages.length && s.tick - s.doorsAt >= DOOR_TICKS) { s.doorsAt = s.tick; s.g.doorTimer(); }
       } catch (e) {
         s.events.push({ type: 'error', text: e instanceof Error ? e.message : String(e) });
       }
@@ -348,17 +404,23 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       return {
         level: s.level, wallSet: set, block, x: block & 31, y: block >> 5, facing: g.u16(L.dir) & 3,
         tiles: tileLayers(g.ds), ops: draw.ops, shapes: s.shapes.slice(), shade: s.shade,
+        box: {
+          lines: s.talk.pages[0] ?? s.talk.lines, more: s.talk.pages.length > 0, waiting: !!s.held,
+          colours: [...exe.subarray(0x3800 + 0x1e07 * 16 + 0xe, 0x3800 + 0x1e07 * 16 + 0x1e)],
+          spacing: { letter: g.u16(0x3624), line: g.u16(0x3626) },
+          buttons: s.held && !s.talk.pages.length && s.talk.buttons ? { ...s.talk.buttons, places: buttonPlaces(s.talk.buttons.labels.length, windowOf(g, 5)) } : null,
+        },
       };
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 3, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals)]])), tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
+        v: 4, talk: s.talk, held: s.held, shade: s.shade, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals)]])), tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
     restore(world, bytes) {
-      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string]>; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string };
-      if (j.v !== 3) throw new Error('not a save of this version');
+      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string]>; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; shade?: [number, number] };
+      if (j.v !== 3 && j.v !== 4) throw new Error('not a save of this version');
       const s = makeState(world);
       loadLevel(s, j.level);
       SAVED.forEach(([at], i) => s.g.ds.set(unb64(j.ds[i]!), at));
@@ -366,6 +428,9 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       s.tick = j.tick; s.doorsAt = j.doorsAt; s.missing = j.missing;
       s.shapes = j.shapes; s.cache = unb64(j.cache); [s.datName, s.shpName, s.doorName] = j.names;
       s.g.fs.set(unb64(j.door), 0x58a);
+      // loading the level above ran its set-up scripts again: their text is dropped, the saved box put back
+      s.talk = j.talk ?? emptyTalk(); s.held = j.held ?? null; s.shade = j.shade ?? s.shade;
+      s.events = [];
       return s;
     },
     coverage(): CoverageRow[] {
@@ -375,8 +440,9 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         { area: 'level scripts', grade: 'harness', note: `the interpreter and ${Object.keys(NATIVES).length} of the game's functions; the others are reported and do nothing` },
         { area: 'level loading and level changes', grade: 'code', note: 'wall table and the level-change function harness; the order of a level\'s start read from the code' },
         { area: 'what a level keeps when left', grade: 'hyp', note: 'squares and global words; the program\'s own store is not traced' },
+        { area: 'text and answers', grade: 'harness', note: 'unpacking, the font, line breaking and button places; which window and colour a line takes is read from the code; no speech, speaker names or portraits; answers asked from a timed script (.TIM) are not reached yet' },
         { area: '3D view', grade: 'harness', note: 'walls, decorations and doors as the program\'s draw calls; painted by ports of the drawer, tile blitter and shade tables (harness); no frame yet; no items or monsters' },
-        { area: 'party, items, monsters, combat, magic, shops, dialogue, sound', grade: 'open' },
+        { area: 'party, items, monsters, combat, magic, shops, timed animation scripts, sound', grade: 'open' },
       ];
     },
   };

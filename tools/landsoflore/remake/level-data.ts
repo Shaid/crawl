@@ -1,5 +1,6 @@
 /** what `npm run lol:extract` writes under `public/assets/landsoflore/dosvga/engine/` (from the user's files; gitignored) */
 import type { BlitShape } from '../blit.ts';
+import type { TextAssets } from './talk.ts';
 
 export interface LevelJson { level: number; wallSet: string; /** base64: the unpacked grid, the wall table, the level script */ cmz: string; wll: string; inf: string; ini: string }
 export interface LevelsJson { levels: LevelJson[] }
@@ -21,6 +22,12 @@ export const parseDecos = (j: DecoJson): Decos => ({
 export interface SetJson { numTiles: number; palette: [number, number, number][]; tiles: string[]; vmp: string }
 export const vmpWords = (b: string) => { const a = unb64(b); return Uint16Array.from({ length: a.length >> 1 }, (_, i) => a[2 * i]! | (a[2 * i + 1]! << 8)); };
 
+/** the strings of the game and of each level (packed), the dialogue font and the play screen's colours */
+export interface TextJson { global: string; levels: Record<string, string>; font: string; palette: string }
+export const parseText = (j: TextJson): TextAssets => ({
+  global: unb64(j.global), levels: Object.fromEntries(Object.entries(j.levels).map(([n, d]) => [n, unb64(d)])), font: unb64(j.font), palette: unb64(j.palette),
+});
+
 /** everything the engine reads besides the user's program */
 export async function loadAssets(json: <T>(path: string) => Promise<T | null | undefined>) {
   const lj = await json<LevelsJson>('levels.json'), dj = await json<DecoJson>('deco.json');
@@ -31,5 +38,7 @@ export async function loadAssets(json: <T>(path: string) => Promise<T | null | u
     if (!s) return null;
     vmps[set] = vmpWords(s.vmp);
   }
-  return { levels, decos: parseDecos(dj), vmps };
+  const tj = await json<TextJson>('text.json');
+  if (!tj) return null;
+  return { levels, decos: parseDecos(dj), vmps, text: parseText(tj) };
 }

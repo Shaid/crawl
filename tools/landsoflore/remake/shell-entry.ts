@@ -15,6 +15,7 @@ export const LOL_KEYMAP: Record<string, { cmd: LolCmd; repeat: boolean }> = {
   KeyQ: k({ kind: 'turn', dir: 'left' }), ArrowLeft: k({ kind: 'turn', dir: 'left' }),
   KeyE: k({ kind: 'turn', dir: 'right' }), ArrowRight: k({ kind: 'turn', dir: 'right' }),
   Space: k({ kind: 'click' }, false), Enter: k({ kind: 'click' }, false),
+  Digit1: k({ kind: 'answer', button: 1 }, false), Digit2: k({ kind: 'answer', button: 2 }, false), Digit3: k({ kind: 'answer', button: 3 }, false),
   PageDown: k({ kind: 'level', step: 1 }, false), PageUp: k({ kind: 'level', step: -1 }, false),
 };
 
@@ -33,7 +34,7 @@ export const lolEntry: EngineEntry = {
   },
   hints: {
     keymap: LOL_KEYMAP,
-    help: 'W/S step, A/D sidestep, Q/E turn; Space, or a click on the view, uses the wall ahead. PageUp / PageDown jump to another level (the remake\'s own keys). No party, items, monsters, sound or dialogue yet.',
+    help: 'W/S step, A/D sidestep, Q/E turn; Space, or a click on the view, uses the wall ahead. PageUp / PageDown jump to another level (the remake\'s own keys). Space, a click or 1 to 3 read on and answer. No party, items, monsters, pictures of people or sound yet.',
     describeEvent,
     hud: (v: LolView) => [`level ${v.level} (${v.wallSet})  x ${v.x} y ${v.y}  facing ${'NESW'[v.facing]}`],
     viewFactory: async ctx => (await import('./view-factory')).createLolView(ctx),
