@@ -29,7 +29,7 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
   it('walks on level 1 and a save goes on as the game does', async () => {
     const { engine, world } = await setup();
     const s = engine.newGame(world, 5) as LolState;
-    // (monsters stand where the level placed them and do not move yet, so they shut some ways)
+    // (monsters shut some ways)
     expect(wander(engine, s, 400)).toBeGreaterThan(3);
     const t = engine.restore(world, engine.save(s));
     expect(engine.view(t)).toEqual(engine.view(s));
@@ -59,6 +59,7 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
     const blocks = () => s.g.ds.slice(0x8203, 0x8203 + 0x2800).filter((_, i) => i % 10 < 6 || i % 10 > 8);
     const at = s.level, before = blocks(), monsters = s.g.fs.slice(0x15fa, 0x1b5e);
     expect([...before].some((v, i) => i % 7 === 5 && v & 0x80)).toBe(true);   // a square names a monster
+    s.g.ds[0x206b] = 0;                                    // the program's own switch: monsters keep still
     engine.step(s, [{ kind: 'level', step: 1 }]);
     expect(s.level).not.toBe(at);
     engine.step(s, [{ kind: 'level', step: -1 }]);
@@ -92,6 +93,48 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
     const t = engine.restore(world, engine.save(s)) as LolState;
     expect(t.g.fs.slice(0x15fa, 0x1cfd)).toEqual(s.g.fs.slice(0x15fa, 0x1cfd));
     expect(engine.view(t)).toEqual(engine.view(s));
+  });
+
+  it('a monster notices the party, walks up to it, and a save made on the way goes on the same', async () => {
+    const { engine, world } = await setup();
+    const live = (s: LolState) => Array.from({ length: 30 }, (_, i) => 0x15fa + 0x2e * i).filter(at => s.g.f16(at + 0x1d));
+    const where = (s: LolState) => live(s).map(at => [s.g.f16(at + 7), s.g.f16(at + 9), s.g.f8(at + 0x14)]);
+    let reached = 0, moved = 0;
+    for (let which = 0; which < 30 && !reached; which++) {
+      for (let d = 0; d < 4 && !reached; d++) {
+        // (level 1's monsters stand until something wakes them; level 6 has ones on guard)
+        const s = engine.newGame(world, 1, { level: 6 }) as LolState;
+        // the game opens in a scene, during which monsters wait; a turn leaves it
+        engine.step(s, [{ kind: 'champion', n: 0 }, { kind: 'turn', dir: 'left' }]);
+        const at = live(s)[which];
+        if (at === undefined) return void expect(reached).toBeGreaterThan(0);
+        // two squares from the monster, on an open line, if there is one this way
+        const b = s.g.f16(at + 5), near = s.g.newBlock(b, d), far = s.g.newBlock(near, d);
+        if (!s.g.passable(near, d) || !s.g.passable(far, d)) continue;
+        s.g.w16(0x7fd0, far); s.g.w16(0x7fdf, d ^ 2);
+        s.g.w16(0x7fd2, ((far & 31) << 8) | 0x80); s.g.w16(0x7fd4, ((far >> 5) << 8) | 0x80);
+        const before = where(s);
+        let save: Uint8Array | null = null, ticks = 0;
+        for (; ticks < 1200; ticks++) {
+          const events = engine.step(s, []);
+          if (events.some(e => e.type === 'error')) throw new Error(JSON.stringify(events));
+          if (ticks === 15) save = engine.save(s);
+          if (events.some(e => e.type === 'note' && e.text.includes('strikes'))) { reached = ticks + 1; break; }
+        }
+        if (!reached) continue;
+        moved = where(s).filter((m, i) => String(m) !== String(before[i])).length;
+        const t = engine.restore(world, save!) as LolState;
+        for (let n = 0; n < ticks + 40; n++) engine.step(t, []);
+        // s ran to `ticks + 1` steps after the save's `16`: bring both to the same tick and they agree
+        for (let n = s.tick; n < t.tick; n++) engine.step(s, []);
+        for (let n = t.tick; n < s.tick; n++) engine.step(t, []);
+        expect(t.clock).toBe(s.clock);
+        expect(where(t)).toEqual(where(s));
+        expect(engine.view(t)).toEqual(engine.view(s));
+      }
+    }
+    expect(reached).toBeGreaterThan(0);
+    expect(moved).toBeGreaterThan(0);
   });
 
   it('every level draws from every side without a fault', async () => {

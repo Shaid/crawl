@@ -28,7 +28,7 @@ Started 2026-12-26. Rules from the user's `MAIN.EXE` only (`dosvga/game-rules.md
   that change state need a harness.
 - `.TIM` animation scripts are a second small language.
 - Speech is in the `.TLK` archives (30 files, hundreds of MB): leave it until last.
-- Monsters and spell effects run off the program's timer table (DS:2298), of which only the door's record is read.
+- Spell effects run off the program's timer table (DS:2298), of which the doors' and monsters' records are read.
 - Monsters and items in the view will need the drawer's other flag bits (only 0x104 / 0x105 are ported).
 
 ## What carries over from Eye of the Beholder
@@ -92,7 +92,7 @@ spell units around `1d03` to `1d9d`, several thousand bytes) is not surveyed.
 
 **Order of work, one round each unless said:**
 1. ~~Monsters defined, placed and drawn in the view~~: done, round 13 (game-rules 4.7).
-2. The monster turn: timers, states, walking and chasing (2 rounds).
+2. ~~The monster turn: timers, states, walking and chasing~~: done, round 14 (game-rules 4.8).
 3. The monster's attack, damage to members, falling and game over.
 4. The attack click, `ITEM.INF`, damage to monsters, death, drops, experience (2 rounds).
 5. Ranged attacks and timed effects.

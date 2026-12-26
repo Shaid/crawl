@@ -112,7 +112,7 @@ for job in jobs:
         args += [sw, sh]
         if flags & 0x2000:                               # on the floor: the table that darkens under it
             args += [256 * 4, TABLES]
-        ok = e.run('1fd6:000a', args, count=3000000) is not None
+        ok = e.run('1fd6:000a', args, count=80000000) is not None
         shapes += 1
     if not ok:
         lost += 1
@@ -124,6 +124,7 @@ for job in jobs:
     else:
         different += 1
         bad.add(job['level'])
+        print('different: job', data['jobs'].index(job), 'level', job['level'], flush=True)
         kinds.update(hex(o[5]) + ('v' if o[10] else '') for o in job['ops'] if o[0] == 'shape' and o[9] is not None)
 if different:
     print('monster flag words in the different pictures:', dict(kinds))

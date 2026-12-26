@@ -196,7 +196,7 @@ export function moveMonster(g: MonsterMemory, at: number, x: number, y: number, 
 }
 
 /** `0d6c:0034`: what a monster carried is put down where it is */
-function dropCarried(g: MonsterMemory, at: number, h: MonsterHost): void {
+export function dropCarried(g: MonsterMemory, at: number, h: MonsterHost): void {
   let id = g.f16(at + 0x28);
   for (let n = 0; id && n < 400; n++) {
     const after = g.f16(0x1cfd + 16 * id);

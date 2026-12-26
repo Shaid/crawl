@@ -11,6 +11,7 @@ import { NATIVES, NATIVE_INFO } from '../natives.ts';
 import type { Decos, LevelFiles } from './level-data.ts';
 import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
 import { floorButtons, inArea, needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
+import { clearMonsters, monsterTimer, MONSTER_TIMERS, TURN_STATE, type TurnHost } from '../monster-turn.ts';
 import { defineKind, drawMonster, placeMonster, setShapes, FRAMES, KIND, KINDS, MONSTERS, PARTS, SLOT, VARIANTS, type MonsterView } from '../monsters.ts';
 import { drawItems, pickAt, pickDraws, pickUp, placeInLevel, placeLevel, putDown, storeLevel, type FloorHost, type FloorView } from '../floor.ts';
 import { drawItemShape, SCREEN_H, SCREEN_W } from '../blit.ts';
@@ -84,7 +85,9 @@ export interface LolState {
   /** the member whose inventory page is open, or -1 */
   page: number;
   world: LolWorld; level: number; g: LolRules; script: EmcScript; emc: EmcState | null;
-  events: LolEvent[]; tick: number; doorsAt: number; missing: Record<number, number>; told: Set<string>;
+  events: LolEvent[]; tick: number; doorsAt: number;
+  /** the program's 60 Hz clock as the monster timers see it, and when each of the two is next due */
+  clock: number; due: [number, number]; missing: Record<number, number>; told: Set<string>;
   /** what a level left behind keeps: its squares and its 16 global words, by level number */
   kept: Record<number, { blocks: Uint8Array; globals: Uint8Array; monsters?: Uint8Array }>;
   /** a level change a script asked for; done when the script has ended */
@@ -381,6 +384,7 @@ function loadLevel(s: LolState, n: number): void {
   g.fs.fill(0, L.wallAutomap, L.wallAutomap + 80);
   // the monsters, kinds and pictures of the level left go (ours: where the program clears them is not traced)
   g.fs.fill(0, MONSTERS, KINDS + 5 * KIND);
+  clearMonsters(g);
   g.fs.fill(0, VARIANTS, FRAMES + 3 * SLOT);
   g.ds.fill(0, PARTS, PARTS + 3 * 512);
   // the pictures and records of the level left are dropped, then the wall table's own set is loaded
@@ -443,7 +447,7 @@ function jump(s: LolState, n: number): void {
 function makeState(world: LolWorld): LolState {
   const { ds, fs } = loadSegments(world.exe);
   const g = new LolRules({ call: host(() => st) }, ds, fs);
-  const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, missing: {}, told: new Set(), kept: {}, pending: null,
+  const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, clock: 0, due: [...MONSTER_TIMERS.first], missing: {}, told: new Set(), kept: {}, pending: null,
     shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, champion: -1, tim: emptyTimRun(), compass: newCompass(), compassOps: [], pointer: null, page: -1 };
   return st;
 }
@@ -624,11 +628,37 @@ function monsterNative(k: number, s: LolState, e: EmcState): number | null {
     return 1;
   }
   if (k === 56) {
-    note(s, 'Monsters are seen but do not move or fight yet.');
     const host = { ...floor(s), sound: (id: number) => { s.events.push({ type: 'sound', id }); } };
     return placeMonster(s.g, Array.from({ length: 11 }, (_, i) => e.arg(i)), farByte(s.world.exe), host);
   }
   return null;
+}
+
+/** the two monster timers, run on the program's clock (`0c21:000a`: due when behind the clock, then a period on).
+ *  Blows and ranged attacks are only reported. */
+function runMonsters(s: LolState): void {
+  const g = s.g, far = farByte(s.world.exe);
+  let host: TurnHost | null = null;
+  for (let t = 0; t < TIM_TICKS; t++) {
+    s.clock++;
+    for (let i = 0; i < 2; i++) {
+      if (s.due[i]! >= s.clock) continue;
+      if (!host) {
+        // noticing reads the columns the party's view left open (the program draws as it goes; here: before the turns)
+        const view = viewDraw(viewMemory(s));
+        view.walls(g.u16(L.party), g.u16(L.dir));
+        view.scene();
+        host = {
+          ...floor(s), sound: id => { s.events.push({ type: 'sound', id }); }, cry: id => { s.events.push({ type: 'sound', id }); },
+          door: b => g.doorStart(b, 1),
+          blow: () => note(s, 'A monster strikes. Blows are not in yet.'),
+          shot: () => note(s, 'A monster uses a ranged attack. These are not in yet.'),
+        };
+      }
+      monsterTimer(g, i, far, host);
+      s.due[i] = s.clock + MONSTER_TIMERS.period;
+    }
+  }
 }
 
 const farByte = (exe: Uint8Array) => (seg: number, ofs: number) => exe[0x3800 + seg * 16 + ofs] ?? 0;
@@ -816,6 +846,8 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         }
         if (!s.held && !s.talk.pages.length && !(s.g.u16(0x7fd6) & 2) && !s.g.fs[SCENE]) { s.tim.pics = {}; s.tim.parts = []; }
         if (!s.held && !s.talk.pages.length && s.tick - s.doorsAt >= DOOR_TICKS) { s.doorsAt = s.tick; s.g.doorTimer(); }
+        // monsters wait while text, a question or a shop is in front, and until a champion is chosen (ours)
+        if (s.champion >= 0 && !s.held && !s.talk.pages.length && !s.g.fs[SCENE] && !(s.g.u16(0x7fd6) & 2)) runMonsters(s);
       } catch (e) {
         s.events.push({ type: 'error', text: e instanceof Error ? e.message : String(e) });
       }
@@ -861,12 +893,12 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 4, page: s.page, scene: s.g.fs[SCENE], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters)] : [])]])), tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
+        v: 4, page: s.page, scene: s.g.fs[SCENE], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters)] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, due: s.due, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
     restore(world, bytes) {
-      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string, string?]>; monsters?: string; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number]; champion?: number; party?: [string, string]; row?: string; scene?: number; page?: number };
+      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string, string?]>; monsters?: string; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number]; champion?: number; party?: [string, string]; row?: string; scene?: number; page?: number; clock?: number; due?: [number, number]; turn?: string[] };
       if (j.v !== 3 && j.v !== 4) throw new Error('not a save of this version');
       const s = makeState(world);
       loadLevel(s, j.level);
@@ -879,6 +911,13 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       // were monsters has none, and its squares name none)
       s.g.fs.fill(0, MONSTERS, KINDS);
       if (j.monsters) s.g.fs.set(unb64(j.monsters), MONSTERS);
+      else clearMonsters(s.g);
+      s.clock = j.clock ?? 0; s.due = j.due ?? [...MONSTER_TIMERS.first];
+      TURN_STATE.forEach(([a], i) => { if (j.turn) s.g.ds.set(unb64(j.turn[i]!), a); });
+      // a save from before the monsters moved has its empty records in state 0
+      if (!j.turn) for (const m of [s.g.fs.subarray(MONSTERS, KINDS), ...Object.values(s.kept).map(k => k.monsters)]) if (m) {
+        for (let at = 0; at < m.length; at += 0x2e) if (!m[at + 0x14] && !m[at + 0x1d] && !m[at + 0x1e]) m[at + 0x14] = 0x10;
+      }
       // loading the level above ran its set-up scripts again: their text is dropped, the saved box put back
       s.talk = j.talk ?? emptyTalk(); s.held = j.held ?? null; s.tim = j.tim ?? emptyTimRun(); s.shade = j.shade ?? s.shade;
       s.champion = j.champion ?? 0;
@@ -898,9 +937,9 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         { area: 'what a level keeps when left', grade: 'hyp', note: 'squares and global words; the program\'s own store is not traced' },
         { area: 'text and answers', grade: 'harness', note: 'unpacking, the font, line breaking and button places; which window and colour a line takes is read from the code; no speech, speaker names or portraits; answers asked from a timed script (.TIM) are not reached yet' },
         { area: '3D view', grade: 'harness', note: 'walls, decorations and doors as the program\'s draw calls; painted by ports of the drawer, tile blitter and shade tables (harness); things on the floor (the item pass, harness); monsters (their pass, harness)' },
-        { area: 'monsters', grade: 'harness', note: 'kinds, placing and the view; they do not move or fight; what a level left keeps of them is ours' },
+        { area: 'monsters', grade: 'harness', note: 'kinds, placing, the view and their turn (noticing, walking, chasing, waiting before a blow) on the program\'s clock; blows and ranged attacks are only reported; when they are paused and what a level left keeps of them is ours' },
         { area: 'things on the floor, in the hand and in the inventory row', grade: 'harness', note: 'lists, drawing, picking up and putting down; which click area is tried first is read from the code; things still flying are not drawn' },
-        { area: 'party, monsters, combat, magic, shops, timed animation scripts, sound', grade: 'open' },
+        { area: 'party, combat, magic, shops, timed animation scripts, sound', grade: 'open' },
       ];
     },
   };

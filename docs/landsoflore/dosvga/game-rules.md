@@ -78,8 +78,8 @@ The screen is 320 x 200; the view is window 13: columns 14 to 35, rows 0 to 119.
 > differ from the old ones.
 
 Compared with the program: every call to the shape drawer (1fd6:000a) and to the window setter and the tile words, on
-made-up views; and on the user's levels (`view-census.ts`, `view_levels.py`; see section 8). Not ported: monsters,
-items, the frame and compass.
+made-up views; and on the user's levels (`view-census.ts`, `view_levels.py`; see section 8). Items (4.5), monsters (4.7) and the frame and
+compass (4.4) are separate.
 
 ### 4.1 Painting (`tools/landsoflore/blit.ts`)
 
@@ -321,10 +321,63 @@ a see-through monster's worn part would run a drawing routine that leaves two wo
 state 200, move 120, placing 170, view 180; drawer flag words of the pass 370 (`blit.py`). On the user's levels as a new
 game leaves them: 3,264 different views with monsters painted by the port and by the program's drawer (variant tables
 made by the program's routine): 3,262 equal; the other 2 hold a wall decoration whose stored picture is shorter than
-its size, so the program reads what the last unpacked shape left (with that buffer emptied they are equal too).
+its size, so the program reads what the last unpacked shape left (with that buffer emptied they are equal too). The general census (11,187
+views): the 167 that had given no verdict were the harness's instruction budget (3,000,000), used up by draws of things
+behind the party with an empty shape header and a negative scale; with 80,000,000 and the buffer emptied all finish,
+11,186 are equal and one differs in a long batch but is equal when painted alone (what earlier views leave that it
+reads is not established).
 
-In the remake: monsters are placed by the levels' scripts and drawn; they shut their square; they do not move, strike
-or die. What a level left keeps of its monsters is ours, as is clearing them when another level is loaded.
+In the remake: monsters are placed by the levels' scripts, drawn and take their turns (4.8); they shut their square.
+What a level left keeps of its monsters is ours.
+
+### 4.8 The monsters' turn (2026-12-27, `tools/landsoflore/monster-turn.ts`)
+
+**Clock** (**code**). Timer records 1 and 2 of DS:2298 (19 bytes: routine, period, due, argument, clock pointer,
+on) call `0bbc:000a` with arguments 0 and 1, period 6 of the 60 Hz ticks, first due at 0 and 3. The scheduler
+(`0c21:000a`) runs a record when its due time is behind the clock and sets due = now + period, so polled every tick
+each monster acts every 7 ticks. `0bbc:000a` does nothing when the word at DS:206b is 0 (1 in the image).
+
+**A level's start** (`58bb:00f9`, **code**): all thirty records are zeroed and given state 16, which the turn passes
+over.
+
+**The turn** (`0d6c:189f`, **harness**). +1f counts up to the kind's +3c (states 7 to 9 and 12 do not wait). Then: flag
+0x40 of the kind heals 1 to 8; monster flag 8 takes the party's place as the target; a waiting state may notice the
+party or be woken (monster flag 0x10); the step picture +0b advances on one draw in four of the generator at DS:3842
+(`2313:0000`); then by state:
+
+| State | What it does |
+|---|---|
+| 0, 1 | stands; flag 0x10 wakes every monster in state 1; state 1 goes back to its place and facing (`129f`). It does not look for the party |
+| 2 | goes back to its place (`129f`) |
+| 3 | guards: looks along its facing (`0109`), or the party stands next to it (`13c5`) |
+| 4 | wanders (`1419`) |
+| 5 | between two blows: steps to the side (`1050`) while the party is within 0x100 |
+| 6 | waits a count, then chases |
+| 7 | ranged attack (`1630`), else chase (`1183`): turn to the party and strike when it is in reach, else walk (`089e`, `05f4`) |
+| 8 | after a blow: three turns, then state 5 with a count from the kind's quickness and the difficulty |
+| 9 | chases until a count runs out (flag 8 reverses the steps) |
+| 12, 13, 14 | a script at the end of a count; falls, drops what it held and leaves the level; nothing |
+
+Noticing (`0109`): kinds with flag 8 always do; else the party must be within three squares ahead of the monster and
+in a column the view's own routine (`2cda:00f3`) finds open, **with whatever the party's last view left in that
+routine's cache** (a quirk, kept). Walking: up to eight directions are tried in the order of one of two tables that
+alternate; a kind with flag 0x80 opens a door in its way; flag 0x400 never walks.
+
+**Not ported:** the blow (`070c:044a` onward; the port calls `blow` where the program starts it, and goes on to state
+8 as after a miss) and what a ranged attack sends out (`shot`; its counters and dice are ported).
+
+**Vectors** (`rules_oracle/turns.py`): 400 made-up worlds (walls, three kinds, 1 to 10 monsters, the party moving),
+24 timer runs each with no reset between them, 9,600 runs: all equal in the far segment, the compared parts of the
+data segment and the calls out. Turns reaching the switch by state: 0: 266, 1: 729, 2: 632, 3: 278, 4: 416, 5: 576,
+6: 128, 7: 9,694, 8: 533, 9: 100, 10: 242, 11: 229, 12: 396, 13: 53, 14: 391; 106 blows, 136 ranged attacks, 6 doors
+opened by monsters (few). The program's constant tables are read from the user's executable on both sides; the test
+is skipped without it. Controls: the party one square off, another generator state, or all doors shut make runs
+differ.
+
+**In the engine:** the timers run three program ticks to an engine tick; the view's column routine is run before the
+turns (the program leaves its cache by drawing). Monsters wait while text, a question or a scene is on the screen and
+until a champion is chosen (**ours**; what stops the program's timers is not traced). A blow and a ranged attack are
+said once. Level 1's four monsters are all in state 1 and stand until woken.
 
 ## 5. Clocks
 
