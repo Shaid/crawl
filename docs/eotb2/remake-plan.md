@@ -259,7 +259,26 @@ Level 15 had three causes; it is now passed in the port from a level 6 arrival t
 - `record.ts` had dropped every script that asks a question (it counted the place as seen before the script ended).
   Earlier replay counts therefore held no such script.
 
-## After that
+## Round 22: the other ways (2026-12-26)
+
+The ways 2 to 3, 3 to 6, 6 to 15 and 16's first half to its second are now passed in the port, in stages. One world
+state was carried from the level 2 save of the earlier explorer chain (begun as a new game) through 16's second half.
+
+One needed a piece that was not ported (a wall click handler, special 5: forcing a door); the others needed actions the
+explorer did not have, or were too large for its searches. No fault of the port was found.
+
+- The stages are not one `follow` route: each ends on a square chosen from reading the scripts, and many presses,
+  plates and casts were made with the party put on the square in front first. No chain was played by `follow`.
+- Debug aids: monsters removed (they drop what they carry), hit points and food topped up, packs and spell lists filled
+  by hand where play before the stage would have done it.
+- Levels 7 and 9 to 14 were not played through on the way.
+- Explorer: a strike action; `walk` takes a goal; `keepKit`.
+- Replays in `START.EXE` of the presses, plates, blows and casts made: all equal. The first tries differed in the
+  replay, not the port: the replay had not been given the striking item (DS:CC32), the spell number (DS:DF2A) or the
+  answers to more than one question. `record.ts`, `replay.py` and `script.py` now carry them.
+- The 776 made-up script vectors and the level hashes regenerate byte for byte.
+- 0xE2 kinds 1 and 4 were not needed and are not ported.
+
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).
 2. Creation and the import of an EOB1 party.

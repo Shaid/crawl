@@ -45,7 +45,7 @@ function play(v: Vector, patch: (g: Game2) => void = () => {}): string | null {
 }
 
 describe('EOB2 movement, doors and wall clicks equal START.EXE', () => {
-  for (const op of ['pass', 'move', 'turn', 'open', 'close', 'toggle', 'tick', 'click']) {
+  for (const op of ['pass', 'move', 'turn', 'open', 'close', 'toggle', 'tick', 'click', 'force']) {
     it(op, () => {
       const set = vectors.filter(v => v.op === op);
       expect(set.length).toBeGreaterThan(0);

@@ -26,6 +26,7 @@ class Run(V.Run):
         at = self.ds * 16 - x.load * 16 + 0x5a75
         self.ds0 = bytes(0x5a75) + bytes(x.image[at:at + 40]) + bytes(0x10000 - 0x5a75 - 40)
         self.rets = {}
+        self.forcing = False
 
     def _code(self, uc, addr, size, ud):
         s = self.stubs.get(addr)
@@ -36,6 +37,9 @@ class Run(V.Run):
         words = struct.unpack('<%dH' % (2 + k), uc.mem_read(sp, 4 + 2 * k))
         # only the arguments that say something: not text pointers' segments, not hit-test rectangles
         args = [] if name.startswith('hit.') else [words[2]] if name == 'print' else list(words[2:])
+        if self.forcing and name == 'hit.button':
+            # forcing asks about the doorway with the other copy of the rectangle test
+            name = 'hit.door'
         self.calls.append([name] + args)
         uc.reg_write(UC_X86_REG_AX, self.rets.get(name, 0))
         uc.reg_write(UC_X86_REG_SP, (uc.reg_read(UC_X86_REG_SP) + 4) & 0xffff)
@@ -50,7 +54,7 @@ def state(rng, op):
     walls = [0, 1, 2, 3, 4, 5, 6, 0x1a, 0x4a, 60, 75]
     flags = {w: rng.randrange(256) for w in walls}
     flags[0] = rng.choice([1, 7, 1, 0])
-    door = op in ('open', 'close', 'toggle', 'tick', 'click')
+    door = op in ('open', 'close', 'toggle', 'tick', 'click', 'force')
     if door:
         # walls 10..17: one door's stages, closed to open, as the original chains them
         base = [8 | (0x20 if i == 0 else 0x10 | 1 if i == 4 else 4) for i in range(5)]
@@ -95,7 +99,7 @@ def state(rng, op):
         if side:
             ws[0] = 1; w8(FLAGS + 1, flags[1] & ~8); ws[2] = stage if rng.random() < 0.5 else ws[2]
             ws[side] = ws[side ^ 2] = stage
-        if op == 'click':
+        if op in ('click', 'force'):
             target = step(party, d)
         block(target, ws, 1 if rng.random() < 0.1 else 0)
         args['block'] = target
@@ -119,6 +123,27 @@ def state(rng, op):
             w = mem[BLOCKS + 10 * t + (d ^ 2)]
         w8(SPECIAL + w, rng.choice([0, 1, 1, 2, 3, 4, 6, 7, 8, 9]))
         w8(SHAPE + w, rng.randrange(0, 20))
+    if op == 'force':
+        # a door without a button (special 5), made-up members, strengths, chances and dice
+        t = step(party, d)
+        w = mem[BLOCKS + 10 * t + (d ^ 2)]
+        w8(SPECIAL + w, 5)
+        w8(SHAPE + w, rng.randrange(0, 20))
+        if rng.random() < 0.15:
+            for k in range(4):
+                if mem[BLOCKS + 10 * t + k] == w:
+                    w8(BLOCKS + 10 * t + k, 0x33)
+            w8(FLAGS + 0x33, flags[w]); w8(SPECIAL + 0x33, 5); w8(SHAPE + 0x33, 1)
+        for c in range(6):
+            m = 0xe608 + 0x159 * c
+            w8(m + 1, rng.choice([1, 1, 1, 0, 9]))
+            w16(m + 0x1b, rng.choice([20, 20, 0, -3, -10, 1]))
+            w8(m + 0x0d, rng.randrange(3, 22)); w8(m + 0x0f, rng.randrange(0, 100))
+        for k in range(19):
+            w16(0x5a2d + 2 * k, rng.randrange(0, 21))
+        w16(0xdf4c, rng.choice([0x40, 0x10, 0x20]))
+        for k in range(4):
+            w8(0x6962 + k, rng.randrange(256))
     return mem, args
 
 def runs(mem):
@@ -136,7 +161,7 @@ def main():
     at = V.at
     ops = {'pass': (at(0x1e2d1), 400), 'move': (None, 400), 'turn': (None, 40), 'open': (at(0x252e6, 0x24ec), 250),
            'close': (at(0x252f9, 0x24ec), 250), 'toggle': (at(0x25326, 0x24ec), 250), 'tick': (at(0x27f68), 200),
-           'click': (at(0x259e1, 0x24ec), 500)}
+           'click': (at(0x259e1, 0x24ec), 500), 'force': (at(0x259e1, 0x24ec), 250)}
     MOVES = {'forward': at(0x1bfe0, 0x1bb3), 'back': at(0x1c018, 0x1bb3), 'left': at(0x1c0a5, 0x1bb3), 'right': at(0x1c0ed, 0x1bb3)}
     out, lost, lostby = [], 0, {}
     for op, (addr, count) in ops.items():
@@ -144,8 +169,9 @@ def main():
         for n in range(count):
             mem, extra = state(rng, op)
             v = dict(op=op)
-            run.rets = {k: rng.randrange(2) for k in ('hit', 'hit.button', 'hit.door')} if op == 'click' else {}
+            run.rets = {k: rng.randrange(2) for k in ('hit', 'hit.button', 'hit.door')} if op in ('click', 'force') else {}
             a, args = addr, []
+            run.forcing = op == 'force'
             if op == 'pass':
                 d = rng.randrange(4)
                 party = mem[0x6dd2] | mem[0x6dd3] << 8
@@ -157,7 +183,7 @@ def main():
                 args = [0, run.ds]
             elif op in ('open', 'close', 'toggle'):
                 v['block'] = extra['block']; args = [extra['block'], 0xffff]
-            elif op == 'click':
+            elif op in ('click', 'force'):
                 args = [0]
             pokes = runs(mem)
             got = run.go(a, args, [(o, bytes.fromhex(h)) for o, h in pokes])
@@ -166,7 +192,7 @@ def main():
                 lostby[op] = lostby.get(op, 0) + 1
                 continue
             v.update(pokes=pokes, rets=run.rets, writes=runs(got[1]), calls=got[2])
-            if op in ('pass', 'click'):
+            if op in ('pass', 'click', 'force'):
                 v['ax'] = got[0]
             out.append(v)
     path = os.path.join(HERE, 'vectors', 'rules.json.gz')

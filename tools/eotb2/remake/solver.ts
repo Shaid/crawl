@@ -129,7 +129,8 @@ export async function makeExplorer(dir: string, seed: number) {
 
   /**
    * One action: facing `d`, and `what`: 0-3 a step (ahead, right, back, left), 4 a click, 5 take what lies here, 6 click
-   * holding a thing, 7 throw it, 8 put it down here. False when it cannot be tried
+   * holding a thing, 7 throw it, 8 put it down here, 9 strike ahead with what the front members hold. False when it
+ * cannot be tried
    */
   function act(d: number, what: number, kind: number): boolean {
     aid();
@@ -141,6 +142,7 @@ export async function makeExplorer(dir: string, seed: number) {
       if (what < 4) send({ kind: 'move', dir: STEPS[what]! });
       else if (what === 4 || what === 6) send({ kind: 'click' });
       else if (what === 7) press(UPPER);
+      else if (what === 9) for (const member of [0, 1]) for (const hand of [0, 1]) send({ kind: 'use', member, hand });
       else press(FLOOR[0]!);
     }
     settle();
@@ -217,6 +219,9 @@ export async function makeExplorer(dir: string, seed: number) {
           if (special > 0) for (const kind of kinds.keys()) jobs.push([d, 6, kind]);
         }
         if (!(g().flagsOf(wall) & 1) && g().u16(g().block(ahead) + 8)) for (const kind of kinds.keys()) jobs.push([d, 7, kind]);
+        // a wall a blow can break, or whose script hears one
+        const hears = g().u16(g().block(ahead) + 8) !== 0 && (((g().u16(g().block(ahead) + 4) & 0xfff8) >> 3) & 0x100) !== 0;
+        if (special === 8 || special === 9 || special === -1 || hears) jobs.push([d, 9, 0]);
       }
       put(node);
       if (itemsOn(block)) jobs.push([0, 5, 0]);                  // after a niche or a script left something here
@@ -267,6 +272,8 @@ export async function makeExplorer(dir: string, seed: number) {
     world, engine, met, record,
     newGame(warp?: number) { st = engine.newGame(world, seed, { party: 'ready', ...(warp ? { level: warp } : {}) }); kit = inPack(); record.attach(st.g); return here(); },
     restore(save: Uint8Array) { st = engine.restore(world, save); record.attach(st.g); return here(); },
+    /** what is carried now counts as gear: not set down or thrown, so that a walk after other levels stays small */
+    keepKit(spare: number[] = []) { kit = new Set([...inPack()].filter(it => !spare.includes(g().u8(B.items + 14 * it + 4)))); },
     walk,
     get state() { return st; },
   };

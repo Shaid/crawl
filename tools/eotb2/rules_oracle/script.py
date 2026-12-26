@@ -72,9 +72,15 @@ class Machine:
         if (seg, ofs) in SEEN:
             name, n = SEEN[(seg, ofs)]
             self.calls.append([name] + list(args[:n]))
-        uc.reg_write(UC_X86_REG_AX, self.answer if (seg, ofs) == ASK else 0)
+        uc.reg_write(UC_X86_REG_AX, self.reply() if (seg, ofs) == ASK else 0)
         uc.reg_write(UC_X86_REG_DX, 0)
         uc.reg_write(UC_X86_REG_IP, uc.reg_read(UC_X86_REG_IP) + length)
+
+    def reply(self):
+        """the answer to a question: one for every question, or a list of them in order (the last one stays)"""
+        if not isinstance(self.answer, list):
+            return self.answer
+        return self.answer.pop(0) if len(self.answer) > 1 else self.answer[0]
 
     def run(self, pokes, script, block, flags, answer=1):
         """(data bytes written, calls), or None when the routine does not come back"""

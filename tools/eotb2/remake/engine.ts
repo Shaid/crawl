@@ -201,7 +201,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     /** the answer given before (from 1), or the question is put and the command stops to run again with it */
     const ask = (t: string, answers: string[]): number => {
       const r = st.replay, given = r.answers[r.next];
-      if (given !== undefined) { r.next++; return given; }
+      if (given !== undefined) { r.next++; st.g.call('answered', given); return given; }   // (noted by `record.ts`)
       st.talk.push({ text: t, answers });
       throw new Ask();
     };
@@ -239,7 +239,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         else if (name === 'dialogue.say') page({ text: talkLine(world.talkText, args[0]!), answers: [label(args[1]!) || 'more'] });
         else if (name === 'dialogue.ask') {
           return ask(talkLine(world.talkText, args[0]!), args.slice(1).filter(a => a).map(label));
-        } else if (name === 'print' && args[0] === 0x5bd2) say(text(world.ds, 0x5bd2));
+        } else if (name === 'print' && [0x5bd2, 0x5b55, 0x5b6c].includes(args[0]!)) say(text(world.ds, args[0]!).replace(/[\r\n]+/g, ' ').trim());
         else if (name === 'say' && args[0] !== 0x55cf) {              // (0x55cf: said by the touch itself)
           const at = CH.records + CH.size * args[1]! + 2;
           say(text(world.ds, args[0]!).replace(/%s/g, text(st.g.d, at)).replace(/[\r\n]+/g, ' ').trim());

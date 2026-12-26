@@ -30,7 +30,11 @@ only); tests: `tools/eotb2/__tests__/`. No ScummVM source was used.
   the door jumps to its end); `0x27F68` is the timer's step; `0x252F9` closes unless a monster **or the party** is on
   the square; `0x25326` toggles. The first game has one door at a time.
 - Click `0x259E1` -> `0x25941`: handlers by special type at DS:5A75. Ported: 1 (door button), 2-4 and 8 (switches), 6
-  (stuck door), 7 and 9 (script). Not ported: 5 (forcing, needs characters), 10 (niche).
+  (stuck door), 7 and 9 (script), 5 (forcing, 2026-12-26) and 10 (niche, section 11).
+- Forcing `0x253DC`: of the members who can act, the one with the highest first strength number tries (as compiled,
+  the newcomer's is taken with the standing one's second number); strength counts up to 18; the door opens when
+  `roll(1,20)` does not pass the number for that strength in the table at DS:5A2D. 250 made-up cases equal
+  (`rules.py`, operation `force`).
 
 ## 4. Level entry
 
@@ -190,7 +194,7 @@ tables). Member fields are those of §12.
 | Script bytes | Routine | What it does |
 |---|---|---|
 | condition 0xE8 | | how many members there are |
-| condition 0xDF | | the answer a value at DS:DF2A holds; nothing ported writes it |
+| condition 0xDF | | the byte at DS:DF2A: the number of the last spell cast (`castSpell` writes it; corrects "nothing writes it") |
 | condition 0xDD, race | | a member of that race (`record+0x21 >> 1`) with hit points, looked for from a random place; becomes the script's member (DS:931C) |
 | condition 0xDC, mask | | the same for a class whose use byte (DS:1F9A) meets the mask |
 | condition 0xCE, portrait | | the same for a portrait number, from place 0 |

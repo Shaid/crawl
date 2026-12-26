@@ -6,6 +6,7 @@
  * ported.
  */
 import { Game, type Host, type Profile } from '../../eotb/rules.ts';
+import { present } from '../party.ts';
 
 /** places in START.EXE's data segment */
 export const B = {
@@ -189,7 +190,28 @@ export class Game2 extends Game {
     if (r) ended?.();                            // a press that missed the thing changes nothing: not compared
     return r;
   }
-  /** the handlers of the table at DS:5A75 that are ported: door button (1), switches (2-4, 8), stuck door (6), 7 and 9 */
+  /** 0x253DC: the strongest member able to tries a door without a button */
+  private force(block: number, side: number): number {
+    if (!this.call('hit.door') && this.u16(B.clickFlags) === 0x40) return 0;
+    const at = (c: number) => 0xe608 + 0x159 * c, str = (c: number) => this.s8(at(c) + 0x0d), pct = (c: number) => this.s8(at(c) + 0x0f);
+    let best = -1;
+    for (let c = 0; c < 6; c++) {
+      if (!present(this, c, 0xd)) continue;
+      // as compiled the newcomer's strength is taken with the standing one's percentage
+      if (best < 0 || str(best) + pct(best) <= str(c) + pct(best)) best = c;
+    }
+    if (best < 0) return 1;                                      // the program builds the line and does not show it
+    const strength = Math.min(str(best), 18);
+    if (((this.roll(1, 20, 0) << 16) >> 16) <= this.s16(0x5a2d + 2 * strength)) {
+      this.call('print', 0x5b55, this.dsSeg);
+      const open = this.u8(this.block(block) + side) === 0x33 ? 8 : 0x12;
+      this.w8(this.block(block) + side, open);
+      this.w8(this.block(block) + (side ^ 2), open);
+      this.openDoor(block);
+    } else this.call('print', 0x5b6c, this.dsSeg);
+    return 1;
+  }
+  /** the handlers of the table at DS:5A75 that are ported: door button (1), switches (2-4, 8), forcing a door (5), stuck door (6), 7 and 9 */
   private handle(type: number, block: number, side: number, run: Run): number {
     const flags = this.u16(B.clickFlags);
     const script = (delta: number, ran = this.u16(B.clickFlags)) => {
@@ -213,6 +235,7 @@ export class Game2 extends Game {
       case 2: case 8: return script(0, 0x40);                    // 0x25649 hands the script 0x40, whatever hit
       case 3: return script(1);
       case 4: return script(-1);
+      case 5: return this.force(block, side);
       case 6: return stuck();
       case 7: case 9: run(block, flags); return 1;              // 0x25924
       default: return this.call(`wall.special${type}`, block, side);

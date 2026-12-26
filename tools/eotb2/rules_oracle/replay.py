@@ -16,7 +16,7 @@ S = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(S)
 
 STATE = ((0xa360, 0x2800), (0x71ca, 8400), (0x2218, 0xa0), (0x6de1, 1), (0x6de2, 0x48), (0x6dce, 8), (0x6962, 4), (0x6dd6, 2),
-         (0x6e2a, 900), (0xe608, 6 * 0x159), (0x946c, 2), (0xe59e, 2), (0xe4d4, 40), (0xcc5c, 180), (0x5a28, 2), (0xe5c8, 2))
+         (0x6e2a, 900), (0xe608, 6 * 0x159), (0xcc32, 2), (0xdf2a, 2), (0x946c, 2), (0xe59e, 2), (0xe4d4, 40), (0xcc5c, 180), (0x5a28, 2), (0xe5c8, 2))
 IN_RECT = ((0x18d7, 0xad7), (0x3269, 0x213))                     # is the pointer on the thing: it is
 SEQUENCES = (0x695a1, 0x6da5a)                                    # instruction 0xE6's two long scenes, shown and left
 
@@ -87,7 +87,7 @@ def main():
             pokes.append((o, before[at:at + n]))
             at += n
         if r['kind'] == 'script':
-            got = m.run(pokes, None, r['block'], r['arg'], r['answer'])
+            got = m.run(pokes, None, r['block'], r['arg'], list(r.get('answers') or [r['answer']]))
         else:
             got = m.hit([*pokes, (0xdf4c, struct.pack('<H', r['flags']))], script, r['block'], r['arg'])
         if got is None:
