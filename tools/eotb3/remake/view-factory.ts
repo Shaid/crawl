@@ -1,6 +1,7 @@
 /** The in-shell view: the program's own 320x200 screen on the shell's canvas; pointer and keys go to the program. */
 import type { SurfaceKey, SurfacePointer, ViewContext, ViewSurface } from '../../remake/registry.ts';
 import type { Eotb3Cmd, Eotb3View } from './engine.ts';
+import { SOUND_RATE } from './sound.ts';
 
 /** what the BIOS gives for the keys that are not a character */
 const KEYS: Record<string, number> = {
@@ -24,6 +25,8 @@ export function eotb3View(ctx: ViewContext): ViewSurface {
     try { send({ kind: 'disk', files: JSON.parse(kept) as Record<string, string> }); } catch { ctx.setStatus('the saved games kept here could not be read'); }
   }
   let saved = -1;
+  // sounds asked for before this surface was there are not played
+  let heard = -1;
   const clamp = (v: number, max: number) => Math.max(0, Math.min(max, Math.floor(v)));
   return {
     render(view) {
@@ -38,6 +41,15 @@ export function eotb3View(ctx: ViewContext): ViewSurface {
         try { ctx.store?.set('disk', JSON.stringify(v.disk())); } catch { ctx.setStatus('no room to keep the saved game beyond this visit'); }
       }
       saved = v.saved;
+      for (const p of v.sounds) {
+        if (heard < 0 || p.seq <= heard) continue;
+        if (!p.id) ctx.audio?.stop();
+        else {
+          const pcm = v.sample(p.id);
+          ctx.audio?.play({ channel: p.voice, pcm: Int8Array.from(pcm, b => b - 128), rate: SOUND_RATE, volume: 1, tag: 'eob3' });
+        }
+      }
+      heard = v.sounds.length ? v.sounds[v.sounds.length - 1]!.seq : Math.max(heard, 0);
       if (v.stopped) ctx.setStatus(`the game's program stopped: ${v.stopped}`);
     },
     pointer(e: SurfacePointer) {

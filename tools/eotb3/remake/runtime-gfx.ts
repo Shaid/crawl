@@ -3,9 +3,10 @@ import type { Interpreter } from '../../aesop/vm.ts';
 import type { HostFn } from './host.ts';
 import type { Gfx } from './gfx.ts';
 import type { Mouse } from './input.ts';
+import { loadSoundBlock, setSoundStatus, soundEffect, type SoundState } from './sound.ts';
 
 export interface Pointer { table: number; number: number; hx: number; hy: number; hidden: number }
-export interface Screen { gfx: Gfx; mouse: Mouse; pointer: Pointer }
+export interface Screen { gfx: Gfx; mouse: Mouse; pointer: Pointer; sound: SoundState; ticks: number; res: (id: number) => Uint8Array }
 
 /** signed steps per movement kind (rows) and facing N E S W (INTERP.EXE's tables at 0x3119a and 0x311b2) */
 const DX = [[0, 0, 0, 0], [0, 1, 0, -1], [0, 0, 0, 0], [-1, 0, 1, 0], [0, -1, 0, 1], [1, 0, -1, 0]];
@@ -54,6 +55,19 @@ export function screenFunctions(s: Screen): Record<string, HostFn> {
   const none: HostFn = () => {};
   return {
     // the screen is there from the start
+    // the sound driver is there from the start too
+    init_sound: none, shutdown_sound: none,
+    // the music is not played
+    load_music: none, unload_music: none,
+    set_sound_status: (_h, [on]) => setSoundStatus(s.sound, on!),
+    load_sound_block: (_h, [first, , table], vm) => {
+      const at = vm.resolveAddr(table!);
+      if (!at) throw new Error('a sound table in no memory');
+      const words = new DataView(at.buf.buffer, at.buf.byteOffset + at.at), ids: number[] = [];
+      for (let k = 0; 4 * k + 4 <= words.byteLength && words.getUint32(4 * k, true); k++) ids.push(words.getUint32(4 * k, true));
+      loadSoundBlock(s.sound, first!, ids);
+    },
+    sound_effect: (_h, [n]) => soundEffect(s.sound, n!, s.ticks, id => s.res(id).length),
     init_graphics: none, init_interface: none, shutdown_graphics: none, shutdown_interface: none,
     wait_vertical_retrace: none, lock_mouse: none, unlock_mouse: none, set_wait_pointer: none, standby_cursor: none, resume_cursor: none,
 

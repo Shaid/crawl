@@ -5,6 +5,7 @@
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine.ts';
 import { Gfx, newGfx, type GfxState } from './gfx.ts';
 import { Host } from './host.ts';
+import { newSound, type Played, type SoundState } from './sound.ts';
 import { moveMouse, pressKey, setButton, tick, type Mouse } from './input.ts';
 import { screenFunctions, type Pointer, type Screen } from './runtime-gfx.ts';
 import type { World } from './pack.ts';
@@ -38,6 +39,9 @@ export interface Eotb3View {
   /** how often the game has saved, and the files of its saved games as they are now */
   saved: number;
   disk: () => Record<string, string>;
+  /** the latest sound requests and the samples they name (unsigned 8-bit, 8000 Hz) */
+  sounds: Played[];
+  sample: (id: number) => Uint8Array;
 }
 
 /** instructions one command may take before the machine is left to go on at the next one */
@@ -85,7 +89,7 @@ function pump(s: State, events: Eotb3Event[]): void {
 
 function fresh(world: World, seed: number): State {
   const s = {
-    world, ticks: 0, told: new Set<string>(), stopped: null,
+    world, ticks: 0, sound: newSound(), res: world.res, told: new Set<string>(), stopped: null,
     gfx: new Gfx(world.res, world.codes), mouse: { x: 160, y: 100, left: false, right: false } as Mouse,
     pointer: { table: -1, number: 0, hx: 0, hy: 0, hidden: 0 } as Pointer,
   } as unknown as State;
@@ -109,6 +113,7 @@ interface Saved {
   ticks: number;
   missing: [string, number][];
   directory: Uint8Array;
+  sound?: SoundState;
 }
 
 /** bytes as (run length, value) pairs, in base64: pictures and level files are mostly runs */
@@ -192,14 +197,14 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
       if (p.table >= 0 && p.hidden <= 0) s.gfx.drawPointer(screen, p.table, p.number, s.mouse.x - p.hx, s.mouse.y - p.hy);
       const disk = (): Record<string, string> => Object.fromEntries([...s.host.disk]
         .filter(([n, b]) => /\.(BIN|DIR)$/.test(n) && !same(b, s.world.saves.get(n))).map(([n, b]) => [n, pack(b)]));
-      return { pixels: screen, dac: s.gfx.s.dac, missing: [...s.host.missing], stopped: s.stopped, saved: s.host.saved, disk };
+      return { pixels: screen, dac: s.gfx.s.dac, missing: [...s.host.missing], stopped: s.stopped, saved: s.host.saved, disk, sounds: s.sound.played, sample: s.world.res };
     },
     save(s) {
       const objects: Saved['objects'] = [];
       for (let i = 0; i < SLOTS; i++) if (s.host.sys.classOf(i) !== -1) objects.push([i, s.host.sys.classOf(i), s.host.sys.staticsOf(i)!]);
       const saved: Saved = {
         version: 2, vm: s.host.sys.vm.snapshot(), objects, events: s.host.events.s, gfx: s.gfx.s, disk: [...s.host.disk].filter(([n, b]) => !same(b, s.world.saves.get(n))), memory: [...s.host.memory],
-        rng: s.host.rng, mouse: s.mouse, pointer: s.pointer, ticks: s.ticks, missing: [...s.host.missing], directory: s.host.directory,
+        sound: s.sound, rng: s.host.rng, mouse: s.mouse, pointer: s.pointer, ticks: s.ticks, missing: [...s.host.missing], directory: s.host.directory,
       };
       return new TextEncoder().encode(JSON.stringify(saved, replacer));
     },
@@ -216,6 +221,7 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
         s.host.sys.staticsOf(i)!.set(statics);
       }
       s.host.directory.set(d.directory);
+      if (d.sound) s.sound = d.sound;
       s.host.events.s = d.events;
       s.host.sys.vm.load(d.vm);
       Object.assign(s, { mouse: d.mouse, pointer: d.pointer, ticks: d.ticks });
@@ -226,7 +232,8 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
       { area: 'script interpreter and events', grade: 'harness' },
       { area: 'windows, pictures, palette, text', grade: 'harness' },
       { area: 'objects, level files, grid steps, input', grade: 'code' },
-      { area: 'sound, party creation, introduction', grade: 'open' },
+      { area: 'sound effects', grade: 'harness' },
+      { area: 'music, party creation, introduction', grade: 'open' },
     ],
   };
 }

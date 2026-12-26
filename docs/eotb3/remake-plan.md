@@ -5,7 +5,7 @@ own verified TypeScript VM (`docs/remake-architecture.md`, "Engine script byteco
 runtime functions in TypeScript, an offline export of every resource, and the shell. No rule is ported one by one, and
 no interpreter of machine code runs in play.
 
-## Where it stands (round 3, 2026-12-26)
+## Where it stands (round 4, 2026-12-26)
 
 | Piece | State | Grade |
 |---|---|---|
@@ -16,9 +16,11 @@ no interpreter of machine code runs in play.
 | Pointer and timer events (`remake/input.ts`) | posted as the handlers do | harness (300 made-up input runs); keys code |
 | Grid steps, spell lists, field frame, strings (`remake/runtime-gfx.ts`) | `natives.py` | harness (3,700 calls, 60 frames) |
 | `do_dots` / `do_ice` | not shown; the page is the same after them as before (39 runs) | harness for the end state |
+| Sound effects (`remake/sound.ts`) | `load_sound_block`, `sound_effect`, `set_sound_status`; played through the shell's audio | harness (200 made-up runs, 1,408 requests); rate and how long a voice stays busy: code |
 | Export and shell | `npm run eotb3:extract`; entry in `tools/remake/engines.ts`; the game's own saves are kept in the shell's title store | run in a headless browser |
-| In the game | menu, ready-made party, walking, fights up to the death of the party and the game's own game-over screen, camp, memorising, rest refused near monsters, the game's save and restore (also after a reload), exit; a player bot of 48,000 actions | seen; no level change reached |
-| Sound, introduction, party creation, party transfer | not started | open |
+| In the game | menu, ready-made party, walking, fights up to the death of the party and the game's own game-over screen, camp, memorising, rest refused near monsters, the game's save and restore (also after a reload), exit; a player bot of 48,000 actions | seen; level changes both ways, see below |
+| Played by mouse (round 4) | a level left and re-entered with its objects as before; doors, levers, drawers; taking, moving and throwing items; a potion that heals; memorise, a rest that completes, a cast spell; a won fight and its experience | seen, not compared step by step with `INTERP.EXE` |
+| Music (`load_music`, `play_sequence`), introduction, party creation, party transfer | not started | open |
 
 Census of the 376 class objects (`npx tsx tools/eotb3/remake/census.ts`): 1,154 handlers, 73,823 reachable
 instructions, no decode failure, 83 of 88 opcodes used (LADA, SADA, LEAA, LXDA, BRK are not), 118 runtime functions
@@ -35,7 +37,10 @@ called.
    level file 3); the grid, spell and string functions and the input handlers compared under the harness. Found and
    fixed: windows lost at each restore; the script's `> 65535` test for a string address; the camp's exit leaving a
    frozen picture.
-4. **Ways off the first level** (doors, keys, the two exits), items and spells used with intent; Items, inventory, fights, spells, camp; a player bot and a browser audit.
+4. (done) **Ways off the first level, play with intent, sound effects.** Nothing was wrong with the exits: a step
+   toward one puts up a question and the party stays where it is until it is answered; round 3's test only compared the
+   position. A search by the player's mouse must answer the question (or start one action from the goal). Rest is
+   refused while a monster is near, which is the game's rule.
 5. **Start-up and polish.** Party creation (`CHARGEN` is a separate real-mode program, not bytecode: a port of its own),
    the introduction and endings (`CINE.EXE`, the GFF files), sound.
 
@@ -191,9 +196,9 @@ with the shipped code, C written from the code (some do nothing on purpose), N n
 | | **Sound and sequences** | | | | |
 | 88 | `init_sound` | start the sound drivers | 6 | start | N |
 | 89 | `shutdown_sound` | stop them | 2 | none | N |
-| 95 | `set_sound_status` | sound on or off | 5 | sound | N |
-| 91 | `sound_effect` | play an effect | 155 | sound | N |
-| 90 | `load_sound_block` | load a level's effects | 15 | sound | N |
-| 93 | `load_music` | load music | 21 | sound | N |
-| 94 | `unload_music` | free it | 23 | sound | N |
+| 95 | `set_sound_status` | sound on or off | 5 | sound | H |
+| 91 | `sound_effect` | play an effect | 155 | sound | H |
+| 90 | `load_sound_block` | load a level's effects | 15 | sound | H |
+| 93 | `load_music` | load music | 21 | sound | C |
+| 94 | `unload_music` | free it | 23 | sound | C |
 | 92 | `play_sequence` | play a music sequence | 21 | sound | N |

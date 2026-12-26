@@ -1044,6 +1044,17 @@ and calls: every window buffer, the DAC, the fade and tint tables and the text p
 - **Windows go with their objects** (0x165d0): `release_window`; a slot reloaded with the same class releases its
   windows; `restore_items` and `resume_items` release those of every object below 2000 (code).
 
+### 11.7 Sound effects (2026-12-26): harness (`vm_oracle/sound.py`)
+
+- `load_sound_block(first, last, table)` (0x1a010): `table` is a 0-ended list of resource numbers; `first` chooses one
+  of two groups of slots (0: from slot 0, otherwise from slot 50), in table order.
+- `sound_effect(slot)` (0x1a170): the first of four voices that is not busy plays the slot's resource; with all four
+  busy the request is dropped. `set_sound_status(0)` (0x1a5e0) stops all four and drops later requests.
+- The samples are section 9.3's: the driver is given time constant 0x83, which is 8,000 Hz (code).
+- 200 made-up runs, 1,408 requests (854 start a sound): same voice and resource. The mixer and resource manager are
+  stubs; how long a voice stays busy is the sample's length in the port (the program asks its mixer).
+- Music (`load_music`, `play_sequence`) is not traced.
+
 ## Still open
 
 | Item | Status | Notes |
