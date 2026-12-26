@@ -16,7 +16,7 @@ const BUF_1280 = 0x1000000 - 0x1280;
 
 export const REST = { count: -0x1672, mode: -0x104a, x: -0x1667, y: -0x1666, map: 0xdb9, food: -0x1318, outdoors: -0x3305, redraw: -0x32e1 } as const;
 /** scripted inputs of the harness: walk-test result (OV4+0x57C), yes/no answers (R+0x8A40), per-tick "interrupted" flags (OV4+0x108EC) */
-export interface RestIo { walk: number[]; yn: number[]; ticks: number[] }
+export interface RestIo { walk: number[]; yn: number[]; ticks: number[]; tick?: () => void }
 export interface RestOpts { noFoodGate?: boolean; noInterrupt?: boolean; noSleep?: boolean }
 
 /**
@@ -49,7 +49,8 @@ export function rest(m: Mem, io: RestIo, opts: RestOpts = {}): Call[] {
   if (saved !== 12) {
     for (let t = 0; t < 10; t++) {
       calls.push(['tick', []]);
-      if (io.ticks.length && io.ticks.shift()!) m.w8(g(REST.mode), 1);
+      if (io.tick) io.tick();
+      else if (io.ticks.length && io.ticks.shift()!) m.w8(g(REST.mode), 1);
       calls.push(['redraw', []]);
       if (m.r8(g(REST.mode)) === 1 && !opts.noInterrupt) { m.w8(g(REST.mode), saved); return calls; }
     }

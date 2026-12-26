@@ -7,14 +7,15 @@
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { ImageMem } from '../image-mem.ts';
 import { g, type Mem } from '../rules-mem.ts';
-import { worstCondition, charLevel, savingThrow, CHAR0, CHAR_SIZE, SEED } from '../rules.ts';
+import { worstCondition, charLevel, getStat, maxHp, maxSp, armourClass, savingThrow, CHAR0, CHAR_SIZE, SEED } from '../rules.ts';
 import { timePasses } from '../rules3.ts';
 import { endEffects, objectHere, recoverMonsters, skyMap } from '../loop.ts';
-import { stepTick, thievery, trapDamage } from '../rules4.ts';
+import { rest, stepTick, thievery, trapDamage } from '../rules4.ts';
 import { partySkill } from '../rules6.ts';
-import { crossEdges, loadBlocks, walk, MOVE, W, type BlockHost, type WalkHost } from '../walk.ts';
+import { cellAt, crossEdges, loadBlocks, walk, MOVE, W, type BlockHost, type WalkHost } from '../walk.ts';
 import { composeIndoor, drawList, redrawIndoor, SHEET, type Draw } from '../view.ts';
-import { engaged, FIGHT, fightCommand, monstersAct, startFight, type FightEvent, type FightHost, type SubScreen } from '../fight.ts';
+import { engaged, FIGHT, fightCommand, castOutside, openMember, monstersAct, startFight, type FightEvent, type FightHost, type SubScreen } from '../fight.ts';
+import type { ItemMsg, ItemWait } from '../items.ts';
 import { spellCost } from '../rules2.ts';
 import { dataHunkOf, dataStrings } from './data-hunk.ts';
 import { loadSquareData } from '../events.ts';
@@ -57,6 +58,8 @@ export interface Mm3View {
   /** what a new hit or miss draws once before the loop */
   flash: Draw[][];
   fight: FightView | null; lost: boolean;
+  /** the screen a command is waiting at, in a fight or out of one */
+  screen: { kind: SubScreen['screen']; lines: string[] } | null;
   dark: boolean; party: Member[]; log: string[]; ask: { kind: AskKind; label: string } | null; window: string[];
 }
 
@@ -182,6 +185,8 @@ function fightHost(st: Mm3State, turn: Turn): FightHost {
       else if (e.e === 'struck') turn.say(e.damage ? `${name(e.member)} is hit for ${e.damage}.` : `${name(e.member)} is struck, unharmed.`);
       else if (e.e === 'ran') turn.say(e.got ? `${name(e.member)} gets away.` : `${name(e.member)} cannot get away.`);
       else if (e.e === 'block') turn.say(`${name(e.member)} blocks.`);
+      else if (e.e === 'used') turn.say(`${name(e.member)} uses it: ${spellName(st, e.spell)}.`);
+      else if (e.e === 'item') turn.say(itemMessage(st, e.msg));
       else if (e.e === 'absent') absent(st, turn, e.what);
       else if (e.e === 'shot') turn.say('Something shoots at the party!');
     },
@@ -194,9 +199,11 @@ function absent(st: Mm3State, turn: Turn, what: string) {
   turn.say(`Not in the remake yet: ${what}.`);
 }
 /** what a command code of the program's dispatcher does in a fight here */
-const ABSENT: Record<number, string> = { 3: 'using items', 85: 'using items', 7: 'the information screen', 73: 'the information screen', 8: 'the quick reference', 81: 'the quick reference' };
+const ABSENT: Record<number, string> = { 7: 'the information screen', 73: 'the information screen', 8: 'the quick reference', 81: 'the quick reference' };
 const spellName = (st: Mm3State, spell: number) => st.world.spellNames[String(spell)] ?? 'a spell';
 const experience = (m: ImageMem) => Array.from({ length: m.r8(g(W.count)) }, (_, i) => m.r32(chr(i) + 0x12c));
+/** the code our shell sends for resting out of a fight (the program's key R, which in a fight runs) */
+const REST_KEY = 82;
 class NeedKey extends Error { readonly screen: SubScreen; constructor(screen: SubScreen) { super('a key is wanted'); this.screen = screen; } }
 
 /** one command of a fight, from the start or with the keys its screens have had so far */
@@ -218,13 +225,24 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
   st.window = [];
   // the program redraws while it waits, so the last command's splats are gone by the next key
   if (!sub) for (let i = 0; i < 8 && splashing(m); i++) composeIndoor(m);
-  if (ABSENT[code]) { absent(st, turn, ABSENT[code]!); emit(); return; }
+  const inside = inFight(m);
+  if (inside && ABSENT[code]) { absent(st, turn, ABSENT[code]!); emit(); return; }
   const before = m.bytes.slice(), told = st.told, had = experience(m), keys = sub?.keys ?? [];
   let used = 0;
-  const host: FightHost = { ...fightHost(st, turn), nextKey: screen => { if (used < keys.length) return keys[used++]!; throw new NeedKey(screen); } };
+  const map = m.r8(g(W.map)), at = m.r16(g(W.x));
+  const host: FightHost = {
+    ...fightHost(st, turn),
+    nextKey: screen => { if (used < keys.length) return keys[used++]!; throw new NeedKey(screen); },
+    calls: calls => {
+      // `OV4+0x97E6(n)`: the party is put on another map, which is loaded when the command is done
+      for (const [what, args] of calls) if (what === 'ov4_97e6') m.w8(g(W.map), args[0]!);
+    },
+  };
   let over = false;
   try {
-    over = fightCommand(m, code, host) === 'over';
+    if (inside) over = fightCommand(m, code, host) === 'over';
+    else if (code === FIGHT.cast || code === 67) castOutside(m, host);
+    else if (code >= 201 && code - 201 < m.r8(g(W.count))) openMember(m, host, code - 201);
   } catch (e) {
     if (!(e instanceof NeedKey)) throw e;
     // what was said stays said; the memory goes back and the command is played again with the next key
@@ -241,6 +259,11 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
   if (gained.length) turn.say(`Experience: ${gained.map(([i, x]) => `${member(m, i).name} ${x}`).join(', ')}.`);
   if (over) ending(st, turn);
   emit();
+  if (inside) return;
+  const now = m.r8(g(W.map));
+  if (now !== map) { m.w8(g(W.outdoors), isOutdoor(now) ? 1 : 0); enterMap(st, now, map); }
+  if (now !== map || m.r16(g(W.x)) !== at) command(st, null, [], out);
+  else redrawIndoor(m);
 }
 
 /** the screen a command is waiting at, in our own words */
@@ -256,10 +279,61 @@ function subLines(st: Mm3State, s: SubScreen): string[] {
     if (!s.spells.length) return ['No spells to choose from.', 'Esc leave'];
     return [...s.spells.slice(s.page, s.page + 10).map((spell, i) => `${(i + 1) % 10}${s.page + i === s.chosen ? '>' : ' '}${spellName(st, spell)} (${cost(s.member, spell)})`), 'digit choose, up/down, Enter take, Esc'];
   }
+  if (s.screen === 'items') return itemLines(st, s.wait);
+  if (s.screen === 'page') return pageLines(st, s.member);
+  if (s.screen === 'number') return ['Type a number, then Enter.', 'Esc to give up'];
   if (s.screen === 'member') return ['On whom? 1-8, Esc to give up'];
   if (s.screen === 'element') return ['Which element?', 'F fire  E electricity  C cold  A acid', 'Esc to give up'];
   if (s.screen === 'quick') return [`${member(m, s.member).name}'s quick action: ${action(s.member)}`, 'N next   1-8 another   Esc done'];
-  return ['Press Enter.'];
+  return [st.log[st.log.length - 1] ?? '', 'Press Enter.'];
+}
+
+const WORN = ['', 'held', 'worn', 'worn', 'worn', 'worn', 'worn', 'ring', 'medal', 'worn', 'worn', 'worn', 'worn', 'held'];
+const COMMANDS = ['wear', 'take off', 'use', 'throw away'];
+const itemName = (st: Mm3State, id: number) => st.world.itemNames[String(id)] ?? `item ${id}`;
+/** the item screen in our own layout */
+function itemLines(st: Mm3State, w: ItemWait): string[] {
+  const { m } = st, c = chr(w.member), who = member(m, w.member).name;
+  if (w.want === 'message') return [st.log[st.log.length - 1] ?? '', 'Press Enter.'];
+  if (w.want === 'confirm') return [`Throw away ${itemName(st, m.r8(c + 0xdc + w.slot))}?`, 'Y or N'];
+  const rows = Array.from({ length: 9 }, (_, i) => {
+    const slot = w.page + i, id = m.r8(c + 0xdc + slot);
+    if (!id) return null;
+    const flags = m.r8(c + 0x90 + slot), state = [WORN[m.r8(c + 0x7d + slot)], flags & 0x80 ? 'broken' : '', flags & 0x40 ? 'cursed' : ''].filter(Boolean).join(', ');
+    return `${i + 1}${w.want === 'command' && w.selected === slot ? '>' : ' '}${itemName(st, id)}${state ? ` (${state})` : ''}`;
+  }).filter((r): r is string => r !== null);
+  return [`${who}'s things${w.page ? ', page 2' : ''}:`, ...(rows.length ? rows : ['nothing']),
+    w.want === 'row' ? `Which to ${COMMANDS[w.command]}? 1-9, Esc` : 'E wear R off U use D drop', w.want === 'row' ? '' : 'F1-F8 give/who  Esc'];
+}
+
+/** a member's page in our own layout; the numbers come from the program's verified routines */
+function pageLines(st: Mm3State, i: number): string[] {
+  const { m } = st, c = chr(i), who = member(m, i), stat = (k: number) => getStat(m, c, k, 0);
+  return [`${who.name}  level ${who.level}${who.condition ? `  ${who.condition}` : ''}`,
+    `HP ${who.hp}/${maxHp(m, c)}   SP ${who.sp}/${maxSp(m, c)}`,
+    `AC ${armourClass(m, c, 0)}   XP ${m.r32(c + 0x12c)}`,
+    `Mgt ${stat(0)}  Int ${stat(1)}  Per ${stat(2)}`, `End ${stat(3)}  Spd ${stat(4)}  Acy ${stat(5)}`, `Lck ${stat(6)}`,
+    `Party: gold ${m.r32(g(-0x1308))} gems ${m.r32(g(-0x1304))} food ${m.r16(g(-0x1318))}`,
+    'I items   1-8 another   Esc'];
+}
+
+function itemMessage(st: Mm3State, msg: ItemMsg): string {
+  switch (msg.what) {
+    case 'worn': return 'One like it is worn already.';
+    case 'class': return `This class cannot use the ${itemName(st, msg.item)}.`;
+    case 'conflict': return `Take off the ${itemName(st, msg.other)} first.`;
+    case 'ringsFull': return 'No more rings can be worn.';
+    case 'medalsFull': return 'No more medals can be worn.';
+    case 'cannotEquip': return `The ${itemName(st, msg.item)} cannot be worn.`;
+    case 'cursed': return 'It is cursed and will not come off.';
+    case 'full': return `${member(st.m, msg.member).name} can carry no more.`;
+    case 'notHere': return 'Nothing can be used here.';
+    case 'condition': return 'In that state nothing can be used.';
+    case 'fromPage': return 'In a fight, use it with U.';
+    case 'noPower': return 'It has no power to use.';
+    case 'cannotUse': return 'It cannot be used now.';
+    case 'necessary': return `The ${itemName(st, msg.item)} cannot be thrown away.`;
+  }
 }
 
 /** whether a monster stands on the party's square */
@@ -379,6 +453,38 @@ function command(st: Mm3State, code: number | null, answers: (number | string)[]
 }
 
 /** minutes go by, with what the clock's routine leaves to its callers */
+/** rest (`R+0xFEA6`, verified); the ten ticks run the monsters here, and one reaching the party breaks the rest off (ours) */
+function restParty(st: Mm3State, out: Mm3Event[]) {
+  const { m } = st;
+  const turn: Turn = {
+    say: text => { out.push({ type: 'message', text }); st.log = [...st.log, text].slice(-LOG); },
+    ask: () => { throw new Error('no question while resting'); },
+    sound: n => out.push({ type: 'sound', n }),
+  };
+  revision.set(st, (revision.get(st) ?? 0) + 1);
+  st.window = [];
+  const food = m.r16(g(-0x1318));
+  let broken = false;
+  const calls = rest(m, {
+    walk: [cellAt(m, m.r8(g(W.x)), m.r8(g(W.y)), 4)], yn: [], ticks: [],
+    tick: () => {
+      for (const [what, args] of stepTick(m)) {
+        if (what === 'monsterview') monstersAct(m, fightHost(st, turn));
+        if (what === 'timepass') passTime(st, args[0] as number, turn);
+      }
+      if (engaged(m)) { m.w8(g(-0x104a), 1); broken = true; }
+    },
+  });
+  for (const [what, args] of calls) {
+    if (what === 'timepass') passTime(st, args[0] as number, turn);
+    else if (what === 'b64a') endEffects(m, args[0] as number);
+  }
+  if (calls.some(([what]) => what === 'sprintf')) turn.say(`The party rests and eats ${food - m.r16(g(-0x1318))} food.`);
+  else if (broken) turn.say('The rest is broken off!');
+  else turn.say('This is no place to rest, or too dangerous to try.');
+  arrive(st, turn);
+}
+
 function passTime(st: Mm3State, minutes: number, turn: Turn) {
   const { m } = st;
   const night = skyMap(m);
@@ -488,7 +594,7 @@ export function viewOf(st: Mm3State): Mm3View {
   return {
     map, x: m.r8(g(W.x)), y: m.r8(g(W.y)), facing: m.r8(g(W.facing)), outdoor, series: world.series(map),
     night: !(minutes >= 0x12c && minutes < 0x4ec), minutes, day: m.r8(g(-0x1327)), year: m.r16(g(-0x1326)),
-    draws: outdoor ? [] : drawList(m), frames: drawn.frames, flash: drawn.flash, fight: fightView(st), lost: lost(m),
+    draws: outdoor ? [] : drawList(m), frames: drawn.frames, flash: drawn.flash, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, lost: lost(m),
     pictures: st.pictures, dark: m.r8(g(0x21fb)) !== 0,
     party: Array.from({ length: m.r8(g(W.count)) }, (_, i) => member(m, i)),
     log: st.log, ask: st.ask && { kind: st.ask.kind, label: st.ask.label }, window: st.ask ? st.ask.window : st.window,
@@ -512,9 +618,13 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'fight: attack, block, run, target, turn, round order, the monsters\' turns', grade: 'harness', note: 'whole made-up fights; screen and sound are our own' },
   { area: 'after a fight: the hand-out of finds', grade: 'harness', note: 'the screen for full packs is not ported' },
   { area: 'fight: casting, the spell list, the quick action', grade: 'harness', note: 'rules and keys; screens are our own' },
-  { area: 'fight: items, information screens, casting outside a fight', grade: 'open' },
+  { area: 'items: the item screen, wear, give, throw away, use in and out of a fight', grade: 'harness', note: 'screens are our own; modes for shops, recharge, copy and enchant not wired' },
+  { area: 'a member\'s page', grade: 'harness', note: 'its keys; the layout and values shown are ours' },
+  { area: 'casting outside a fight', grade: 'code', note: 'the spell handlers are verified' },
+  { area: 'rest', grade: 'harness', note: 'what the monsters do during it is our wiring' },
+  { area: 'fight: information screens, the quick reference', grade: 'open' },
   { area: 'monsters\' shots and their volley', grade: 'code', note: 'routines harnessed on their own; missiles are not drawn' },
-  { area: 'camp, rest, items, spells', grade: 'open', note: 'rules ported, not wired' },
+  { area: 'spells that open a list or the item overlay (six)', grade: 'open' },
   { area: 'character creation, the inn, the game\'s own screen frame and menus', grade: 'open' },
   { area: 'sound and music', grade: 'open' },
   { area: 'copy protection', grade: 'open', note: 'not run' },
@@ -553,7 +663,12 @@ export function makeMm3Engine(json: WorldJson | null): Engine<Mm3World, Mm3State
           } else if (cmd.kind === 'fight') fight(st, cmd.code, out);
           else if (cmd.kind === 'move' && (cmd.code === FIGHT.left || cmd.code === FIGHT.right)) fight(st, cmd.code, out);
           else if (cmd.kind === 'pick' && cmd.who >= 0 && cmd.who < 3) fight(st, 49 + cmd.who, out);
-        } else if (cmd.kind === 'move' && (Object.values(MOVE) as number[]).includes(cmd.code)) command(st, cmd.code, [], out);
+        } else if (st.sub) {
+          if (cmd.kind === 'fight') { const sub = st.sub; fight(st, sub.code, out, { ...sub, keys: [...sub.keys, cmd.code] }); }
+        } else if (cmd.kind === 'fight' && cmd.code === REST_KEY) restParty(st, out);
+        else if (cmd.kind === 'fight') fight(st, cmd.code, out);
+        else if (cmd.kind === 'pick' && cmd.who >= 0) fight(st, 201 + cmd.who, out);
+        else if (cmd.kind === 'move' && (Object.values(MOVE) as number[]).includes(cmd.code)) command(st, cmd.code, [], out);
       }
       return out;
     },

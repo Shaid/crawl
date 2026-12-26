@@ -121,6 +121,39 @@ describe.skipIf(!present)('mm3 shell engine', () => {
     expect(engine.view(copy).fight!.screen).toBeNull();
   });
 
+  it('opens a member page and the item screen, wears an item, and keeps it over a save', () => {
+    const st = engine.newGame(world() as never, 5), m = st.m, c = g(-0xc78);
+    // a made-up first item: number 1 is held in the hand, and any class of this test may use it
+    for (const [p, v] of [[0x7d, 0], [0x90, 0], [0xa3, 0], [0xb6, 0], [0xc9, 0], [0xdc, 1], [0xef, 0]] as const) m.w8(c + p, v);
+    m.w8(c + 0x13, 0);
+    for (let i = 1; i < 18; i++) if (m.r8(c + 0x7d + i) === 1 || m.r8(c + 0x7d + i) === 13) m.w8(c + 0x7d + i, 0);
+    engine.step(st, [{ kind: 'fight', code: 201 }]);
+    expect(engine.view(st).screen?.kind).toBe('page');
+    sends(st, [73]);
+    expect(engine.view(st).screen?.kind).toBe('items');
+    const copy = engine.restore(world() as never, engine.save(st)) as Mm3State;
+    for (const s of [st, copy]) sends(s, [49, 69, 27, 27]);
+    expect(engine.view(st).screen).toBeNull();
+    expect(m.r8(c + 0x7d)).toBe(1);
+    expect(copy.m.r8(c + 0x7d)).toBe(1);
+  });
+  it('casts out of a fight from the casting screen', () => {
+    const st = engine.newGame(world() as never, 5);
+    sends(st, [67]);
+    expect(engine.view(st).screen?.kind).toBe('spell');
+    sends(st, [78]);
+    expect(engine.view(st).screen?.kind).toBe('book');
+    sends(st, [49, 13, 67, 201, 70, 13, 27]);
+    expect(engine.view(st).screen).toBeNull();
+  });
+  it('rests: the party eats and its points come back', () => {
+    const st = engine.newGame(world() as never, 5), c = g(-0xc78);
+    st.m.w16(c + 0x126, 1);
+    const food = st.m.r16(g(-0x1318));
+    sends(st, [82]);
+    expect(engine.view(st).party[0]!.hp).toBeGreaterThan(1);
+    expect(st.m.r16(g(-0x1318))).toBeLessThan(food);
+  });
   it('lets the party run', () => {
     const st = brawl(5000);
     st.m.w8(g(-0xde) + 0x307, 101);                       // a made-up certain escape

@@ -63,25 +63,35 @@ the remake's. `over(state)` reports a lost game. Fights save and load.
 Game-rules section 29. C opens the casting screen (N the spell list), O sets the quick action, found items and the
 purse are handed out, experience is told. The screens are the remake's; a command waiting at one is saved.
 
+## Round 9 (2026-12-27): packs, items, casting and rest
+
+Game-rules sections 30 and 31. Out of a fight: C casts, R rests, 1-8 or F1-F8 open a member's page, I its items.
+In a fight U uses an item. Browser-checked: give, take off, wear, save and reload, casting screen, rest, U in a won
+fight. No item drop was met in play from a new game, so a find arriving in a pack was not seen in the browser.
+
 ## What is still missing from fights
 
 | Piece | State |
 |---|---|
 | Round loop, order, blows, block, run, target, turn, end of fight | harness as a whole, wired |
 | Casting screen, spell list, pickers, quick cast and its chooser | harness as a whole, wired |
-| Spells 4, 24, 37, 55, 57, 66 | not carried out; say so, no cost |
+| Spells 4, 24, 37, 55, 57, 66 | not carried out; say so, no cost (4, 55, 57, 66 need item-screen modes 4-6) |
 | Hand-out of finds | harness, wired; the screen for full packs not ported; the program's two other callers not read |
 | Monsters' shots and the volley | wired; missiles are not drawn |
-| Items (U), information screens (I, Q), member view and equipping | not ported |
-| Casting outside a fight | not ported (the screen picks its caster differently and world spells move maps) |
-| Sound, the program's own panel, spell pictures, messages and death screen | not ported |
+| Items (U) | harness as a whole, wired; item power 76 not ported |
+| Item screen, wear / take off / give / throw away | harness (modes 0 and 7), wired; full-pack case (mode 8) not wired |
+| Member page | keys harness; layout is the remake's (numbers from verified routines, the page's own sums not compared); Q, E, stat boxes missing |
+| Information screens (I, Q) | not ported |
+| Casting outside a fight | screen by code, handlers verified; travel spells use the map change; not compared as a whole |
+| Rest | rules harness; the ten ticks' wiring is ours |
+| Sound, the program's own panel, spell pictures, messages and death screen | not ported; the key waits after a failed spell and after each find are skipped |
 | Fights out of doors | not ported (no outdoor view or movement) |
 
 ## Missing, in the order of rounds
 
-3. **Items in fights and the member page** with equipping; casting outside a fight.
+3. **Left of round 9:** spells 4, 24, 37, 55, 57, 66; item-screen modes 4-6 and 8; quick reference and exchange.
 4. **The rest of the view**: the outdoor composer `OV4+0x5068`, the game's screen frame and party strip.
-5. **Services**: inn, training, temple, shops, bank, camp/rest.
+5. **Services**: inn, training, temple, shops, bank.
 6. **Creation** and the roster; **sound and music** (`.mx` format is open).
 
 ## Risks

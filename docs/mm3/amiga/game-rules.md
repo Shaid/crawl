@@ -480,5 +480,48 @@ in practice 1 once another monster has been struck (a disintegrate that became p
   `OV7+0x0F1C` (not ported: the remake leaves the finds). If in that case no slot anywhere could be emptied, the
   program fills every member's 16 condition bytes with 1. Then gold and gems join the purse.
 
+(Correction 2026-12-27: the item screen is now ported for modes 0 and 7, section 30; the full-pack case of the
+hand-out, which opens it in mode 8, is still not wired.)
+
 Not compared, and not carried out by the port: spells 24 and 37 (their lists) and 4, 55, 57, 66 (the item overlay);
 a fight that reaches one gives no verdict, and the remake says so and takes no cost.
+
+## 30. The item screen and using items (2026-12-27)
+
+**Item screen `OV7+0x0F1C(member, mode)`, command `OV7+0x3FE2`** (harness: 2,500 made-up runs with scripted keys,
+500 committed; `rules_oracle/rules13.py`, `tools/mm3/items.ts`). Mode 0 is the member page's screen, mode 7 the
+fight's use command (mode 0 with the member keys off).
+
+- Keys: `E` wear, `R` take off, `U` use, `D` throw away (buttons 0-3); digits 1-9 or a row choose a slot, again
+  lets it go, an empty row does nothing; key 4 leaves as Esc does; 242 / 243 change page; 201-208 show another member, or give the chosen
+  item to that party record (not a cursed one; the receiver's slot 17 must be empty); Esc leaves.
+- **Wear** (`+0x289C`): refused if a like item (all five property bytes) is worn; places by item number; the class
+  rule `+0x087A` (`A4-0x26EE[item] & A4-0x3C92[class-2]`, classes 0 and 1 free) is asked only up to item 0x2A;
+  medals stop at 10, rings at 4; numbers above 0x47 cannot be worn.
+- **Throw away:** not the 16 needed items or a cursed one; `R+0x8A40` takes Y / button 0 or N / Esc / button 1 and
+  ignores every other key.
+- **Use:** not on map 0, not in conditions 8 or 11-15 (9 and 10 may), not from the member page during a fight
+  (`A4-0x33A5`). The item must be worn, or be 0x46-0x48, 0x63 or 0x64; not broken or cursed; it needs a power byte
+  (`+0xEF`) unless 0x48, 0x63, 0x64. One charge is taken; an item at 0 is removed and the pack closed up **before**
+  the power is read, so the last charge casts the power of whatever slid into the slot (read from the program).
+- **Item power `OV7+0x0000`:** powers 1-75 call cast-spell handlers in an order of their own (table `+0x316`,
+  the same order as bytes at `A4-0x3CE0`, read from the user's executable: `itemPowerSpell` in `rules3.ts`); barred spells are refused in a fight as the cast command refuses them; 76 is a
+  handler of its own (`OV8+0x2518`, not ported); 77 sets `A4-0x339E`, acted on when the member page closes (code).
+- In a fight the turn is spent only when an item was used. Whole fights with scripted item use are part of the
+  comparison of section 28: 1,500 made-up fights, 1,410 equal, 90 with no verdict (a spell or item power that is not
+  ported, or an aim past the data segment), 0 differ.
+- Two messages wait for a key that the port does not ask for: `OV8+0x0000` (a spell failed) and those of the
+  hand-out. The comparison answers them outside the script; the remake logs them and goes on.
+- The item screen's own messages (`R+0xBEF6`, mode `0xFF` while waiting) are compared key by key.
+
+## 31. Out of a fight (2026-12-27)
+
+- **Casting screen `OV8+0x252E(0)`** (code; the handlers and the fight's screen are harness): the caster is the last
+  one chosen (`A4-0x33A4`), else the last member with a spell book; 201-208 changes member; a spell cast closes it.
+  `OV4+0x97E6(n)`, asked by the travel spells, puts the party on map n (`tools/mm3/remake/engine.ts`).
+- **Member page `OV7+0x0A96` keys** (harness: 300 made-up scripts with the item screen stood in for): `I` (or button
+  20) opens the item screen for the member shown, in the game's own mode with `A4-0x33A5` set in a fight; 201-208
+  another member (by the order list in a fight); the member the item screen ends on is the one the next `I` opens;
+  an item used closes the page; Esc leaves. Keys 0-19 open a stat box. The stat boxes, quick reference (`Q`) and exchanging places (`E`) are not ported.
+- **Rest** `R+0xFEA6` is the section 18.1 port; the remake runs the monsters in its ten ticks and breaks the rest off
+  when one reaches the party (the engine's own wiring, not compared).

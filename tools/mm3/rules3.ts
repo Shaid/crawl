@@ -15,8 +15,8 @@ const chr = (i: number) => g(CHAR0) + i * CHAR_SIZE;
 
 /** scripted inputs of the harness: key presses (R+0x6F46), number-entry results (R+0xB6AA), walkability answers (OV4+0x3DA) */
 /** `next` asks for a key when the list `keys` is not used */
-export interface CastIo { keys: number[]; nums: number[]; walk: number[]; next?: () => number }
-export interface CastOpts { noHeal?: boolean; noRefund?: boolean; areaPlusOne?: boolean; noCombatRefusal?: boolean; engine?: (anim: number) => void; redraw?: () => void; refused?: () => void }
+export interface CastIo { keys: number[]; nums: number[]; walk: number[]; next?: () => number; number?: () => number; walkAt?: (x: number, y: number, mask: number) => number }
+export interface CastOpts { noHeal?: boolean; noRefund?: boolean; areaPlusOne?: boolean; noCombatRefusal?: boolean; engine?: (anim: number) => void; redraw?: () => void; refused?: () => void; caster?: number }
 
 // ---- A4 globals used by the handlers ----
 export const S = {
@@ -211,7 +211,7 @@ const decEndurance = (m: Mem, ch: number) => { m.w8(ch + 0x1a, m.r8(ch + 0x1a) -
 const dirStep = (c: Ctx, f: number, n: number) => ({
   dx: s8(c.m.r8(g(-0x25e4) + f * 0x2e + n)), dy: s8(c.m.r8(g(-0x252c) + f * 0x2e + n)),
 });
-const walk = (c: Ctx, x: number, y: number, w: number): number => { c.calls.push(['walk', [u16(x), u16(y), u16(w)]]); return c.io.walk.length ? c.io.walk.shift()! : 0; };
+const walk = (c: Ctx, x: number, y: number, w: number): number => { c.calls.push(['walk', [u16(x), u16(y), u16(w)]]); return c.io.walkAt ? c.io.walkAt(x, y, w) : c.io.walk.length ? c.io.walk.shift()! : 0; };
 
 addHandlers({
   4: viaItemOverlay(3, 0x14),
@@ -322,7 +322,7 @@ addHandlers({
     if (!mapFlag(c, 0x318)) return;
     const prev = m.r8(g(S.mode)); m.w8(g(S.mode), 0xff);
     let n: number;
-    for (;;) { c.calls.push(['number', [1, 0xa0]]); n = s16(c.io.nums.length ? c.io.nums.shift()! : 0); if (n <= 5) break; }
+    for (;;) { c.calls.push(['number', [1, 0xa0]]); n = s16(c.io.number ? c.io.number() : c.io.nums.length ? c.io.nums.shift()! : 0); if (n <= 5) break; }
     m.w8(g(S.mode), prev);
     if (n === 0) return;
     c.cue(0x33); c.calls.push(['ov4_97e6', [u16(n)]]); c.calls.push(['ov4_60', []]);
@@ -384,7 +384,7 @@ addHandlers({
     if (!mapFlag(c, 0x314)) return;
     const prev = m.r8(g(S.mode)); m.w8(g(S.mode), 0xff);
     c.calls.push(['number', [1, 0xc8]]);
-    const n = s16(c.io.nums.length ? c.io.nums.shift()! : 0);
+    const n = s16(c.io.number ? c.io.number() : c.io.nums.length ? c.io.nums.shift()! : 0);
     m.w8(g(S.mode), prev);
     if (n === 0) return;
     const f = m.r8(g(-0x1668));
@@ -454,7 +454,7 @@ export function castCommand(m: Mem, io: CastIo, o: CastOpts = {}): { ret: number
   const prev = m.r8(g(S.mode));
   m.w8(g(S.mode), 3);
   const sv = m.r8(g(S.saved32e0)); m.w8(g(S.saved32e0), 0);
-  const ch = chr(m.r8(g(S.order) + s8(m.r8(g(S.actor)))));
+  const ch = o.caster ?? chr(m.r8(g(S.order) + s8(m.r8(g(S.actor)))));
   const spell = m.r8(ch + 0x7b);
   let ret = 0;
   if (castPay(m, ch, spell) === 0) {
@@ -470,6 +470,24 @@ export function castCommand(m: Mem, io: CastIo, o: CastOpts = {}): { ret: number
   m.w8(g(S.mode), prev);
   m.w8(g(S.saved32e0), sv);
   return { ret, calls: c.calls };
+}
+
+
+/** the spell an item's power number casts (`OV7+0x0000`): powers 1..75 in the user's own table at `A4-0x3CE0`, in the jump table's order; 76 is a handler of its own (`OV8+0x2518`), 77 only raises `A4-0x339E` */
+export const itemPowerSpell = (m: Mem, power: number): number => (power >= 1 && power <= 75 ? m.r8(g(-0x3ce0) + power - 1) : -1);
+/** `OV7+0x0000(power)` with the user already in `A4+0x3270`: the spell's own handler runs, nothing is paid. In a fight a barred spell goes the cast command's way (`OV8+0x3BC`). */
+export function itemSpell(m: Mem, io: CastIo, power: number, o: CastOpts = {}): { calls: Call[]; unported: boolean } {
+  const c = new Ctx(m, io, o);
+  if (power === 0x4d) { m.w8(g(-0x339e), 1); return { calls: c.calls, unported: false }; }
+  const spell = itemPowerSpell(m, power);
+  if (power === 0 || power > 0x4d) return { calls: c.calls, unported: false };
+  if (spell < 0) return { calls: c.calls, unported: true };
+  // `OV8+0x3BC`: the message only; nothing was paid and nothing is given back
+  if (m.r8(g(S.mode)) === 2 && NO_COMBAT.has(spell) && !o.noCombatRefusal) { o.refused?.(); return { calls: c.calls, unported: false }; }
+  const h = HANDLERS[spell];
+  if (!h) return { calls: c.calls, unported: true };
+  h(c, spell);
+  return { calls: c.calls, unported: false };
 }
 
 

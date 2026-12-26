@@ -16,6 +16,7 @@ from emu import load_exe
 
 KEYS = (2, 2, 2, 65, 0, 70, 5, 66, 4, 82, 49, 50, 51, 10, 11, 12, 240, 241)
 CASTERS = (1, 2, 3, 4, 8, 9)
+USE = (49, 50, 51, 52, 85, 85, 85, 69, 82, 68, 2, 89, 27, 201, 0xc9, 0xca, 1, 0)
 # spells the port does not carry out (fight.ts UNPORTED_SPELLS)
 SPELLS = [n for n in range(77) if n not in (4, 24, 37, 55, 57, 66)] + [0xff, 3, 5, 10, 46, 49, 63, 64, 68, 75]
 
@@ -37,6 +38,13 @@ def script(rnd):
             out.append(rnd.choice((6, 79)))
             out += [rnd.choice((1, 78, 0xc9, 0xca, 1)) for _ in range(rnd.randrange(0, 3))]
             out.append(rnd.choice((13, 27)))
+        elif r < .55:
+            # the use command and the item screen: a row, a command, then on to Esc or whatever the item's spell asks
+            out.append(rnd.choice((3, 85)))
+            if rnd.random() < .5: out += [rnd.choice((49, 49, 50, 51)), 85]
+            else: out += [85, rnd.choice((49, 49, 50, 51))]
+            out += [rnd.choice(USE) for _ in range(rnd.randrange(0, 3))]
+            out.append(rnd.choice((27, 27, 0, 0xc9)))
         else: out.append(rnd.choice(KEYS))
     return out
 MON = (-0x5628, -0x5c34, -0x5fb8, -0x5f5e, -0x5d42, -0x5c8e, -0x56ee)
@@ -98,7 +106,10 @@ def setup_for(rnd):
             a = CH + 0x130 * k
             cnt = 18 if full else rnd.randrange(0, 6)
             for i in range(18):
-                e.w8(a + 0x7d + i, 0); e.w8(a + 0x90 + i, rnd.choice((0, 0, 0x40))); e.w8(a + 0xdc + i, rnd.randrange(1, 70) if i < cnt else 0)
+                held = i < cnt and i < 4 and rnd.random() < .7
+                e.w8(a + 0x7d + i, 1 if held else 0); e.w8(a + 0x90 + i, rnd.choice((1, 2, 5)) if held else rnd.choice((0, 0, 0x40)))
+                e.w8(a + 0xdc + i, rnd.randrange(1, 70) if i < cnt else 0); e.w8(a + 0xef + i, rnd.randrange(1, 76) if held else 0)
+                for base in (0xa3, 0xb6, 0xc9): e.w8(a + base + i, 0)
             e.w8(a + 0xee, 0)
         for d in (0x709c, 0x70a0): e.w32(g(d), 0)
         e.w32(g(-0x1308), rnd.randrange(100000)); e.w32(g(-0x1304), rnd.randrange(1000))
@@ -115,30 +126,36 @@ def part(d):
 
 def build():
     e = Emu()
-    for n, a in UI_QUIET.items(): quiet(e, a, n)
+    for n, a in UI_QUIET.items():
+        if n != 'bef6': quiet(e, a, n)   # the message of the item screen waits for its key
     quiet(e, R(0x971C), 'cue'); quiet(e, R(0xC5FA), 'volley')
     for d, n in ((-0x7fe6, 'text'), (-0x7cc2, 'msg'), (-0x7ef6, 'f794c'), (-0x7b4e, 'b8fc'), (-0x7b56, 'b8c8')):
         quiet(e, jt(e, d), n)
     quiet(e, R(0x1231A), 'panel'); quiet(e, OV4(0x10386), 'time')
-    # sounds, resources, the screens of the casting and the hand-out; OV7+0xF1C is the item screen, not ported
-    for d, n in ((-0x7eea, 'f7abc'), (-0x7ff8, 'mouse'), (-0x7df4, 'be2a'), (-0x7ff2, 'e2'), (-0x7de8, 'msg2'), (-0x79e6, 'number'), (-0x7c56, 'strcpy')):
+    # sounds, resources, the screens of the casting, the hand-out and the item screen
+    for d, n in ((-0x7eea, 'f7abc'), (-0x7ff8, 'mouse'), (-0x7df4, 'be2a'), (-0x7ff2, 'e2'), (-0x79e6, 'number'), (-0x7c56, 'strcpy'),
+                 (-0x7e54, 'music'), (-0x7eb4, 'music2'), (-0x7de2, 'bf7e'), (-0x7e30, 'quickref'), (-0x7e3c, 'res'), (-0x7e7e, 'res2'), (-0x7f32, 'snd')):
         a = e.g(d)
         # never twice on one address: a second stub would pop the return twice
         if e.r16(a) == 0x4ef9 and e.r32(a + 2) not in UI_QUIET.values(): quiet(e, e.r32(a + 2), n)
-    quiet(e, e.ov(7, 0xF1C), 'items'); quiet(e, e.ov(7, 0xA96), 'member')
+    quiet(e, e.ov(7, 0x5CC), 'name'); quiet(e, e.ov(7, 0x55D4), 'worncol'); quiet(e, e.ov(7, 0xA96), 'member')
     e.stub(R(0x5EB2), 'load', ret=0x1234, nargs=0, quiet=True)
     seen = jt(e, -0x7bae)
     def redraw(uc, a, size, ud): uc.reg_write(UC_M68K_REG_PC, seen)
     e.uc.hook_add(UC_HOOK_CODE, redraw, begin=OV4(0), end=OV4(0))
-    e.keys = []; e.done = []; e.at = []
+    e.keys = []; e.done = []; e.at = []; e.said = 0
+    def said(uc, a, size, ud): e.said = e.r32(uc.reg_read(UC_M68K_REG_A7))
+    e.uc.hook_add(UC_HOOK_CODE, said, begin=R(0xBEF6), end=R(0xBEF6))
     def where(a):
         for name, lo, hi in (('book', e.ov(4, 0xF5B6), e.ov(4, 0xFCA0)), ('spell', e.ov(8, 0x252E), e.ov(8, 0x2D7E)), ('element', e.ov(8, 0x18C), e.ov(8, 0x2E4)),
-                             ('member', e.ov(8, 0x2E4), e.ov(8, 0x400)), ('quick', R(0x1235C), R(0x124A4)), ('command', R(0x11502), R(0x11A8C))):
+                             ('member', e.ov(8, 0x2E4), e.ov(8, 0x400)), ('items', e.ov(7, 0xF1C), e.ov(7, 0x55D4)), ('quick', R(0x1235C), R(0x124A4)), ('command', R(0x11502), R(0x11A8C))):
             if lo <= a < hi: return name
         return hex(a)
     def key(e2, sp):
         # the hand-out's last wait for a key takes none of the script's
-        if e2.r32(e2.uc.reg_read(UC_M68K_REG_A7)) == OV4(0x1419C): return 32
+        # the finds' messages and `OV8+0x0000` (a spell failed) wait for a key that the port does not ask for: not the script's
+        at = e2.r32(e2.uc.reg_read(UC_M68K_REG_A7))
+        if at == OV4(0x1419C) or (R(0xBEF6) <= at < R(0xBF76) and (OV4(0x13E14) <= e2.said < OV4(0x14348) or e2.said == e2.ov(8, 0xC))): return 32
         if not e2.keys:
             e2.stop_pc = 1; e2.uc.emu_stop(); return 0
         e2.done.append(e2.keys.pop(0))

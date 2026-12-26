@@ -72,3 +72,11 @@ done
 .venv/bin/python rules12.py generated/fight.json --n 1500 --full
 .venv/bin/python rules12.py subset generated/fight.json vectors/fight.json.gz --n 170
 .venv/bin/python rules12.py handout vectors/handout.json.gz --n 300
+.venv/bin/python rules13.py generated/items.json --n 2500 --full
+python3 - <<'PY'
+import gzip, json
+src = json.load(open('generated/items.json'))
+rows = [{k: x for k, x in v.items() if k != 'full'} for v in src[::max(1, len(src) // 500)][:500]]
+with gzip.GzipFile('vectors/items.json.gz', 'w', mtime=0) as f: f.write(json.dumps(rows, separators=(',', ':')).encode())
+PY
+.venv/bin/python rules13.py vectors/member.json.gz --n 300 --pages

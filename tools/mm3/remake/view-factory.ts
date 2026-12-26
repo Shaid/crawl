@@ -4,6 +4,14 @@ function screenKey(kind: string, code: string): number | null {
   const digit = /^(?:Digit|Numpad)(\d)$/.exec(code)?.[1];
   const enter = code === 'Enter' || code === 'NumpadEnter';
   if (code === 'Escape') return 27;
+  const member = /^F([1-8])$/.exec(code)?.[1];
+  if (kind === 'items') {
+    // Y and N answer the throw-away question; digits pick a row, F1-F8 a member
+    const keys: Record<string, number> = { KeyE: 69, KeyR: 82, KeyU: 85, KeyD: 68, KeyY: 89, KeyN: 78, PageUp: 242, PageDown: 243, Space: 13 };
+    return member ? 200 + Number(member) : digit && digit !== '0' ? 48 + Number(digit) : enter ? 13 : keys[code] ?? null;
+  }
+  if (kind === 'page') return member ? 200 + Number(member) : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : code === 'KeyI' ? 73 : null;
+  if (kind === 'number') return digit !== undefined ? 48 + Number(digit) : enter ? 13 : null;
   if (kind === 'message') return enter || code === 'Space' ? 13 : null;
   if (kind === 'spell') return code === 'KeyC' ? 67 : code === 'KeyN' ? 78 : null;
   if (kind === 'book') return digit !== undefined ? 48 + Number(digit) : enter ? 13 : code === 'ArrowUp' ? 0 : code === 'ArrowDown' ? 1 : code === 'PageUp' ? 222 : code === 'PageDown' ? 223 : null;
@@ -32,7 +40,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (e.ctrl || e.alt || e.meta) return false;
       // in a fight the letters are commands, not steps
       // a command's screen takes every key, so none of them walks or turns
-      if (fighting && !asked && screenOpen) {
+      if (!asked && screenOpen) {
         const code = screenKey(screenOpen, e.code);
         if (e.type === 'down' && code !== null) ctx.command({ kind: 'fight', code });
         return true;
@@ -40,6 +48,14 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (fighting && !asked && e.code in FIGHT_KEYS) {
         if (e.type === 'down') ctx.command({ kind: 'fight', code: FIGHT_KEYS[e.code]! });
         return true;
+      }
+      // out of a fight: C casts, F1-F8 or 1-8 open a member's page
+      if (!fighting && !asked) {
+        const n = /^(?:F|Digit)([1-8])$/.exec(e.code)?.[1];
+        if (e.code === 'KeyC' || e.code === 'KeyR' || n) {
+          if (e.type === 'down') ctx.command({ kind: 'fight', code: n ? 200 + Number(n) : e.code === 'KeyR' ? 82 : 67 });
+          return true;
+        }
       }
       if (asked?.kind !== 'text') return false;
       if (e.type !== 'down') return true;
@@ -53,7 +69,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const v = view as Mm3View;
       asked = v.ask;
       fighting = v.fight !== null;
-      screenOpen = v.fight?.screen?.kind ?? null;
+      screenOpen = v.screen?.kind ?? null;
       // the composer's redraws, played back; how fast the machine ran them is not known
       // a hit or miss shows once, ahead of the loop
       const hit = JSON.stringify(v.flash);
@@ -80,7 +96,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       v.fight?.foes.forEach((f, i) => {
         if (f) text(`${v.fight!.target === i ? '>' : ' '}${i + 1} ${f.name.slice(0, 13)}`, 232, 48 + i * 10, { full: '#eee', hurt: '#dc4', low: '#e55' }[f.health]);
       });
-      const menu = v.fight?.screen?.lines;
+      const menu = v.screen?.lines;
       if (menu) {
         c.fillStyle = '#111e';
         c.fillRect(10, 134 - menu.length * 9, 212, menu.length * 9 + 6);
