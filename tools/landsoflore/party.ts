@@ -81,6 +81,18 @@ export function addMember(g: PartyMemory, tables: PartyTables, id: number, host:
   return true;
 }
 
+/** script function 75 with a negative number (`2d86`, native 75): the first member present with that number leaves;
+ *  if it was the current member, the first one is */
+export function removeMember(g: PartyMemory & { ds: Uint8Array }, id: number): void {
+  for (let m = 0; m < 4; m++) {
+    const r = record(g, m);
+    if (!(r[0]! & 1) || word(r, 0x0e) !== (id & 0xffff)) continue;
+    r[0] = r[0]! & 0xfe;
+    if (g.ds[0x7fe3] === m) g.ds[0x7fe3] = 0;
+    return;
+  }
+}
+
 /** where each member's panel stands on the screen (`0a21:0a0c`, the play screen's form) */
 export function panelPlaces(count: number): number[] {
   const gap = Math.trunc((0xeb - count * 0x42) / (count + 1));

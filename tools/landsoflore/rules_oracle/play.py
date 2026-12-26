@@ -5,10 +5,11 @@
 import random
 import struct
 
-from oracle import DS, SEGS, Emu, X, emc_args, native_addr, save
+from oracle import DS, SEGS, Emu, X, emc_args, native_addr, save, unit
 
 rnd = random.Random('lol level natives')
 MONSTERS, ITEMS = 0x15fa, 0x1cfd
+ADD = unit(0x2d74, 0x28)                 # adds the champion of a number (compared in party.py)
 
 
 def main():
@@ -138,6 +139,59 @@ def main():
             continue
         out.append(dict(k=112, a=[item], c=e.calls, i=[p for p in e.inputs if p[0] != 'buf'],
                         w=[c for c in e.changes() if c[0] != 'buf'], r=r))
+    # 0845:155d: a wall that crushes: every monster on the block is set to state 14 and taken off the map
+    for n in range(150):
+        e.reset()
+        e.unstub()
+        e.stub('0d6c:0995', 'state', 3, lambda emu, a: 0)
+        e.stub('0d6c:0742', 'move', 4, lambda emu, a: 0)
+        block, chain = rnd.randrange(1024), rnd.sample(range(1, 30), rnd.randrange(0, 7))
+        ids = [i | rnd.choice([0, 0x8000, 0x8000]) for i in chain]
+        e.poke('ds', 0x8207 + 10 * block, struct.pack('<H', ids[0] if ids else 0))
+        for i, nxt in zip(ids, ids[1:] + [0]):
+            e.poke('fs', (MONSTERS + 0x2e * (i & 0x7fff)) if i & 0x8000 else ITEMS + 16 * i, struct.pack('<H', nxt))
+        r = e.run('0845:155d', [block], count=300000)
+        if r is None:
+            lost += 1
+            continue
+        out.append(dict(k=1005, a=[block], c=e.calls, i=[p for p in e.inputs if p[0] != 'buf'], w=[c for c in e.changes() if c[0] != 'buf'], r=r))
+    # function 75 as a whole: who leaves; the joining routine is compared in party.py, so here only that it is asked
+    for n in range(300):
+        e.reset()
+        e.unstub()
+        e.stub(ADD, 'add', 1, lambda emu, a: 0)
+        for where in ('0a21:0a0c', '2ceb:0020', '2d2c:0043'):
+            e.stub(where, None, 0, None)
+        ids = [rnd.choice([1, 2, 3, 4, 0xfffe]) for _ in range(4)]
+        for m in range(4):
+            rec = bytearray(rnd.randrange(256) for _ in range(0x10))
+            struct.pack_into('<H', rec, 0, rnd.getrandbits(16))
+            struct.pack_into('<H', rec, 0x0e, ids[m])
+            e.poke('fs', 0x362d + 0x82 * m, rec)
+        e.poke('ds', 0x7fe3, bytes([rnd.randrange(4)]))
+        e.poke('ds', 0x7fd6, struct.pack('<H', rnd.choice([0, 1])))
+        who = rnd.choice([-1, -2, -3, -4, -9, 0, 1, 5])
+        emc_args(e, [who & 0xffff])
+        r = e.run(native_addr(75), [0, 0x8000], count=300000)
+        if r is None:
+            lost += 1
+            continue
+        out.append(dict(k=75, a=[who & 0xffff], c=e.calls, i=[p for p in e.inputs if p[0] != 'buf'], w=[c for c in e.changes() if c[0] != 'buf'], r=r))
+    # functions 39 (the screen fades out) and 190 (the language)
+    for n in range(80):
+        e.reset()
+        e.unstub()
+        e.stub('0000:3d12', None, 4, None)
+        e.stub('1ef2:0075', None, 5, None)
+        e.poke('ds', 0x20d5, struct.pack('<H', rnd.getrandbits(16)))
+        e.poke('ds', 0x20db, bytes([rnd.getrandbits(8)]))
+        k = [39, 190][n % 2]
+        emc_args(e, [])
+        r = e.run(native_addr(k), [0, 0x8000], count=300000)
+        if r is None:
+            lost += 1
+            continue
+        out.append(dict(k=k, a=[], i=[p for p in e.inputs if p[0] != 'buf'], w=[c for c in e.changes() if c[0] != 'buf'], r=r))
     save('play', out, lost)
 
 

@@ -128,6 +128,18 @@ Order of work: (1) done: buttons, costs, spells 0 and 1, the functions above; (2
 read which scripts teach 2 to 6 on later levels and port in that order, about a unit of 600 to 3,000 bytes each, one
 round for two or three; (3) one shared routine for the flying pictures, after which each spell's own picture is small.
 
+## Round 20: level 1 (2026-12-27)
+
+- The bot was not at fault and no rule was missing for it: the companion waits for a later level (game-rules § 7).
+  Round 19's reading, that the party is meant to be larger before level 2's first fight, was wrong.
+- Two things the engine only counted or logged are ported: functions 39 and 190 (asked for in the joining
+  conversation), and the crushing wall of function 0, which had only said that there were no monsters.
+- With one champion, as play gives it, the first fight of level 2 is won by the bot in about two runs of three.
+- Still to do: the pictures of the first two spells; a way from level 2 to the level that sets the flag (not tried:
+  the bot reaches levels 2 and 5).
+- Seen, not looked into: after a champion is chosen the first arrow press is used up clearing the opening's scene
+  flag. Whether the program does the same is not known.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size

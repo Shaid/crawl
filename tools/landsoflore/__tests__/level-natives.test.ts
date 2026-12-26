@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { LolRules, loadSegments } from '../rules';
 import { EmcState } from '../emc';
-import { giveItem, levelNative, setParty, swingSound, useUp } from '../level-natives';
+import { removeMember } from '../party';
+import { giveItem, killInBlock, levelNative, setParty, swingSound, useUp } from '../level-natives';
 import type { FloorHost } from '../floor';
 
 type Poke = [string, number, string];
@@ -30,6 +31,13 @@ describe.skipIf(!existsSync(EXE))('the level functions of the scripts', () => {
     [...c.a].reverse().forEach((v, n) => e.push(n === c.a.length - 1 ? v : (v ^ skew) & 0xffff));
     const calls: [string, number[]][] = [];
     const [a0, a1, a2] = c.a.map(v => (v ^ skew) & 0xffff) as [number, number, number];
+    if (c.k === 75) {
+      // the joining itself is in party.test.ts: here only that it is asked for, with that number
+      const who = (a0 << 16) >> 16;
+      if (who < 0) removeMember(g, -who);
+      const asked = who < 0 ? [] : [['add', [a0]]];
+      return JSON.stringify(asked) !== JSON.stringify(c.c ?? []) || !Buffer.from(g.fs).equals(Buffer.from(want.fs)) || !Buffer.from(g.ds).equals(Buffer.from(want.ds));
+    }
     if (c.k === 74) return swingSound(g, a0, c.a[1]!) !== c.c![0]![1][0];
     if (c.k === 112) {
       const told: number[][] = [];
@@ -37,7 +45,10 @@ describe.skipIf(!existsSync(EXE))('the level functions of the scripts', () => {
       const theirs = c.c!.map(([, a]) => [a[0], a[1], a[3]]);
       return (skew === 0 && JSON.stringify(told) !== JSON.stringify(theirs)) || !Buffer.from(g.fs).equals(Buffer.from(want.fs)) || !Buffer.from(g.ds).equals(Buffer.from(want.ds));
     }
-    const r = c.k === 1003 ? +giveItem(g, a0 & 0xff, a1, a2) : c.k === 1004 ? (setParty(g, c.a[0]!, a1), 1)
+    const r = c.k === 1005 ? killInBlock(g, a0 & 0x3ff, {
+      state: (at, s) => calls.push(['state', [at, s]]),
+      move: (at, x, y) => calls.push(['move', [at, x, y]]),
+    }) : c.k === 1003 ? +giveItem(g, a0 & 0xff, a1, a2) : c.k === 1004 ? (setParty(g, c.a[0]!, a1), 1)
       : levelNative(g, c.k, e, (seg, o) => exe[0x3800 + seg * 16 + o] ?? 0, {
         state: (at, s) => calls.push(['state', [at, s]]),
         clear: (x, y, at) => { calls.push(['clear', [x, y, at]]); return c.x![calls.length - 1]!; },

@@ -557,6 +557,16 @@ level's script is loaded (2d2c:158e). The interpreter is as `decode-emc.ts` desc
 `view-census.ts` with every third square and all four directions of the 28 extracted levels: 38,304 views with 72,303 shape calls, all equal (rerun with the corrected decoration records, 2026-12-27); with the program's
 party turned a quarter first, all 38,304 differ. Retail output stays in the gitignored `build/lol-remake/`.
 
+**Level 1 as the scripts have it** (2026-12-27). The way down opens to a new party as it is: the function on that
+square asks only for the facing and that no monster there is still waiting (function 123), and the port's values for
+every read-only condition asked on level 1 during a bot's walk (functions 8, 28, 35, 45, 123: 148 distinct calls)
+equal the program's on the same memory. The companion and the second spell are in one conversation of level 1, which
+waits for a game flag that no script of level 1 sets; a later level's does. With that flag handed over as a debug aid,
+the joining and the learning follow by a player's commands (run in the port, not in the program).
+
+A function returns when it reaches operation 8 with parameter 1, so each branch of a long level function is a visit
+of its own: a first conversation can end the function, and the next visit reaches the next branch.
+
 ## 9. The script functions
 
 Calls in the user's `LEVELn.INF` / `.INI` (all 29 levels) and in the other two scripts; counts only, numbers never
@@ -564,7 +574,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 
 | No. | Address | In levels | Elsewhere | What it does | Grade |
 |---|---|---|---|---|---|
-| 0 | `0fbe:007f` | 907 | 0 | set a block's wall (one side or all four); a wall kind with bit 4 first removes monsters there | harness, ported |
+| 0 | `0fbe:007f` | 907 | 0 | set a block's wall (one side or all four); a wall kind with bit 4 first removes monsters there (`0845:155d`: each to state 14, then off the map) | harness, ported |
 | 94 | `0fbe:1cf7` | 737 | 7 | a character says a line (text and speech) | code |
 | 87 | `0fbe:1a72` | 626 | 14 | play a sound effect | code |
 | 8 | `0fbe:02e8` | 632 | 6 | test a game flag | harness, ported |
@@ -632,7 +642,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 19 | `0fbe:0677` | 9 | 27 | - | open |
 | 29 | `0fbe:319d` | 36 | 0 | - | open |
 | 9 | `2d2c:0089` | 35 | 0 | - | open |
-| 39 | `0fbe:0c5a` | 33 | 0 | - | open |
+| 39 | `0fbe:0c5a` | 33 | 0 | the picture fades to black (`0845:08d9`; DS:20d5 = 2) | harness, ported (the fade is not shown) |
 | 30 | `2d2c:00de` | 31 | 0 | set a word (DS:0cf4) | harness, ported |
 | 10 | `2d2c:008e` | 29 | 0 | - | open |
 | 86 | `2d2c:00ac` | 29 | 0 | - | open |
@@ -685,7 +695,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 109 | `0fbe:20c5` | 0 | 8 | - | harness, ported |
 | 123 | `0fbe:254c` | 8 | 0 | is the first monster with a tag no longer waiting | harness, ported |
 | 188 | `0fbe:342b` | 8 | 0 | - | open |
-| 75 | `2d74:002a` | 7 | 0 | somebody joins the party, or leaves it | code, ported (the adding is the harnessed one) |
+| 75 | `2d74:002a` | 7 | 0 | somebody joins the party, or leaves it: the number, or its negative; leaving clears the first such member's present bit and, if it was the current one, makes the first current | harness, ported (the adding is compared in `party.py`) |
 | 112 | `0fbe:20df` | 4 | 3 | an item is used up: taken off its square if it lies on one, then freed | harness, ported |
 | 113 | `0fbe:2126` | 0 | 6 | - | harness, ported |
 | 179 | `2d5f:00e3` | 6 | 0 | - | open |
@@ -694,7 +704,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 124 | `0fbe:25aa` | 5 | 0 | set the word at DS:20d7 | harness, ported |
 | 142 | `2d5f:00a7` | 5 | 0 | - | open |
 | 173 | `0fbe:2f3f` | 0 | 5 | cast a spell for a thing or a member | harness, ported |
-| 190 | `0fbe:34b8` | 5 | 0 | - | open |
+| 190 | `0fbe:34b8` | 5 | 0 | the language of the texts (DS:20db, signed) | harness, ported |
 | 64 | `0fbe:151c` | 0 | 4 | - | harness, ported |
 | 90 | `0fbe:0110` | 4 | 0 | - | open |
 | 104 | `0fbe:1f05` | 4 | 0 | - | open |

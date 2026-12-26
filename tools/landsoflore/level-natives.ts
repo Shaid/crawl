@@ -104,6 +104,8 @@ export function swingSound(g: LevelMemory, kind: number, group: number): number 
 export function levelNative(g: LevelMemory, k: number, e: EmcState, far: (seg: number, ofs: number) => number, m?: LevelMonsters): number | null {
   switch (k) {
     case 30: g.w16(0x0cf4, e.arg(0)); return 1;
+    case 39: g.w16(0x20d5, 2); return 1;                  // `0845:08d9`: the palette fades to black (not shown)
+    case 190: return s8(g.u8(0x20db)) & 0xffff;           // the language the texts are in
     case 68: {                                           // `0fbe:162c`: one who waits or stands is sent somewhere
       const a = monsterAt(e.arg(0));
       if (g.f8(a + 0x14) !== 1 && g.f8(a + 0x14) !== 2) return 1;
@@ -175,4 +177,16 @@ export function useUp(g: FloorMemory, item: number, h: FloorHost): number {
   if (b) unlink(g, item, b, h);
   deleteItem(g, item);
   return 1;
+}
+
+/** `0845:155d`: a wall that crushes (its flags hold 4) takes every monster on the block: state 14, then off the map */
+export function killInBlock(g: LevelMemory, block: number, io: Pick<LevelMonsters, 'state' | 'move'>): number {
+  let id = g.u16(0x8207 + 10 * block), n = 0;
+  for (let guard = 0; id && guard < 0x1000; guard++) {
+    const at = id & 0x8000 ? (0x15fa + 0x2e * (id & 0x7fff)) & 0xffff : (0x1cfd + 16 * id) & 0xffff;
+    const next = g.f16(at);
+    if (id & 0x8000) { n++; io.state(at, 14); changed(g, g.f16(at + 5)); io.move(at, 0, 0); }
+    id = next;
+  }
+  return n;
 }

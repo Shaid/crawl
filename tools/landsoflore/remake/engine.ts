@@ -11,7 +11,7 @@ import { NATIVES, NATIVE_INFO } from '../natives.ts';
 import type { Decos, LevelFiles } from './level-data.ts';
 import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
 import { campButton, floorButtons, inArea, needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
-import { giveItem, levelNative, swingSound, scriptTimers, setParty, useUp } from '../level-natives.ts';
+import { giveItem, levelNative, killInBlock, swingSound, scriptTimers, setParty, useUp } from '../level-natives.ts';
 import { campEnd, campPass, campStart, type CampHost, type CampState } from '../camp.ts';
 import { clearAt, clearMonsters, monsterTimer, MONSTER_TIMERS, TURN_STATE } from '../monster-turn.ts';
 import { changePoints, hurt, monsterBlow, partyLost, shockAll, timedTick } from '../monster-blow.ts';
@@ -24,7 +24,7 @@ import { drawItemShape, SCREEN_H, SCREEN_W } from '../blit.ts';
 import { newCompass, swingCompass, type Compass, type CompassOp } from '../compass.ts';
 import { chosenSpell, closeList, itemFunction, learnSpell, magicButton, newList, pickMember, pickNone, spellTable, strengthButton, within, type MagicHost, type Spell } from '../magic.ts';
 import { BUTTON as BUTTON_BOX, buttonPlaces, textWidth, type Spacing } from '../text.ts';
-import { addMember, clearItems, drawPanel, makeItem, ITEMS, ITEM, ITEM_COUNT, panelPlaces, partySize, partyTables, record, RECORD, RECORDS, type PanelOp } from '../party.ts';
+import { addMember, removeMember, clearItems, drawPanel, makeItem, ITEMS, ITEM, ITEM_COUNT, panelPlaces, partySize, partyTables, record, RECORD, RECORDS, type PanelOp } from '../party.ts';
 import { backdrop, classFromImage, drawPage, drawSlot, memberField, PLACES, setMemberField, slotClick, type PageOp } from '../invpage.ts';
 import { MONEY, pay, PILES, price, receive, rowFull, swapFromRow } from '../money.ts';
 import { clickPlace, deleteHand, drawRow, HAND, itemIcon, itemProperty, kindOf, makeInHand, ROW, scrollRow, setHand, useOnMember, type HandHost, type RowOp } from '../inventory.ts';
@@ -166,7 +166,11 @@ function host(st: () => LolState) {
       case 'special4': return s.g.niche(args[0]!);
       case 'special5': return s.g.doorButton(args[0]!, args[1]!);
       case 'special6': note(s, 'A wall of this kind is not ported yet.'); return 0;
-      case 'killMonsters': note(s, 'There are no monsters yet.'); return 0;
+      case 'killMonsters': {
+        const g = s.g, to: MonsterHost = { ...floor(s), sound: id => { s.events.push({ type: 'sound', id }); } };
+        killInBlock(g, args[0]!, { state: (at, v) => setState(g, at, v, farByte(s.world.exe), to), move: (at, x, y) => moveMonster(g, at, x, y, to) });
+        return 0;
+      }
       case 'keepLevel': keepLevel(s); return 0;
       case 'loadLevel': s.pending = args[0]!; return 0;
       // drawing, animation, button lights, timers and the automap: the shell draws from the state each frame
@@ -612,10 +616,7 @@ export function companion(s: LolState, id: number): void {
     });
     return;
   }
-  for (let m = 0; m < 4; m++) {
-    const a = RECORDS + RECORD * m;
-    if (s.g.f16(a) & 1 && s.g.f16(a + 0x0e) === -id) { s.g.fw8(a, s.g.f8(a) & 0xfe); if (s.g.ds[0x7fe3] === m) s.g.ds[0x7fe3] = 0; return; }
-  }
+  removeMember(s.g, -id);
 }
 
 function hand(s: LolState): HandHost {
