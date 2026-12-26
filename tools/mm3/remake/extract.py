@@ -103,7 +103,7 @@ def main():
     spell_names = {str(i): string_at(-0x4a82 + 4 * i) for i in range(77) if 0x7ffe - 0x4a82 + 4 * i in ptr_hunk}
     item_names = {str(i): string_at(-0x502a + 4 * i) for i in range(96) if 0x7ffe - 0x502a + 4 * i in ptr_hunk}
     monster_names = {str(t): string_at(-0x4bea + 4 * t) for t in range(90) if 0x7ffe - 0x4bea + 4 * t in ptr_hunk}
-    json.dump({'version': 1, 'mazes': mazes, 'party': b64(party), 'roster': b64(roster),
+    json.dump({'version': 1, 'tavern': b64(named.get('tavern.bin', b'')), 'mazes': mazes, 'party': b64(party), 'roster': b64(roster),
                'bins': {k: b64(m) for k, m in bins.items()}, 'pictures': pictures, 'monsterPictures': monster_pictures, 'monsterNames': monster_names, 'spellNames': spell_names, 'itemNames': item_names,
                'events': {str(i): b64(m) for i in range(1, 121) for m in [member('maze%02d.evt' % i)] if m},
                'texts': {str(i): b64(m) for i in range(1, 121) for m in [texts.get('text%02d.maz' % i)] if m},

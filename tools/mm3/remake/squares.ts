@@ -10,11 +10,13 @@ import { armourClass, charLevel, getStat, maxHp, maxSp, randRange, CHAR0, CHAR_S
 import { generateItem, pay } from '../rules2.ts';
 import { trapDamage } from '../rules4.ts';
 import { eventActions } from '../rules5.ts';
+import { runTown } from './town.ts';
 import { partySkill } from '../rules6.ts';
 import { crossEdges, setWall, startSquare, wallAt, type CrossHost } from '../walk.ts';
 import type { ImageMem } from '../image-mem.ts';
 
-export type AskKind = 'pick' | 'yesno' | 'text';
+/** 'svc': a key of a town service's screen; 'shop': one of the smithy's item screen */
+export type AskKind = 'pick' | 'yesno' | 'text' | 'svc' | 'shop';
 export interface SquareIo {
   /** an answer the player gave, or a request for one (throws) */
   ask(kind: AskKind, label: string): number | string;
@@ -22,6 +24,13 @@ export interface SquareIo {
   /** the text window over the view: opened, added to */
   window(text: string, more: boolean): void;
   sound(n: number): void;
+  /** the whole text of a service's screen, in place of the window */
+  screen(lines: string[]): void;
+  /** the tavern's strings (`tavern.bin`) */
+  tavern: Uint8Array;
+  time(minutes: number): void;
+  endEffects(mode: number): void;
+  itemName(id: number): string;
   /** the destination words a typed answer is compared with: read from the user's executable, never shown or kept */
   words: readonly string[];
   /** move the party to a map (teleports and stairs) */
@@ -151,10 +160,7 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
         case 'ebcc': return 0;
         case 'fbef6': absent('what this square asks for'); return 0;
         default:
-          if (name.startsWith('svc')) {
-            absent(`the ${name === 'svc3' ? 'service' : 'town service'} behind this door (shops, temple, training, tavern)`);
-            m.w16(g(0x334a), 0);                            // stop here; the records are loaded again afterwards
-          }
+          if (name.startsWith('svc')) return runTown(m, io, Number(name.slice(3)), { time: io.time, endEffects: io.endEffects, itemName: io.itemName });
           return 0;                                          // screen redraws and buffers of the program's own screen
       }
     },

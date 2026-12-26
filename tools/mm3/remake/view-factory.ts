@@ -57,6 +57,19 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
           return true;
         }
       }
+      if (asked?.kind === 'shop') {
+        // the item screen's keys, and the letters of the shelves and the deals
+        const letter = /^Key([WAMSFI])$/.exec(e.code)?.[1];
+        const code = letter ? letter.charCodeAt(0) : screenKey('items', e.code) ?? (e.code === 'Enter' ? 13 : null);
+        if (e.type === 'down' && code !== null) ctx.command({ kind: 'fight', code });
+        return true;
+      }
+      if (asked?.kind === 'svc') {
+        const n = /^(?:F|Digit|Numpad)([1-8])$/.exec(e.code)?.[1], letter = /^Key([A-Z])$/.exec(e.code)?.[1];
+        const code = n ? 200 + Number(n) : e.code === 'Escape' ? 27 : letter ? letter.charCodeAt(0) : e.code === 'Space' || e.code === 'Enter' ? 32 : null;
+        if (e.type === 'down' && code !== null) ctx.command({ kind: 'fight', code });
+        return true;
+      }
       if (asked?.kind !== 'text') return false;
       if (e.type !== 'down') return true;
       if (e.code === 'Enter' || e.code === 'NumpadEnter') { ctx.command({ kind: 'type', text: typed }); typed = ''; }
@@ -109,9 +122,9 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         text(`${v.fight?.actor === i ? '*' : i + 1} ${m.name.slice(0, 14)}`, x, y, v.fight?.actor === i ? '#ff6' : m.dead ? '#a55' : '#ddd');
         text(m.condition ? `${m.hp} hp ${m.condition}` : `${m.hp} hp  ${m.sp} sp`, x + 8, y + 8, m.condition ? '#c97' : '#9a9');
       });
-      const lines = [...v.window, ...(v.ask ? [v.ask.label, ...(v.ask.kind === 'text' ? [`> ${typed}_`] : [])] : [])].flatMap(t => wrap(t, 42));
+      const lines = [...v.window, ...(v.ask && v.ask.kind !== 'svc' && v.ask.kind !== 'shop' ? [v.ask.label, ...(v.ask.kind === 'text' ? [`> ${typed}_`] : [])] : [])].flatMap(t => wrap(t, 42));
       if (lines.length) {
-        const shown = lines.slice(-9), h = shown.length * 9 + 6;
+        const shown = lines.slice(-14), h = shown.length * 9 + 6;
         c.fillStyle = '#111c';
         c.fillRect(10, 138 - h, 212, h);
         shown.forEach((line, i) => text(line, 13, 141 - h + i * 9, '#eee'));

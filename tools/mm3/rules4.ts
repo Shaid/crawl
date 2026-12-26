@@ -154,7 +154,7 @@ export function trainEligibility(m: Mem, c: number, opts: TrainOpts = {}): { ret
   calls.push(['sprintf', [buf, OV5 + 0x1d67, cptr(c), lv + 1, opts.flatCost ? 10 * lv : Math.imul(lv, lv) * 10]]);
   return { ret: d4, calls };
 }
-export interface LevelUpOpts { noPay?: boolean; plainXp?: boolean; noMaxRestore?: boolean }
+export interface LevelUpOpts { noPay?: boolean; plainXp?: boolean; noMaxRestore?: boolean; /** run where the program calls them, before the maxima are read */ clock?: () => void; effects?: () => void }
 /**
  * OV5+0x1EEE the level-up command (entered with d6 = OV5+0x1C70(char) result, d5 = party index, a5 = frame). Refused while d6 != 0, when the
  * cast-gate blocks the character (OV4+0xB840), or when the gold payment `R+0x8964(0, 10*L^2, 0)` fails. Otherwise XP' = XP - (B7EC(L) - (R+0x88FC - XP))
@@ -176,8 +176,9 @@ export function levelUp(m: Mem, c: number, idx: number, d6: number, a5: number, 
   const d0 = (eq - m.r32(c + 0x12c)) >>> 0;
   m.w32(c + 0x12c, (m.r32(c + 0x12c) - ((thr - d0) >>> 0)) >>> 0);
   m.w8(c + 0x23, m.r8(c + 0x23) + 1);
-  if (!m.r8(a5 - 0x30 + idx)) { calls.push(['clock', [0x5a0]]); m.w8(a5 - 0x30 + idx, 1); }
+  if (!m.r8(a5 - 0x30 + idx)) { calls.push(['clock', [0x5a0]]); opts.clock?.(); m.w8(a5 - 0x30 + idx, 1); }
   calls.push(['b64a', [1]]);
+  opts.effects?.();
   if (!opts.noMaxRestore) { m.w16(c + 0x126, maxHp(m, c)); m.w16(c + 0x128, maxSp(m, c)); }
   return { stop: 'ok', calls };
 }

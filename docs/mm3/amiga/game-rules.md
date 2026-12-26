@@ -525,3 +525,45 @@ fight's use command (mode 0 with the member keys off).
   an item used closes the page; Esc leaves. Keys 0-19 open a stat box. The stat boxes, quick reference (`Q`) and exchanging places (`E`) are not ported.
 - **Rest** `R+0xFEA6` is the section 18.1 port; the remake runs the monsters in its ten ticks and breaks the rest off
   when one reaches the party (the engine's own wiring, not compared).
+
+## 32. Town services (2026-12-27)
+
+Event opcode 0x11 asks for a service: 0 bank (`OV5+0x7B2`), 1 smithy (`+0x219E`), 2 guild (`+0xC72`), 3 inn
+(`+0xEF2`), 4 tavern (`+0x1046`), 5 temple (`+0x174C`), 6 training (`+0x1D9C`), 7 (`+0x2858`, not identified),
+8 arena (`+0x27C8`). Ported: 0, 1, 3, 4, 5, 6 (`tools/mm3/services.ts`).
+
+**Harness** (`rules_oracle/rules14.py`: whole screens with scripted keys on made-up state; 1,800 runs, 300 per
+service, all equal, 360 committed). Stubbed: drawing and messages, `R+0xB6AA` (number entry), the food yes/no
+`OV4+0x13C2E`, the smithy's item screen (compared on its own below). Null controls: temple without the exit
+time, bank with the sides swapped, training without the level cost, temple without the turn all differ. A message
+routine stubbed here may hold a key wait that is therefore not compared.
+
+- **Door** `OV5+0x206`: keys 0 or `Y` enter; 1, Esc, `N` decline. Keys inside: `OV5+0xAC`.
+- **Leaving** `OV5+0x26C4` -> `+0x266E(kind)`, on every way out: the party is put at a square of its own for the
+  service (table at `A4-0x3BEB`, read at run time) and facing bit 0 of `A4-0x1668` is flipped.
+- **Shut doors** (code, wired): smithy and training at night (`A4+0x715E`), bank outside 09:00-17:00, the tavern is
+  open only at night. The party is put outside; the facing bit is not flipped.
+- The temple and tavern read their town from separate bytes (`A4+0xDB8`, `A4-0x1665`). The map loader keeps
+  `A4+0xDB8` (`R+0x8D58`, `OV4+0x9B70`); the engine now does too, which the shop shelves and temple prices need.
+- Levelling calls the clock and the end-of-effects routine before the maxima are read (`rules4.ts` `levelUp`).
+
+**Item screen, modes 1-6 and 8** (harness: `rules13.py --venue`, 3,500 runs, 500 per mode, all equal, 700
+committed; a null control that does not put the shop shelves back differs).
+
+- Mode 1 buy (`OV7+0x46EA`, shelves `W` `A` `M`), mode 2 sell / repair / identify (`+0x44F0`; `S` `F` `I`), mode 3
+  Detect Magic (no command), 4 Recharge (`+0x47F6`), 5 Duplicate (`+0x48A8`), 6 Enchant (`+0x4A7E`), mode 8 the
+  full-pack screen (only throwing away; Esc does not leave).
+- Shop shelves are six tables of the party block, `town*27 + category*9 + i`, shown through a pseudo-record at
+  `A4-0x2F8` (`+0x54DE` out, `+0x53E8` back). Identify waits for a key after showing.
+- Spells 4, 55, 57, 66 open modes 3, 4, 5, 6 on the picked member. With them ported, 1,500 made-up fights give
+  1,470 equal, 30 with no verdict (spells 24 / 37 or a power that is not ported, or an aim past the data segment),
+  0 differ; the item screen was opened in 36 / 37 / 33 / 35 of the compared runs for modes 3 / 4 / 5 / 6. One
+  difference found on the way: a spell blow of 0 damage leaves the monster's hit points unread.
+- The hand-out with full packs (`OV4+0x13FD0`) calls mode 8 on the first member (code); the remake does so for
+  finds handed out inside a command; elsewhere they are left.
+
+**In the engine (code grade):** the screens' words and layout are ours; the inn signs the party in, keeps the map
+and puts it outside (the program's roster screen and where it resumes are not modelled); the shops are never
+restocked (`R+0xC1E6`, run by the clock on day % 10 == 1, is not ported); guild, service 7 and arena say they are
+not in yet and put the party outside.
+

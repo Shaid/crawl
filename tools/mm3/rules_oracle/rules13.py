@@ -1,7 +1,9 @@
 """Pass 13: the item screen OV7+0x0F1C(member, mode) with its item command, driven by scripted keys on made-up state. The
 drawing, the name formatter and the item's spell (OV7+0x0000, compared in the whole fights of pass 12) are stubbed; the
 equip, class, discard, give and use rules run for real. Vectors hold only made-up values; the final state is a hash.
-Usage: rules13.py OUT.json[.gz] [--n N] [--full | --pages]"""
+Usage: rules13.py OUT.json[.gz] [--n N] [--full | --pages | --venue]
+--venue: the modes of the smithy and of the item spells (1 buy, 2 sell / repair / identify, 4 recharge, 5 duplicate,
+6 enchant, 8 making room), with made-up shelves, purses and packs"""
 import gzip, hashlib, json, random, sys, os
 sys.path.insert(0, os.path.dirname(__file__))
 from unicorn.m68k_const import UC_M68K_REG_A7
@@ -117,6 +119,91 @@ def gen(rnd, n):
     print('used', sum(1 for r in out if r['uses']), 'returned', sum(1 for r in out if r['returned']), 'changed', sum(1 for r in out if r['n']))
     return out
 
+VENUE = (1, 2, 3, 4, 5, 6, 8)
+def venue_script(rnd, mode):
+    act = {3: (0, 1, 2, 3, 82), 1: (87, 65, 77, 0, 1, 2), 2: (83, 70, 73, 0, 1, 2), 4: (82, 1), 5: (68, 1), 6: (69, 1), 8: (68, 3, 27)}[mode]
+    out = []
+    for _ in range(rnd.randrange(3, 40)):
+        r = rnd.random()
+        if r < .25: out.append(rnd.choice(act))
+        elif r < .55: out.append(rnd.choice((49, 49, 49, 50, 51, 52, 53, 54, 55, 56, 57, 7, 8)))
+        elif r < .75: out.append(rnd.choice((89, 89, 0, 78, 32)))
+        elif r < .85: out.append(rnd.choice((201, 202, 203, 208)))
+        else: out.append(rnd.choice((242, 243, 5, 6, 32, 13, 87, 83, 85, 27)))
+    out += [27, 4]
+    return out
+
+def venue_setup(rnd, mode, info):
+    base = setup_for(rnd, info)
+    def setup(e):
+        g = e.g
+        base(e)
+        n = e.r8(g(-0x1672))
+        sb(e, 0xdb8, rnd.randrange(1, 6))
+        for d in (-0x1308, -0x1304, -0x1310, -0x130c): e.w32(g(d), rnd.choice((0, 0, 5, 500, 5000, 200000, 3_000_000)))
+        for table in (-0x165b, -0x15d4, -0x154d, -0x14c6, -0x143f, -0x13b8):
+            for i in range(135):
+                if table == -0x143f: v = rnd.choice((0, rnd.choice(IDS), rnd.randrange(1, 0x49)))
+                elif table == -0x165b: v = rnd.choice((0, 0, 0, 3, 0x80, 0x40))
+                else: v = rnd.choice((0, 0, 0, 1, 2, 5, 9, 14))
+                e.w8(g(table) + i, v)
+        for k in range(8):
+            a = CH + 0x130 * k
+            e.w8(a + 0x2f, rnd.choice((0, 0, 1))); e.w8(a + 0x23, rnd.choice((1, 5, 12, 33, 60))); e.w8(a + 0x24, 0)
+            for i in range(18):
+                if e.r8(a + 0xdc + i) and rnd.random() < .35: e.w8(a + 0x90 + i, e.r8(a + 0x90 + i) | 0x80)
+                if rnd.random() < .5:
+                    for off in (0xa3, 0xb6, 0xc9, 0xef): e.w8(a + off + i, 0)
+        for i in range(0x130): e.w8(g(-0x2f8) + i, 0)
+        e.w32(g(0x3270), CH)
+        info['mode'] = mode
+        if rnd.random() < .7: info['member'] = rnd.randrange(n) if e.r8(g(-0x104a)) != 2 else info['member']
+    return setup
+
+def venue_part(d):
+    def r(a, n): return a <= d < a + n
+    if r(-0x2f8 + 0x7d, 19): return False
+    return (part(d) or r(-0x1308, 8) or r(-0x1310, 8) or r(-0x165b, 0x32a) or r(-0x2f8, 0x130) or r(0x3270, 4) or r(-0x2104, 4))
+
+def venue(rnd, n):
+    e = build(); Rc = Rec(e); out = []; failed = []; pristine = None
+    quiet(e, e.ov(7, 0x4E08), 'identifytext'); quiet(e, e.ov(4, 0xB6F8), 'short')
+    other = {}
+    while len(out) < n:
+        mode = VENUE[len(out) % len(VENUE)]
+        e.reset(); e.uc.ctl_flush_tb()
+        if pristine is None: pristine = bytes(e.uc.mem_read(DATA_BASE, DATA_LEN))
+        keys = venue_script(rnd, mode); e.keys[:] = keys; e.done.clear(); e.uses.clear(); info = {}
+        setup = venue_setup(rnd, mode, info)
+        state = rnd.getstate()
+        e.log.clear(); setup(e); rnd.setstate(state)
+        member = info['member']
+        try:
+            v = Rc.run(e.ov(7, 0xF1C), ((CH + 0x130 * member, 4), mode), setup, ret_bits=32, max_insn=2_000_000, stops=(0xfffffe,))
+        except Exception as x:
+            failed.append(f'{mode}: {str(x)[:90]}'); assert len(failed) < 30 + n // 5, failed[:5]; continue
+        init = {int(a): x for a, x in v['init'].items()}
+        init.update({int(a): x for a, x in v['wpre'].items() if int(a) not in init})
+        own, ri = {}, []
+        for a, x in init.items():
+            if DATA_BASE <= a < DATA_BASE + DATA_LEN and pristine[a - DATA_BASE] == x: ri.append(a - A4V)
+            else: own[str(a - A4V)] = x
+        fin = {int(a) - A4V: x for a, x in v['fin'].items() if venue_part(int(a) - A4V)}
+        for a in v['fin']:
+            d = int(a) - A4V
+            if not venue_part(d): other[d] = other.get(d, 0) + 1
+        text = ';'.join(f'{d}:{x}' for d, x in sorted(fin.items()))
+        ret = v['ret']
+        out.append({'keys': keys, 'member': member, 'mode': mode, 'used': len(e.done), 'returned': e.stop_pc is None,
+                    'ret': None if e.stop_pc is not None else ((ret - CH) // 0x130 if ret else -1), 'own': own, 'ri': sorted(ri),
+                    'n': len(fin), 'fin': hashlib.sha1(text.encode()).hexdigest()[:16], **({'full': fin} if '--full' in sys.argv else {})})
+    print('venue', len(out), 'left out (no verdict)', len(failed), sorted(set(failed))[:6])
+    for m in VENUE:
+        rs = [r for r in out if r['mode'] == m]
+        print(' mode', m, len(rs), 'returned', sum(r['returned'] for r in rs), 'changed', sum(1 for r in rs if r['n']))
+    print('other bytes written (not compared):', sorted((hex(d), c) for d, c in other.items() if c > 0)[:60])
+    return out
+
 # the keys of the member page it can be given: the others open the quick reference, exchange places or a stat box
 PAGE = (201, 201, 202, 203, 204, 208, 73, 73, 20, 70, 65, 49, 32)
 
@@ -156,7 +243,7 @@ def pages(rnd, n):
 def main():
     n = int(sys.argv[sys.argv.index('--n') + 1]) if '--n' in sys.argv else 200
     out = sys.argv[1]
-    unit = pages if '--pages' in sys.argv else gen
+    unit = pages if '--pages' in sys.argv else venue if '--venue' in sys.argv else gen
     data = json.dumps(unit(random.Random(13), n), separators=(',', ':'))
     if out.endswith('.gz'):
         with gzip.GzipFile(out, 'w', mtime=0) as f: f.write(data.encode())

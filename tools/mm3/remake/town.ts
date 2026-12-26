@@ -1,0 +1,171 @@
+/**
+ * The town services in play: the ported screens (`../services.ts`) answered by the player's keys, with lines of our own.
+ * A key, an amount or an answer not yet given is asked for through `SquareIo`, and the command is played again with it.
+ */
+import { DOOR, leave, runService, serviceName, type ServiceScreen } from '../services.ts';
+import { worstCondition, CHAR0, CHAR_SIZE } from '../rules.ts';
+import { itemScreen, type ItemMsg, type ItemWait } from '../items.ts';
+import { itemPrice } from '../rules4.ts';
+import { g } from '../rules-mem.ts';
+import type { ImageMem } from '../image-mem.ts';
+import { plain, type SquareIo } from './squares.ts';
+
+const NAMES = { smithy: 'the smithy', bank: 'the bank', inn: 'the inn', tavern: 'the tavern', temple: 'the temple', training: 'the training hall' } as const;
+const SAID = {
+  closed: 'The door is shut at this hour.', short: 'You do not have enough for that.', blocked: 'That one is in no state to do it.',
+  full: 'The food packs are full already.', empty: 'There is nothing there to move.',
+};
+
+/** what the screen says, newest notes last */
+function lines(m: ImageMem, s: ServiceScreen, tavern: readonly string[], notes: readonly string[]): string[] {
+  const c = g(CHAR0) + s.member * CHAR_SIZE;
+  let name = '';
+  for (let k = 0; k < 16 && m.r8(c + k); k++) name += String.fromCharCode(m.r8(c + k));
+  const gold = m.r32(g(-0x1308)), gems = m.r32(g(-0x1304)), food = m.r16(g(-0x1318));
+  const purse = `Gold ${gold}   Gems ${gems}`;
+  const out: string[] = [];
+  if (s.stage === 'door') out.push(`This is ${NAMES[s.service]}. Go in? (Y / N)`);
+  else if (s.service === 'training') {
+    const i = s.info!;
+    out.push('Training. F1-F8 or 1-8: who; Esc: leave.', purse, `${name}, level ${m.r8(c + 0x23)}:`,
+      i.costs ? `T: train for ${i.costs.train} gold.` : i.capped ? 'This hall can teach no higher level.' : `${i.need} more experience is needed.`);
+  } else if (s.service === 'smithy') {
+    out.push('The smithy. F1-F8 or 1-8: who; Esc: leave.', purse, `${name}:`, 'B: see what is for sale', 'I: sell, repair or identify');
+  } else if (s.service === 'temple') {
+    const k = s.info!.costs!;
+    const condition = worstCondition(m, c) < 16 ? '' : ' (well)';
+    out.push('The temple. F1-F8 or 1-8: who; Esc: leave.', purse, `For ${name}${condition}:`,
+      k.heal ? `H: healing, ${k.heal} gold.` : 'H: no healing is needed.',
+      `D: a donation, ${k.donate} gold.`,
+      k.curse ? `U: lifting curses, ${k.curse} gold.` : 'U: no curse to lift.');
+  } else if (s.service === 'bank') {
+    if (s.stage === 'menu') out.push('The bank. D: deposit, W: withdraw, Esc: leave.');
+    else out.push(`${s.stage === 'deposit' ? 'Deposit' : 'Withdraw'}. O: gold, E: gems, Esc: back.`);
+    out.push(`Party: ${purse}`, `Bank: Gold ${m.r32(g(-0x1310))}   Gems ${m.r32(g(-0x130c))}`);
+  } else if (s.service === 'tavern') {
+    if (s.stage === 'menu') out.push('The tavern. F1-F8 or 1-8: who; Esc: leave.', `${purse}   Food ${food}`, `${name}:`, 'D: a drink (1 gold)   F: food', 'T: tip the barman (1 gold)   R: rumours');
+    else {
+      const said = s.info!.said!;
+      out.push(said === 'good' ? `${name} enjoys the drink.` : said === 'drunk' ? `${name} is too drunk for that.` : said === 'drink' ? 'The barman wants a drink bought first.' : plain(tavern[s.info!.string!] ?? ''), '(any key)');
+    }
+  }
+  return [...out, ...notes];
+}
+
+const SHELVES = ['Weapons', 'Armour', 'Other things'];
+const WORN = ['', 'held', 'worn', 'worn', 'worn', 'worn', 'worn', 'ring', 'medal', 'worn', 'worn', 'worn', 'worn', 'held'];
+const DEALS = ['sell', 'repair', 'identify'];
+const chr = (i: number) => g(CHAR0) + i * CHAR_SIZE;
+const memberName = (m: ImageMem, i: number) => {
+  let name = '';
+  for (let k = 0; k < 16 && m.r8(chr(i) + k); k++) name += String.fromCharCode(m.r8(chr(i) + k));
+  return name;
+};
+
+/** what a deal would cost or bring, as the program works it out (`OV7+0x03CC`) */
+function price(m: ImageMem, c: number, slot: number, mode: 1 | 2, deal: string): number {
+  if (mode === 1) return itemPrice(m, c, slot, 1, 0);
+  if (deal === 'sell') return itemPrice(m, c, slot, 2, 0x80 | (m.r8(c + 0x2f) === 0 ? 1 : 0));
+  return itemPrice(m, c, slot, 2, deal === 'repair' ? 1 : 2);
+}
+
+/** the smithy's item screen: the shelves (buying) or a member's own things */
+function itemLines(m: ImageMem, w: ItemWait, mode: 1 | 2, item: (id: number) => string, notes: readonly string[]): string[] {
+  const who = memberName(m, w.member), gold = m.r32(g(-0x1308));
+  if (w.want === 'message') return [...notes, 'Press Enter.'];
+  const c = mode === 1 ? g(-0x2f8) : chr(w.member);
+  if (w.want === 'confirm') {
+    const deal = w.deal ?? 'discard', name = item(m.r8(c + 0xdc + w.slot));
+    return [deal === 'discard' ? `Throw away ${name}?` : `${deal[0]!.toUpperCase()}${deal.slice(1)} ${name} for ${price(m, c, w.slot, mode, deal)} gold?`, `Gold ${gold}   (Y / N)`];
+  }
+  const rows = Array.from({ length: 9 }, (_, i) => {
+    const slot = w.page + i, id = m.r8(c + 0xdc + slot);
+    if (!id) return null;
+    const flags = m.r8(c + 0x90 + slot), state = [mode === 2 ? WORN[m.r8(c + 0x7d + slot)] : '', flags & 0x80 ? 'broken' : '', flags & 0x40 ? 'cursed' : ''].filter(Boolean).join(', ');
+    return `${i + 1}${w.want === 'command' && w.selected === slot ? '>' : ' '}${item(id)}${state ? ` (${state})` : ''}${mode === 1 ? `  ${price(m, c, slot, 1, 'buy')}` : ''}`;
+  }).filter((r): r is string => r !== null);
+  const head = mode === 1 ? `${SHELVES[(w.want === 'command' ? w.category : 0) ?? 0]} for ${who}. Gold ${gold}` : `${who}'s things${w.page ? ', page 2' : ''}. Gold ${gold}`;
+  const foot = w.want === 'row' ? [`Which to ${DEALS[w.command]}? 1-9, Esc`]
+    : mode === 1 ? ['1-9 buy   W weapons A armour M other', 'F1-F8 who buys   Esc'] : ['S sell  F repair  I identify', 'F1-F8 give / who   Esc'];
+  return [head, ...(rows.length ? rows : ['nothing']), ...foot, ...notes];
+}
+
+function dealt(msg: ItemMsg, item: (id: number) => string): string {
+  switch (msg.what) {
+    case 'full': return 'That pack is full.';
+    case 'noNeed': return `No one here wants the ${item(msg.item)}.`;
+    case 'notBroken': return 'That is not broken.';
+    case 'identified': return `It is looked over: ${item(msg.item)}.`;
+    case 'short': return 'You do not have enough for that.';
+    case 'cursed': return 'It is cursed and will not come off.';
+    default: return 'That cannot be done here.';
+  }
+}
+
+export interface TownHost {
+  itemName(id: number): string;
+  time(minutes: number): void;
+  endEffects(mode: number): void;
+}
+
+/** the value the square's script looks at */
+export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): number {
+  const service = serviceName(n);
+  if (!service) {
+    io.say(`Not in the remake yet: ${n === 2 ? 'the guild' : 'what lies behind this door'}.`);
+    if (n < DOOR.length) leave(m, DOOR[n]!);
+    else m.w16(g(0x334a), 0);                             // no place outside is known: the script stops here
+    return 0;
+  }
+  let notes: string[] = [];
+  let tables: string[] | null = null;
+  const tavern = () => (tables ??= new TextDecoder('latin1').decode(io.tavern).split('\0'));
+  const show = (s: ServiceScreen) => io.screen(lines(m, s, service === 'tavern' ? tavern() : [], notes));
+  const key = (s: ServiceScreen) => {
+    show(s);
+    const k = Number(io.ask('svc', `In ${NAMES[service]}.`));
+    notes = [];
+    return k;
+  };
+  // the inn writes its place outside before the party is signed out to the roster, which the remake does not have
+  let signed: { x: number; y: number } | null = null;
+  const home = m.r8(g(-0x1665)), facing = m.r8(g(-0x1668));
+  runService(m, service, {
+    key,
+    amount: s => { show(s); const v = Math.max(0, Math.trunc(Number(io.ask('text', 'How much? Type a number.')) || 0)); notes = []; return v >>> 0; },
+    confirm: () => {
+      const price = m.r16(g(-0x3b3c) + 2 * (m.r8(g(-0x1665)) - 1));
+      io.screen([`Food for the road costs ${price} gold. Buy it? (Y / N)`, ...notes]);
+      const v = Number(io.ask('yesno', 'Buy food? (Y / N)'));
+      notes = [];
+      return v !== 0;
+    },
+    items: (member, mode) => {
+      let ended = false;
+      const r = itemScreen(m, chr(member), mode, {
+        key: w => {
+          io.screen(itemLines(m, w, mode, host.itemName, notes));
+          const k = Number(io.ask('shop', 'At the smithy.'));
+          if (w.want === 'message') notes = [];
+          return k;
+        },
+        note: msg => { notes = [dealt(msg, host.itemName)]; },
+        use: () => { ended = true; },                      // nothing is used at the smithy
+      });
+      notes = [];
+      return ended ? member : r.member;
+    },
+    say: what => { notes.push(SAID[what]); io.say(SAID[what]); },
+    time: host.time,
+    endEffects: host.endEffects,
+    signedIn: () => { signed = { x: m.r8(g(-0x1667)), y: m.r8(g(-0x1666)) }; io.say('The party is signed in here. A day passes.'); },
+  });
+  if (signed) {
+    // ours: the party walks straight out again, turned from the door
+    const at: { x: number; y: number } = signed;
+    m.w8(g(-0x1665), home);
+    m.w8(g(-0x1667), at.x); m.w8(g(-0x1666), at.y); m.w8(g(-0x1668), facing ^ 1);
+  }
+  io.screen([]);
+  return service === 'inn' && signed ? 1 : 0;
+}

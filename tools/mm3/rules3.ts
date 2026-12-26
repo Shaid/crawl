@@ -15,7 +15,7 @@ const chr = (i: number) => g(CHAR0) + i * CHAR_SIZE;
 
 /** scripted inputs of the harness: key presses (R+0x6F46), number-entry results (R+0xB6AA), walkability answers (OV4+0x3DA) */
 /** `next` asks for a key when the list `keys` is not used */
-export interface CastIo { keys: number[]; nums: number[]; walk: number[]; next?: () => number; number?: () => number; walkAt?: (x: number, y: number, mask: number) => number }
+export interface CastIo { keys: number[]; nums: number[]; walk: number[]; next?: () => number; number?: () => number; walkAt?: (x: number, y: number, mask: number) => number; /** the item screen a spell opens (`OV7+0x0F1C`); without it the call is logged */ items?: (ch: number, mode: number) => void }
 export interface CastOpts { noHeal?: boolean; noRefund?: boolean; areaPlusOne?: boolean; noCombatRefusal?: boolean; engine?: (anim: number) => void; redraw?: () => void; refused?: () => void; caster?: number }
 
 // ---- A4 globals used by the handlers ----
@@ -203,7 +203,8 @@ const viaItemOverlay = (mode: number, cue?: number): H => (c, spell) => {
   if (k === -1) return;
   const m = c.m; const prev = m.r8(g(S.mode)); m.w8(g(S.mode), 0xff);
   if (cue !== undefined) c.cue(cue);
-  c.calls.push(['ov7_f1c', [chr(k), mode]]);
+  if (c.io.items) c.io.items(chr(k), mode);
+  else c.calls.push(['ov7_f1c', [chr(k), mode]]);
   m.w8(g(S.mode), prev);
 };
 const ageCap = (m: Mem, ch: number) => { const v = m.r8(ch + 0x26) + 5; if (v <= 0xfa) m.w8(ch + 0x26, m.r8(ch + 0x26) + 5); else m.w8(ch + 0x26, 0xfa); };

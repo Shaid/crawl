@@ -80,3 +80,8 @@ rows = [{k: x for k, x in v.items() if k != 'full'} for v in src[::max(1, len(sr
 with gzip.GzipFile('vectors/items.json.gz', 'w', mtime=0) as f: f.write(json.dumps(rows, separators=(',', ':')).encode())
 PY
 .venv/bin/python rules13.py vectors/member.json.gz --n 300 --pages
+# the smithy and item-spell modes of the item screen, and the town services
+.venv/bin/python rules13.py generated/shopscreen.json --n 3500 --venue --full
+.venv/bin/python rules13.py vectors/shopscreen.json.gz --n 700 --venue
+.venv/bin/python rules14.py generated/services.json --n 1800 --full
+.venv/bin/python rules14.py vectors/services.json.gz --n 360

@@ -69,17 +69,24 @@ Game-rules sections 30 and 31. Out of a fight: C casts, R rests, 1-8 or F1-F8 op
 In a fight U uses an item. Browser-checked: give, take off, wear, save and reload, casting screen, rest, U in a won
 fight. No item drop was met in play from a new game, so a find arriving in a pack was not seen in the browser.
 
+## Round 10 (2026-12-27): town services
+
+Game-rules section 32. Smithy (buy, sell, repair, identify), training, temple, bank, inn and tavern behind their
+doors; spells 4, 55, 57, 66; the full-pack screen. Browser-checked by keys: buy, take off and wear, sell, save and
+reload, a temple donation, the training hall's refusal (no level gain was seen in the browser; the harness covers it).
+
 ## What is still missing from fights
 
 | Piece | State |
 |---|---|
 | Round loop, order, blows, block, run, target, turn, end of fight | harness as a whole, wired |
 | Casting screen, spell list, pickers, quick cast and its chooser | harness as a whole, wired |
-| Spells 4, 24, 37, 55, 57, 66 | not carried out; say so, no cost (4, 55, 57, 66 need item-screen modes 4-6) |
-| Hand-out of finds | harness, wired; the screen for full packs not ported; the program's two other callers not read |
+| Spells 24, 37 | not carried out; say so, no cost |
+| Spells 4, 55, 57, 66 | harness, wired through item-screen modes 3-6 |
+| Hand-out of finds | harness, wired; full-pack screen harness, its opening code; the program's two other callers not read |
 | Monsters' shots and the volley | wired; missiles are not drawn |
 | Items (U) | harness as a whole, wired; item power 76 not ported |
-| Item screen, wear / take off / give / throw away | harness (modes 0 and 7), wired; full-pack case (mode 8) not wired |
+| Item screen, wear / take off / give / throw away | harness (modes 0-8), wired |
 | Member page | keys harness; layout is the remake's (numbers from verified routines, the page's own sums not compared); Q, E, stat boxes missing |
 | Information screens (I, Q) | not ported |
 | Casting outside a fight | screen by code, handlers verified; travel spells use the map change; not compared as a whole |
@@ -89,9 +96,10 @@ fight. No item drop was met in play from a new game, so a find arriving in a pac
 
 ## Missing, in the order of rounds
 
-3. **Left of round 9:** spells 4, 24, 37, 55, 57, 66; item-screen modes 4-6 and 8; quick reference and exchange.
+3. **Left of rounds 9-10:** spells 24 and 37; item power 76; quick reference and exchange; guild, service 7, arena,
+   shop restocking, the inn's roster screen.
 4. **The rest of the view**: the outdoor composer `OV4+0x5068`, the game's screen frame and party strip.
-5. **Services**: inn, training, temple, shops, bank.
+5. **Services**: done but for those in line 3 (round 10).
 6. **Creation** and the roster; **sound and music** (`.mx` format is open).
 
 ## Risks

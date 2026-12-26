@@ -8,7 +8,7 @@ import { g, type Mem } from './rules-mem';
 import { monsterAttack, meleeRound, damageChar, worstCondition, CHAR0, CHAR_SIZE } from './rules';
 import { spellCost, monsterTurn, initiative, monsterDamage, generateItem } from './rules2';
 import { roundLoop, roundOver, wipeCheck, castCommand, combatEngine, spellHit, itemSpell, itemPowerSpell, type CastIo } from './rules3';
-import { itemScreen, type ItemHost, type ItemMsg, type ItemWait } from './items';
+import { itemScreen, type ItemHost, type ItemMode, type ItemMsg, type ItemWait } from './items';
 import { memberPage } from './member';
 import { handOut } from './loot';
 import { knownSpells, schoolOf, spellOfSchool } from './spellbook';
@@ -43,11 +43,11 @@ export type SubScreen =
   | { screen: 'quick'; member: number }
   | { screen: 'message' } | { screen: 'number' }
   /** the item screen of the fight's own use command (`OV7+0x0F1C(member, 7)`) */
-  | { screen: 'items'; wait: ItemWait }
+  | { screen: 'items'; wait: ItemWait; mode?: ItemMode }
   | { screen: 'page'; member: number };
 
 /** spells the port cannot carry out in full: Identify and Detect Monster (their lists are not ported) and the four that go to the item overlay */
-export const UNPORTED_SPELLS = new Set([4, 24, 37, 55, 57, 66]);
+export const UNPORTED_SPELLS = new Set([24, 37]);
 
 export interface FightHost {
   /** the program's redraw: the view flags again, then which monsters are seen and engaged */
@@ -198,7 +198,8 @@ function spellEngine(m: Mem, host: FightHost): (anim: number) => void {
       if (what === 'call1307C') initiative(m);
       if (what !== 'apply136E2') continue;
       // read only when a blow lands: a resisted spell leaves them untouched
-      const type = m.r16(g(0x173a) + 2 * t), before = m.r16(g(0x1492) + 2 * t);
+      // a blow of nothing leaves the hit points unread, as the program does
+      const type = m.r16(g(0x173a) + 2 * t), before = args[1]! & 0xffff ? m.r16(g(0x1492) + 2 * t) : 0;
       let left = before, killed = false;
       monsterDamage(m, caster, args[1]!, args[2]!, (kind, buf) => generateItem(m, kind, buf, 0), {
         redraw: () => {
@@ -213,9 +214,9 @@ function spellEngine(m: Mem, host: FightHost): (anim: number) => void {
 }
 
 /** what the item screen needs of its caller; `who` is the member whose screen was opened */
-export function itemHost(m: Mem, host: FightHost, engine: (anim: number) => void): ItemHost {
+export function itemHost(m: Mem, host: FightHost, engine: (anim: number) => void, mode?: ItemMode): ItemHost {
   return {
-    key: wait => host.nextKey({ screen: 'items', wait }),
+    key: wait => host.nextKey({ screen: 'items', wait, ...(mode === undefined ? {} : { mode }) }),
     note: msg => host.note?.({ e: 'item', msg }),
     use: power => {
       const spell = itemPowerSpell(m, power), user = m.r32(g(0x3270));
@@ -268,6 +269,8 @@ function doCast(m: Mem, host: FightHost, screen = false, who = actor(m)): boolea
 const spellIo = (m: Mem, host: FightHost, spell: number): CastIo => ({
   keys: [], nums: [], walk: [],
   next: () => host.nextKey(picker(spell)),
+  // the spells on items (Detect Magic, Recharge, Duplication, Enchant) open the item screen on the chosen member
+  items: (ch, mode) => { itemScreen(m, ch, mode as ItemMode, itemHost(m, host, spellEngine(m, host), mode as ItemMode)); },
   number: () => {
     let n = 0;
     for (;;) {
