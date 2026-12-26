@@ -12,7 +12,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { loadGlibFile } from '../../shared/goldbox-glib-codecs.ts';
-import { decodeGlibImage } from '../../shared/goldbox-glib-image.ts';
+import { glibLeaves } from '../../shared/goldbox-glib-catalog.ts';
+import { decodeGlibImage, isGlibPaletteBlock, readGlibPalette } from '../../shared/goldbox-glib-image.ts';
 import { readBlock } from '../../shared/goldbox-glib.ts';
 import { TREASURE_EXE_WALLSETS } from '../../shared/goldbox-ecl.ts';
 import { glibById, image, tileBanks } from '../../gatewaytothesavagefrontier/amiga/export-view.ts';
@@ -79,9 +80,28 @@ export function exportEngineData(dataDir: string, outDir: string): void {
     colours[id] = found;
   }
 
+  // script blocks without their 2-byte tag
+  const scripts = Object.fromEntries([...glibById(resolve(dataDir, 'diskb/ecl.glb'))].map(([id, block]) => [id, b64(block.subarray(2))]));
+
+  const pictures: Record<string, { width: number; height: number; pixels: string; palette?: number[][] }> = {};
+  let palettePicture = '';
+  let own: number[][] | undefined;
+  for (const leaf of glibLeaves(new Uint8Array(readFileSync(resolve(dataDir, 'DiskC/Pic.tlb')))).leaves) {
+    const id = String(leaf.path[0]);
+    if (id !== palettePicture) { palettePicture = id; own = undefined; }
+    if (isGlibPaletteBlock(leaf.data)) { own = readGlibPalette(leaf.data); continue; }
+    if (pictures[id] || leaf.data.length === 8 || ((leaf.data[0] << 8) | leaf.data[1]) > 512) continue;
+    try {
+      const g = decodeGlibImage(leaf.data);
+      pictures[id] = { width: g.width, height: g.height, pixels: b64(g.pixels), ...(own ? { palette: own } : {}) };
+    } catch {
+      // a block that is not an image
+    }
+  }
+
   const sets = Object.fromEntries(Object.entries(TREASURE_EXE_WALLSETS).filter(([id]) => maps[Number(id)]));
   mkdirSync(outDir, { recursive: true });
-  writeFileSync(resolve(outDir, 'engine.json'), JSON.stringify({ palette, colourTable, maps, walls, tiles, skies, sets, colours }));
+  writeFileSync(resolve(outDir, 'engine.json'), JSON.stringify({ palette, colourTable, maps, walls, tiles, skies, sets, colours, scripts, pictures }));
   console.log(`tsf: ${Object.keys(maps).length} maps, ${Object.keys(walls).length} wall sets, ${Object.keys(tiles).length} tile blocks, ${skies.length} sky images`);
 }
 

@@ -1,14 +1,20 @@
 /**
- * Treasures of the Savage Frontier as a shell engine: walking the dungeon maps.
+ * Treasures of the Savage Frontier as a shell engine: walking the dungeon maps
+ * with their scripts.
  *
  * The step, the walls and the clock are the checked ports (`../rules.ts`,
- * `../view.ts`). No scripts run, so nothing on a map happens; locked doors are
- * not opened; the party is a stand-in. The start square, facing and map are the
- * new game's (code, images 0x4D8C4 and 0x2A4E6).
+ * `../view.ts`); the scripts run on `script.ts` (what that passes over is
+ * listed there). Locked doors are not opened; the party is a stand-in. The
+ * start square, facing and block are the new game's (code, images 0x4D8C4 and
+ * 0x2A4E6).
  */
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine.ts';
-import { type Facing } from '../../gatewaytothesavagefrontier/view.ts';
+import { newVmState } from '../../gatewaytothesavagefrontier/vm.ts';
+import { squareAt, type Facing } from '../../gatewaytothesavagefrontier/view.ts';
+import { scriptWrite } from '../script-mem.ts';
 import { forward, sideAt, turn } from '../rules.ts';
+import { wallAtTreasures } from '../view.ts';
+import { loadBlock, menuAt, newRunner, pump, type Runner, type RunnerHost } from './script.ts';
 
 export const ENGINE_ID = 'tsf';
 export const START = { x: 7, y: 13, facing: 0 as Facing };
@@ -24,11 +30,17 @@ export interface TreasureData {
   skies: { width: number; height: number; x: number; y: number; pixels: string }[];
   sets: Record<string, [number, number, number]>;
   colours: Record<string, { open?: number; roof?: number }>;
+  scripts: Record<string, string>;
+  pictures: Record<string, { width: number; height: number; pixels: string; palette?: number[][] }>;
 }
 
 export const fromBase64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
-export type Cmd = { kind: 'move'; dir: 'forward' | 'left' | 'right' | 'about' } | { kind: 'map'; by: 1 | -1 };
+export type Cmd =
+  | { kind: 'move'; dir: 'forward' | 'left' | 'right' | 'about' }
+  | { kind: 'map'; by: 1 | -1 }
+  | { kind: 'key' }
+  | { kind: 'choose'; n: number };
 export type Ev = { type: 'message'; text: string };
 
 export interface State {
@@ -38,20 +50,72 @@ export interface State {
   x: number;
   y: number;
   facing: Facing;
-  /** script words 5..11 */
-  clock: number[];
+  run: Runner;
   message: string;
 }
 
-export type View = Omit<State, 'data' | 'clock'> & { day: number; hour: number; minute: number };
+export interface View {
+  map: number; planes: Uint8Array; x: number; y: number; facing: Facing; message: string;
+  day: number; hour: number; minute: number;
+  block: number; lines: string[]; picture: number | null;
+  wait: 'key' | 'menu' | null; choices: string[];
+}
 
 export const mapIds = (data: TreasureData | null) => Object.keys(data?.maps ?? {}).map(Number).sort((a, b) => a - b);
 
-function enter(s: State, id: number): void {
+function loadMap(s: State, id: number): boolean {
+  if (!s.data?.maps[id]) return false;
   s.map = id;
-  s.planes = s.data ? fromBase64(s.data.maps[id]) : new Uint8Array(1024);
+  s.planes = fromBase64(s.data.maps[id]);
+  return true;
+}
+
+function host(s: State, events: Ev[]): RunnerHost {
+  const note = (text: string) => {
+    s.message = text;
+    events.push({ type: 'message', text });
+  };
+  const g = s.run.mem.globals;
+  return {
+    block: (id) => (s.data?.scripts[id] === undefined ? undefined : fromBase64(s.data.scripts[id])),
+    loadMap: (id) => { if (!loadMap(s, id)) note(`Map ${id} is not one the remake can draw.`); },
+    note,
+    entered(id) { if (!s.data?.maps[id]) note('The party leaves for a part of the game not drawn yet.'); },
+    sync(direction) {
+      if (direction === 'out') {
+        Object.assign(s, { x: g.mapX & 15, y: g.mapY & 15, facing: (g.facing & 6) as Facing });
+        return;
+      }
+      const map = { planes: s.planes, level: s.map };
+      Object.assign(g, { mapX: s.x, mapY: s.y, facing: s.facing, value2D: squareAt(map, s.x, s.y), value32: wallAtTreasures(map, s.x, s.y, s.facing) });
+    },
+    move() {
+      const map = { planes: s.planes, level: s.map };
+      const words = s.run.mem.words;
+      const side = sideAt(map, s.x, s.y, s.facing);
+      const step = { map, x: s.x, y: s.y, facing: s.facing, blocked: words[3], search: words[0x19], clock: Array.from(words.subarray(5, 12)) };
+      const moved = forward(step) === 'moved';
+      words[3] = step.blocked;
+      words.set(step.clock, 5);
+      if (moved) Object.assign(s, { x: step.x, y: step.y });
+      else {
+        note(side === 0 ? 'The way is closed.' : 'A locked door. Opening it is not in the remake yet.');
+        // no look script where no step was taken
+        s.run.queue = s.run.queue.filter((p) => p !== 'look');
+      }
+    },
+  };
+}
+
+/** a new game, or a jump to another map by the remake's shortcut */
+function enter(s: State, id: number, events: Ev[]): void {
+  const run = s.run;
   Object.assign(s, START);
-  s.message = `Map ${id}.`;
+  run.mem.words[0x16] = id;
+  Object.assign(run, { vm: null, wait: null, lines: [], unread: false, picture: null, queue: ['entry', 'step', 'look'] });
+  loadMap(s, id);
+  loadBlock(run, host(s, events), id);
+  pump(run, host(s, events));
 }
 
 export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureData | null, State, Cmd, Ev, View> {
@@ -67,44 +131,89 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
       if (!data) throw new Error('run `npm run tsf:extract` first');
       return data;
     },
-    newGame(world) {
-      const s: State = { data: world, map: 0, planes: new Uint8Array(1024), ...START, clock: [0, 0, 0, 0, 0, 0, 0], message: '' };
+    newGame(world, seed) {
+      const s: State = { data: world, map: 0, planes: new Uint8Array(1024), ...START, run: newRunner(seed), message: '' };
       // noon, so that the sky is the day's
-      s.clock[3] = 12;
-      if (world) enter(s, START_MAP);
+      s.run.mem.words[8] = 12;
+      if (world) enter(s, START_MAP, []);
       return s;
     },
     step(s, cmds) {
       const events: Ev[] = [];
+      const run = s.run;
       for (const c of cmds) {
+        const wait = run.wait;
+        if (wait) {
+          if (wait.kind === 'menu') {
+            if (c.kind !== 'choose') continue;
+            const menu = menuAt(run, wait.at);
+            if (c.n < 0 || c.n >= menu.choices.length) continue;
+            scriptWrite(run.mem, menu.to, c.n);
+          } else if (c.kind !== 'key') continue;
+          run.wait = null;
+          run.unread = false;
+          s.message = '';
+          pump(run, host(s, events));
+          continue;
+        }
+        if (c.kind === 'key' || c.kind === 'choose') continue;
         s.message = '';
         if (c.kind === 'map') {
           const ids = mapIds(s.data);
-          if (ids.length) enter(s, ids[(ids.indexOf(s.map) + c.by + ids.length) % ids.length]);
-        } else if (c.dir !== 'forward') s.facing = turn(s.facing, c.dir);
-        else {
-          const map = { planes: s.planes, level: s.map };
-          const side = sideAt(map, s.x, s.y, s.facing);
-          const step = { map, x: s.x, y: s.y, facing: s.facing, blocked: 0, search: 0, clock: s.clock };
-          if (forward(step) === 'moved') Object.assign(s, { x: step.x, y: step.y });
-          else s.message = side === 0 ? 'The way is closed.' : 'A locked door. Opening it is not in the remake yet.';
+          if (ids.length) enter(s, ids[(ids.indexOf(s.map) + c.by + ids.length) % ids.length], events);
+          continue;
         }
-        if (s.message) events.push({ type: 'message', text: s.message });
+        run.lines = [];
+        run.unread = false;
+        run.picture = null;
+        if (c.dir === 'forward') run.queue = ['step', 'move', 'look'];
+        else {
+          s.facing = turn(s.facing, c.dir);
+          run.queue = ['look'];
+        }
+        pump(run, host(s, events));
       }
       return events;
     },
     view(s) {
-      const { map, planes, x, y, facing, message, clock } = s;
-      return { map, planes, x, y, facing, message, day: clock[4], hour: clock[3], minute: clock[2] * 10 + clock[1] };
+      const { map, planes, x, y, facing, message, run } = s;
+      const clock = run.mem.words.subarray(5, 12);
+      const menu = run.wait?.kind === 'menu' ? menuAt(run, run.wait.at) : null;
+      return {
+        map, planes, x, y, facing, message, day: clock[4], hour: clock[3], minute: clock[2] * 10 + clock[1],
+        block: run.block, lines: [...run.lines], picture: run.picture, wait: run.wait?.kind ?? null, choices: menu?.choices ?? [],
+      };
     },
+    // only what differs from the block as stored goes into a save, and no text
     save(s) {
-      // the art and the map planes come back from the data on load
-      return new TextEncoder().encode(JSON.stringify({ version: 1, ...s, data: undefined, planes: undefined }));
+      const run = s.run;
+      const stored = s.data?.scripts[run.block] === undefined ? new Uint8Array(0) : fromBase64(s.data.scripts[run.block]);
+      const changed: [number, number][] = [];
+      run.mem.script.forEach((v, i) => { if (v !== (stored[i] ?? 0)) changed.push([i, v]); });
+      const words: [number, number][] = [];
+      run.mem.words.forEach((v, i) => { if (v) words.push([i, v]); });
+      const vm = run.vm && { pc: run.vm.pc, stack: run.vm.stack, flags: run.vm.flags };
+      return new TextEncoder().encode(JSON.stringify({
+        version: 2, map: s.map, x: s.x, y: s.y, facing: s.facing, block: run.block, changed, words, vm,
+        queue: run.queue, wait: run.wait, picture: run.picture, seed: run.seed,
+      }));
     },
     restore(world, bytes) {
-      const { version, ...rest } = JSON.parse(new TextDecoder().decode(bytes));
-      if (version !== 1) throw new Error(`unknown save version ${version}`);
-      return { ...rest, data: world, planes: world ? fromBase64(world.maps[rest.map]) : new Uint8Array(1024) };
+      const j = JSON.parse(new TextDecoder().decode(bytes));
+      if (j.version !== 1 && j.version !== 2) throw new Error(`unknown save version ${j.version}`);
+      const s: State = { data: world, map: 0, planes: new Uint8Array(1024), x: j.x, y: j.y, facing: j.facing, run: newRunner(j.seed ?? 1), message: '' };
+      const run = s.run;
+      loadMap(s, j.map);
+      loadBlock(run, host(s, []), j.block ?? j.map);
+      if (j.version === 1) {
+        run.mem.words.set(j.clock ?? [], 5);
+        return s;
+      }
+      for (const [i, v] of j.changed) run.mem.script[i] = v;
+      for (const [i, v] of j.words) run.mem.words[i] = v;
+      if (j.vm) run.vm = { ...newVmState(j.vm.pc), stack: j.vm.stack, flags: j.vm.flags };
+      Object.assign(run, { queue: j.queue, wait: j.wait, picture: j.picture });
+      return s;
     },
     coverage(): CoverageRow[] {
       return [
@@ -112,7 +221,10 @@ export function makeTreasureEngine(data: TreasureData | null): Engine<TreasureDa
         { area: 'forward step and clock', grade: 'harness' },
         { area: 'turning', grade: 'code' },
         { area: 'start map, square and facing', grade: 'code', note: "the block's entry script, which may move the party, does not run; [ and ] change maps (remake shortcut)" },
-        { area: 'scripts, events, encounters, stairs', grade: 'open', note: 'nothing on a map happens' },
+        { area: 'script computing commands', grade: 'harness' },
+        { area: 'script text, pictures, horizontal menu, map and block loading', grade: 'code' },
+        { area: 'encounters, fights, treasure, parley, surprise, party strength, damage', grade: 'stub', note: 'passed over; party strength reads as 0' },
+        { area: 'typed answers', grade: 'open', note: 'the script stops there' },
         { area: 'locked doors', grade: 'open' },
         { area: 'party, items, combat', grade: 'stub', note: 'a stand-in party; no saved game is read' },
         { area: 'wilderness', grade: 'open' },

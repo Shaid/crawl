@@ -45,19 +45,46 @@ export function createTreasureView(ctx: ViewContext): ViewSurface {
     render(view) {
       const v = view as View;
       const data = (ctx.state() as State).data;
-      const key = JSON.stringify([v.map, v.x, v.y, v.facing, v.hour, v.message]);
+      const key = JSON.stringify([v.map, v.x, v.y, v.facing, v.hour, v.message, v.lines, v.picture, v.wait, v.choices]);
       if (!data || key === last) return;
       last = key;
       small.getContext('2d')!.putImageData(new ImageData(renderView(data, v), WINDOW.width, WINDOW.height), 0, 0);
       c.imageSmoothingEnabled = false;
       c.fillStyle = '#000';
       c.fillRect(0, 0, 320, 200);
-      c.drawImage(small, 8, 12, WINDOW.width * 2, WINDOW.height * 2);
+      const picture = v.picture === null ? undefined : data.pictures[v.picture];
+      if (picture) {
+        const pixels = fromBase64(picture.pixels);
+        const rgba = new Uint8ClampedArray(picture.width * picture.height * 4);
+        pixels.forEach((p, i) => rgba.set([...((picture.palette ?? data.palette)[p] ?? data.palette[p] ?? [0, 0, 0]), p === 0xff ? 0 : 255], i * 4));
+        const own = document.createElement('canvas');
+        own.width = picture.width;
+        own.height = picture.height;
+        own.getContext('2d')!.putImageData(new ImageData(rgba, picture.width, picture.height), 0, 0);
+        small.getContext('2d')!.drawImage(own, 0, 0);
+      }
+      c.drawImage(small, 4, 4, WINDOW.width * 1.5, WINDOW.height * 1.5);
       c.fillStyle = '#ccc';
       c.font = '8px monospace';
-      const lines = [`Map ${v.map}`, `${v.x},${v.y} ${DIRECTIONS[v.facing]}`, `${String(v.hour).padStart(2, '0')}:${String(v.minute).padStart(2, '0')}`, '', 'Stand-in party', 'No scripts yet', '[ ] other maps'];
-      lines.forEach((l, i) => c.fillText(l, 194, 20 + 11 * i));
-      c.fillText(v.message, 8, 196);
+      c.fillText(`Map ${v.map}  ${v.x},${v.y} ${DIRECTIONS[v.facing]}`, 142, 12);
+      c.fillText(`${String(v.hour).padStart(2, '0')}:${String(v.minute).padStart(2, '0')}  stand-in party`, 142, 22);
+      // the script's text under the picture, then the choices
+      const rows: string[] = [];
+      for (const line of v.lines) {
+        let row = '';
+        for (const word of line.split(' ')) {
+          if (row && row.length + word.length >= 64) { rows.push(row); row = ''; }
+          row += (row ? ' ' : '') + word;
+        }
+        if (row) rows.push(row);
+      }
+      rows.slice(-5).forEach((l, i) => c.fillText(l, 4, 148 + 9 * i));
+      v.choices.forEach((l, i) => c.fillText(`${i + 1} ${l}`, 142, 40 + 10 * i));
+      if (v.wait === 'key') c.fillText('Return to go on', 142, 130);
+      c.fillText(v.message.slice(0, 66), 4, 196);
+      // a picture drawn into the view must not stay for the next one
+      last = picture ? '' : last;
+      last ||= key;
     },
     dispose() {},
   };

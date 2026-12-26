@@ -10,12 +10,7 @@ import { OPCODE_TABLE_TSF } from '../shared/goldbox-ecl-exe.ts';
 import { TREASURE_WALLSET_LOAD, eclAddrToPos, reachabilityScanWallsets, readEclHeader } from '../shared/goldbox-ecl.ts';
 import { glibById } from '../gatewaytothesavagefrontier/amiga/export-view.ts';
 import { COMMANDS } from '../gatewaytothesavagefrontier/vm.ts';
-
-/** the commands run on this game's handlers (oracle/vm.py) and equal in the port */
-export const CHECKED = new Set([
-  0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x13, 0x14, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b,
-  0x25, 0x26, 0x2a, 0x2f, 0x30, 0x32, 0x35, 0x3b, 0x3f, 0x40,
-]);
+import { CHECKED } from './vm.ts';
 
 export function census(dataDir: string) {
   const counts = new Map<number, number>();

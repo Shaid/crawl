@@ -16,6 +16,12 @@ export type TreasureVm = Vm<VmMemory>;
 export const TSF_SKIP: readonly number[] = [
   0, 1, 1, 2, 3, 3, 3, 3, 2, 2, 1, 3, 4, 0, 1, 2, 2, 1, 1, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 1, 1, 2, 0, 0, 0, 0, 0, 0, 3, 0, 3, 0, 1, 1, 5, 3, 3, 0, 1, 0, 1, 3, 1, 2, 1, 1, 0, 3, 1, 0, 0, 1, 1, 2, 4, 4, 4,
 ];
+/** the commands run on this game's handlers (oracle/vm.py) and equal in the port */
+export const CHECKED = new Set([
+  0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x13, 0x14, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b,
+  0x25, 0x26, 0x2a, 0x2f, 0x30, 0x32, 0x35, 0x3b, 0x3f, 0x40,
+]);
+
 /** where a division's remainder goes */
 const REMAINDER = 0x29;
 

@@ -136,6 +136,31 @@ walking and turning, the 3D view, save and load.
 - **The engine still runs no script.** Whether a protection question lies on
   the start block's way in was not examined.
 
+## Round 6 (2026-12-26): scripts in play
+
+`remake/script.ts` runs a block's entry, step and look scripts: on entering a
+block entry, step, look; on a forward step the step script, the move, the look
+script (Gateway's order; not re-traced here).
+
+- **Run** (code grade unless the command is a checked computing one): print
+  0x11, print page 0x12, new line 0x33, picture 0x0E, pause 0x3A, horizontal
+  menu 0x2B, load script 0x20, load area 0x42 (the map). 0x31 is not reached by
+  the static walk and stops the script.
+- **Passed over** with operands taken from the executable's counts
+  (goldbox-ecl-exe.ts), so the script stays in step: 0x0B, 0x0C, 0x0D, 0x1C,
+  0x1D (writes 0), 0x21, 0x22, 0x23, 0x24, 0x27, 0x2C, 0x2D, 0x2E, 0x34,
+  0x36-0x39, 0x3C-0x3E, 0x41, 0x43. Which way a script goes after one of these
+  is therefore not the game's.
+- **Typed answers** (0x0F, 0x10): the script stops. Block 16 has none, so no
+  protection question lies on the start block's script path; blocks 21 and 24
+  ask for typed input (not read). Questions asked by the program itself before
+  play are not run.
+- **Saves** hold changed script bytes, the non-zero script words and the
+  script's place; no text.
+- **Seen in the shell** by player keys: text, menus, pictures, and the party
+  leaving block 16 for block 51 (the wilderness, not drawn). No stairs to a
+  second dungeon map were met.
+
 ## Decision
 
 1. **Own modules** for script memory and for whatever reads or writes named

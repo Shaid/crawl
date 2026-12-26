@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dataHunk, exportEngineData, PALETTE_AT } from '../amiga/export-engine.ts';
-import { makeTreasureEngine, START, type TreasureData } from '../remake/engine.ts';
+import { makeTreasureEngine, START, type Cmd, type TreasureData } from '../remake/engine.ts';
 import { renderView } from '../remake/view-factory.ts';
 import paletteVectors from '../vectors/palette.json';
 
@@ -29,14 +29,35 @@ describe.skipIf(!existsSync(join(dir, 'Treasure')))('treasures walking', () => {
     const engine = makeTreasureEngine(data);
     const s = engine.newGame(data, 1);
     expect([s.map, s.x, s.y, s.facing]).toEqual([16, START.x, START.y, START.facing]);
-    engine.step(s, [{ kind: 'move', dir: 'forward' }]);
-    expect([s.x, s.y]).toEqual([7, 12]);
+    for (let i = 0; i < 50 && s.run.wait; i++) engine.step(s, [s.run.wait.kind === 'menu' ? { kind: 'choose', n: 0 } : { kind: 'key' }]);
+    expect(s.run.wait).toBeNull();
     expect(new Set(renderView(data, engine.view(s))).size).toBeGreaterThan(3);
     const back = engine.restore(data, engine.save(s));
-    expect(engine.view(back)).toEqual(engine.view(s));
+    expect({ ...engine.view(back), lines: [], message: '' }).toEqual({ ...engine.view(s), lines: [], message: '' });
     for (let i = 0; i < 29; i++) {
       engine.step(s, [{ kind: 'map', by: 1 }]);
       renderView(data, engine.view(s));
+    }
+  });
+
+  it('runs the start block: a menu, a picture, another block, and the same through save and load', () => {
+    const engine = makeTreasureEngine(data);
+    const cmd = (k: string) => (k === 'W' ? { kind: 'move', dir: 'forward' } : k === 'A' ? { kind: 'move', dir: 'left' }
+      : k === 'D' ? { kind: 'move', dir: 'right' } : k === '_' ? { kind: 'key' } : { kind: 'choose', n: Number(k) - 1 }) as Cmd;
+    const play = (keys: string, reload: boolean) => {
+      let s = engine.newGame(data, 1);
+      const waits = new Set<string>();
+      for (const k of keys) {
+        if (reload) s = engine.restore(data, engine.save(s));
+        engine.step(s, [cmd(k)]);
+        if (s.run.wait) waits.add(s.run.wait.kind);
+      }
+      const { x, y, facing, block, picture, wait } = engine.view(s);
+      return { x, y, facing, block, picture, wait, waits: [...waits].sort() };
+    };
+    for (const reload of [false, true]) {
+      expect(play('W1WWAWWWWDW', reload)).toEqual({ x: 3, y: 9, facing: 0, block: 16, picture: 28, wait: 'key', waits: ['key', 'menu'] });
+      expect(play('W1WAWWWWWWWWW2_', reload).block).toBe(51);
     }
   });
 });
