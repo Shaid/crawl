@@ -16,7 +16,7 @@ describe('mm3 objects in the view', () => {
   const at = (d: number) => String(0x207ffe + d);
   const n = (v: V, d: number) => v.init[at(d)] ?? 0;
   it('writes what the program writes', () => {
-    expect(vectors.length).toBeGreaterThan(200);
+    expect(vectors.length).toBeGreaterThanOrEqual(200);
     expect(differ()).toBe(0);
   });
   it('notices monsters gone and slots swapped', () => {

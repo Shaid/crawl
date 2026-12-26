@@ -4,7 +4,7 @@
  * draw list at A4+0x21FE; `drawList` reads it back the way the blitter `R+0x2398` does. Verified under Unicorn
  * (rules_oracle/rules7.py, __tests__/walk.test.ts). The decision tables are generated (`view-tables.ts`).
  *
- * Objects are in `objects.ts`, monsters in `monsters-view.ts`. Not ported: spell effects and missiles in the view.
+ * Objects are in `objects.ts`, monsters in `monsters-view.ts`. Missiles are drawn here; other spell pictures over the view are not ported.
  */
 import { g, type Mem } from './rules-mem';
 import { objectLayer, objectsSeen, stepFrames, FAR, MID, NEAR, HERE, type Spot, type Writer } from './objects';
@@ -13,6 +13,11 @@ import { cellAt, wallAt, BLOCK, MAZE, W } from './walk';
 import { GROUND, MIDDLE, OUTDOOR, SAMPLES, WALLS_FAR, WALLS_NEAR, type Graph, type Item } from './view-tables';
 
 export const LIST = 0x21fe;
+/** the slot of the picture the missiles in flight are drawn with */
+export const MISSILE_SHEET = 0xdca;
+/** what stands in for a loaded `pow<n>.icn` in that slot and in draw lists (the program keeps its address there) */
+export const missileMark = (n: number) => (0x00bb0000 + n) >>> 0;
+export const missileOf = (mark: number) => ((mark & 0xffff0000) >>> 0 === 0x00bb0000 ? mark & 0xffff : -1);
 /** pointers to the loaded sprite sheets (and two other A4 slots the list names) */
 export const SHEET = { wall1: 0xc6a, wall2: 0xc6e, wall3: 0xc72, wall4: 0xc76, sky: 0xc86, wall5: 0xc7a, wall6: 0xc7e, wall7: 0xc82, water: 0xc8a } as const;
 
@@ -54,6 +59,7 @@ class List implements Writer {
   word(v: number) { this.at += 2; this.m.w16(g(this.at), v & 0xffff); }
   long(v: number) { this.at += 2; this.m.w32(g(this.at), v); this.at += 2; }
   sheet(d: number) { this.word(0xffff); this.long(this.m.r32(g(d))); }
+  put(x: number, y: number, flags: number, frame: number) { this.word(x); this.word(y); this.word(flags); this.word(frame); }
   item(it: Item) {
     if ('sheet' in it) return this.sheet(it.sheet);
     const [x, y, flags, frame] = it;
@@ -75,7 +81,41 @@ function layer(m: Mem, list: Writer, objects: readonly Spot[], monsters: readonl
   monsterLayer(m, list, monsters);
 }
 
-/** `OV4+0x3314` without spell effects: animation counters, the sky and floor, the scenery, the walls and what stands between them */
+/** the wall kinds ahead that stop a missile out of doors */
+const STOPS = new Set([1, 3, 5, 6, 7, 8, 11]);
+/** by a missile's step: the two wall flags indoors, the two squares looked at out of doors (-1 = the party's own) */
+const FLIGHT = [
+  { walls: [0x707f, 0x7032], ahead: [-1, 7] },
+  { walls: [0x7084, 0x7035], ahead: [7, 0x0e] },
+  { walls: [0x708b, 0x7038], ahead: [0x0e, 0x1b] },
+  { walls: [0x7094, 0x703d], ahead: [0x1d, 0x28] },
+] as const;
+
+/**
+ * The missiles of one depth (`k` = 3 farthest .. 0 the party's square): eight slots at `A4+0x21E8` (0 = free, else the
+ * step 1..4), with the step less one noted at `-0x333A` as the redraw began. A missile going out (`A4-0x33A9` clear)
+ * ends at a wall; each one drawn moves on a step, out (1, 2, 3, 4, gone) or in (down to 0).
+ */
+function missiles(m: Mem, list: List, k: number, stopped: (walls: readonly number[], ahead: readonly number[]) => boolean): void {
+  const { walls, ahead } = FLIGHT[k]!;
+  for (let i = 0; i < 8; i++) {
+    if (!u8(m, 0x21e8 + i) || u8(m, 0x333a + i) !== k) continue;
+    if (!u8(m, -0x33a9) && stopped(walls, ahead)) { m.w8(g(0x21e8 + i), 0); continue; }
+    list.sheet(MISSILE_SHEET);
+    const arrow = m.r16(g(-0x351a)) !== 0;
+    list.put(u8(m, -0x3361 - 18 * k + i), u8(m, -0x3358 - 18 * k + i), (k << 8) | (arrow ? 0 : i % 2), arrow ? (i % 2) * 3 + (k % 3) : k % 3);
+    m.w8(g(0x21e8 + i), u8(m, -0x33a9) ? u8(m, 0x21e8 + i) - 1 : (u8(m, 0x21e8 + i) + 1) % 5);
+  }
+}
+
+/** when the last missile is gone the composer frees their picture, which is what the fight's redraw loops wait for */
+function landed(m: Mem): void {
+  let flying = false;
+  for (let i = 0; i < 8; i++) if (u8(m, 0x21e8 + i)) flying = true;
+  if (m.r32(g(MISSILE_SHEET)) && !flying) { m.w32(g(MISSILE_SHEET), 0); m.w8(g(-0x33ab), 0); }
+}
+
+/** `OV4+0x3314` without the other spell effects: animation counters, the sky and floor, the scenery, the walls and what stands between them */
 export function composeIndoor(m: Mem, o: ViewOpts = {}): void {
   stepFrames(m);
   for (let i = 0; i < 8; i++) m.w8(g(0x333a + i), u8(m, 0x21e8 + i) - 1);
@@ -88,17 +128,23 @@ export function composeIndoor(m: Mem, o: ViewOpts = {}): void {
   m.w32(g(0x220e), m.r32(g(SHEET.wall4)));
   const list = new List(m, o);
   list.run(GROUND);
+  const walled = (walls: readonly number[]) => walls.some(d => u8(m, d) !== 0);
   layer(m, list, FAR, FAR_MONSTERS);
+  missiles(m, list, 3, walled);
   list.sheet(SHEET.wall3);
   list.run(MIDDLE);
   layer(m, list, MID, MID_MONSTERS);
+  missiles(m, list, 2, walled);
   list.sheet(SHEET.wall2);
   list.run(WALLS_FAR);
   layer(m, list, NEAR, NEAR_MONSTERS);
+  missiles(m, list, 1, walled);
   list.sheet(SHEET.wall1);
   list.run(WALLS_NEAR);
   layer(m, list, [HERE], HERE_MONSTERS);
+  missiles(m, list, 0, walled);
   list.word(0xffff); list.word(0); list.word(0);
+  landed(m);
 }
 
 /** one redraw of an indoor view */
@@ -110,7 +156,7 @@ export function redrawIndoor(m: Mem, o: ViewOpts = {}): void {
 }
 
 /**
- * `OV4+0x50B2`, the outdoor composer, without its missiles: the counters, the sky, 25 squares of ground (the wall word's
+ * `OV4+0x50B2`, the outdoor composer: the counters, the sky, 25 squares of ground (the wall word's
  * bits 4-6 pick one of the map record's ground pictures, 0 is water), what stands on 23 of them (bits 0-2) and the four
  * layers of objects and monsters between.
  */
@@ -128,9 +174,15 @@ export function composeOutdoor(m: Mem, o: { plainGround?: boolean; noThings?: bo
   const read = (i: number, mask: number) => i < 0 ? wallAt(m, px, py, mask)
     : wallAt(m, s16(px + s8(u8(m, W.dx + f * 0x2e + i))), s16(py + s8(u8(m, W.dy + f * 0x2e + i))), mask);
   const sheet = (kind: number) => SHEET.wall1 + 4 * (kind - 1);
+  // out of doors the two squares are read afresh: a kind that stops at the nearer, then ground that rises at the farther
+  const blocked = (_: readonly number[], [near, far]: readonly number[]) => {
+    if (STOPS.has(read(near!, 7))) return true;
+    if (read(far!, 0x70)) return u8(m, -0x33a6) !== 0;
+    return read(near!, m.r16(g(-0x32fa + 2 * f))) !== 0 && read(far!, 0x70) !== 0;
+  };
   const layers = [[FAR, FAR_MONSTERS], [MID, MID_MONSTERS], [NEAR, NEAR_MONSTERS], [[HERE], HERE_MONSTERS]] as const;
   for (const row of OUTDOOR) {
-    if ('layer' in row) { const [objects, monsters] = layers[row.layer]!; layer(m, list, objects, monsters); }
+    if ('layer' in row) { const [objects, monsters] = layers[row.layer]!; layer(m, list, objects, monsters); missiles(m, list, 3 - row.layer, blocked); }
     else if ('ground' in row) {
       const kind = o.plainGround ? 0 : read(row.ground, 0x70) >> 4;
       list.sheet(kind ? sheet(kind) : SHEET.water);
@@ -143,6 +195,7 @@ export function composeOutdoor(m: Mem, o: { plainGround?: boolean; noThings?: bo
     }
   }
   list.word(0xffff); list.word(0); list.word(0);
+  landed(m);
 }
 
 /** one redraw of an outdoor view (`OV4+0x5068`): the flags are cleared and no walls are sampled */

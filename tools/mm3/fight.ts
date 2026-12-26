@@ -53,6 +53,8 @@ export const UNPORTED_SPELLS = new Set([24, 37]);
 export interface FightHost {
   /** the program's redraw: the view flags again, then which monsters are seen and engaged */
   redraw(): void;
+  /** the live game's: what stands for the loaded `pow<n>.icn`. With it the program's waits for a flight really redraw; without it the harness's stubs are followed */
+  load?: (n: number) => number;
   /** `OV4+0x10386(1)`: a minute goes by */
   time(): void;
   /** a key inside one of the sub-screens (spells, a member or element, the quick action) */
@@ -111,6 +113,15 @@ export function shoot(m: Mem, s: Shot): void {
   }
 }
 
+/** the main screen's key S */
+export const SHOOT_KEY = 83;
+/** `R+0x114E4`: everyone who can shoot does, outside a fight; the ranks ahead are struck as the arrows reach them */
+export function partyShoot(m: Mem, host: FightHost): void {
+  m.w16(g(0x332c), 2);
+  m.w16(g(0x332e), 0);
+  spellEngine(m, host)(0xb);
+}
+
 /** `CODE+0x98CA` whole: the monsters step, those that shoot do, and the volley falls (`+0xC5FA`) */
 export function monstersAct(m: Mem, host: FightHost): void {
   const shots = monstersMove(m);
@@ -118,7 +129,7 @@ export function monstersAct(m: Mem, host: FightHost): void {
   for (const s of shots) shoot(m, s);
   if (!u8(m, -0x33a9) || host.noVolley) return;
   for (const s of shots) host.note?.({ e: 'shot', type: s.type });
-  encounterVolley(m, { resource: [], turn: id => theirTurn(m, host, id) });
+  encounterVolley(m, { resource: [], load: host.load, redraw: host.load && (() => host.redraw()), turn: id => theirTurn(m, host, id) });
 }
 
 /** `R+0x11502` up to its first wait for a command; false = the fight ended on the way */
@@ -211,7 +222,7 @@ function spellEngine(m: Mem, host: FightHost): (anim: number) => void {
       host.note?.({ e: 'attack', member: chrIndex(caster), monster: t, type, damage: killed ? before : before - left, killed });
     }
   };
-  return anim => { combatEngine(m, anim, [], { hit, redraw: () => host.redraw(), walkAt: (x, y, mask) => wallAt(m, x, y, mask), done: () => handOut(m, host) }); };
+  return anim => { combatEngine(m, anim, [], { hit, redraw: () => host.redraw(), load: host.load, walkAt: (x, y, mask) => wallAt(m, x, y, mask), done: () => handOut(m, host) }); };
 }
 
 /** what the item screen needs of its caller; `who` is the member whose screen was opened */

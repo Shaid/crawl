@@ -10,7 +10,7 @@ import { paintView, type SheetsJson } from '../remake/draw';
 import { dataHunkOf } from '../remake/data-hunk';
 import { sheetMark } from '../remake/engine';
 import { g, type Mem } from '../rules-mem';
-import { drawList, LIST, SHEET } from '../view';
+import { drawList, LIST, missileMark, SHEET } from '../view';
 import { EXE } from './retail';
 import { load } from './vectors';
 
@@ -68,7 +68,7 @@ describe('mm3 draw list painting', () => {
 const VIEWS = 'tools/mm3/rules_oracle/generated/paintviews.json';
 const OUT_VIEWS = 'tools/mm3/rules_oracle/generated/outpaintviews.json';
 const SHEETS = 'public/assets/mm3/amiga/engine/sheets.json';
-interface Retail { pictures: string[]; objects: number[]; withObjects: number; series: string; night: number; withMonsters: number; engaged: number; monsters: number[]; splats: number; marks: Record<string, number>; ground: string[] | null; skyAt: number; list: string; sha: string }
+interface Retail { missile?: [number, number] | null; pictures: string[]; objects: number[]; withObjects: number; series: string; night: number; withMonsters: number; engaged: number; monsters: number[]; splats: number; marks: Record<string, number>; ground: string[] | null; skyAt: number; list: string; sha: string }
 
 /** one recorded view painted by the port */
 function paint(sheets: SheetsJson, v: Retail, ground?: string[]) {
@@ -76,7 +76,7 @@ function paint(sheets: SheetsJson, v: Retail, ground?: string[]) {
   const byte = (a: number) => list[a - g(LIST)] ?? 0;
   const mem = { r8: byte, r16: (a: number) => (byte(a) << 8) | byte(a + 1), r32: (a: number) => ((byte(a) << 24) | (byte(a + 1) << 16) | (byte(a + 2) << 8) | byte(a + 3)) >>> 0 } as Mem;
   // the program's file addresses, named as the engine's marks
-  const marks = new Map<number, number>([...(v.objects ?? []).map((at, i): [number, number] => [at, sheetMark(0xc4a + 4 * i)]), ...Object.entries(v.marks).map(([d, at]): [number, number] => [at, sheetMark(Number(d))]), [v.skyAt, sheetMark(SHEET.sky)], ...v.monsters.map((at, i): [number, number] => [at, sheetMark(0xc5e + 4 * i)]), [v.splats, sheetMark(0xcaa)]]);
+  const marks = new Map<number, number>([...(v.objects ?? []).map((at, i): [number, number] => [at, sheetMark(0xc4a + 4 * i)]), ...Object.entries(v.marks).map(([d, at]): [number, number] => [at, sheetMark(Number(d))]), [v.skyAt, sheetMark(SHEET.sky)], ...v.monsters.map((at, i): [number, number] => [at, sheetMark(0xc5e + 4 * i)]), [v.splats, sheetMark(0xcaa)], ...(v.missile ? [[v.missile[0], missileMark(v.missile[1])] as [number, number]] : [])]);
   const draws = drawList(mem).map(d => ({ ...d, sheet: marks.get(d.sheet) ?? 0 }));
   const screen = new Uint8Array(64000).fill(255);
   // a picture the program's disk does not hold under the table's name is left out by both
@@ -120,3 +120,20 @@ describe.skipIf(!existsSync(OUT_VIEWS) || !existsSync(SHEETS))("mm3 painter on t
     expect(bad(g => [...g.slice(1, 7), g[0]!, g[7]!])).toBeGreaterThan(views.length / 2);
   });
 });
+
+/** the same views with missiles in flight (`paint.py missileviews` / `missileoutviews`): hashes only, never committed */
+for (const [name, file] of [['indoor', 'tools/mm3/rules_oracle/generated/missilepaintviews.json'], ['outdoor', 'tools/mm3/rules_oracle/generated/missileoutpaintviews.json']] as const) {
+  describe.skipIf(!existsSync(file) || !existsSync(SHEETS))(`mm3 painter on ${name} views with missiles`, () => {
+    it('paints what the program paints', () => {
+      const views = JSON.parse(readFileSync(file, 'utf8')) as Retail[];
+      const sheets = JSON.parse(readFileSync(SHEETS, 'utf8')) as SheetsJson;
+      const drawn = views.filter(v => [...Buffer.from(v.list, 'base64')].length > 0 && v.missile);
+      const results = drawn.map(v => ({ r: paint(sheets, v, v.ground ?? undefined), v }));
+      expect(results.filter(x => x.r.sha !== x.v.sha).length).toBe(0);
+      // null control: the missiles left out
+      const bare = results.filter(x => paint(sheets, { ...x.v, missile: null }, x.v.ground ?? undefined).sha !== x.v.sha).length;
+      expect(views.length).toBeGreaterThan(200);
+      expect(bare).toBeGreaterThan(views.length / 2);
+    });
+  });
+}

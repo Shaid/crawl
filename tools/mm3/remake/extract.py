@@ -120,6 +120,8 @@ def main():
             monster_pictures[str(v)] = string_at(-0x4d2e + 4 * v).lower() + '.mon'
             add(monster_pictures[str(v)])
     add('charpow.icn')
+    # the pictures of missiles and spell bursts, `pow<n>.icn` by the number the program builds the name from
+    for n in range(32): add('pow%d.icn' % n, quiet=True)
     # their names, through the table the battle panel reads
     # spell and item names, through the tables the casting screen and the hand-out read
     spell_names = {str(i): string_at(-0x4a82 + 4 * i) for i in range(77) if 0x7ffe - 0x4a82 + 4 * i in ptr_hunk}

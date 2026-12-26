@@ -1,7 +1,7 @@
 /** The draw list painted into a 320x200 colour-index picture, item by item as the blitter `R+0x2398` walks it (`../paint.ts`). */
 import { paintCell, prepare, type Cell } from '../paint.ts';
 import type { Draw } from '../view.ts';
-import { SHEET } from '../view.ts';
+import { missileOf, SHEET } from '../view.ts';
 import { sheetMark, type Mm3View } from './engine.ts';
 import { FRAME, faceFile } from '../frame.ts';
 import type { FontJson } from './font.ts';
@@ -32,6 +32,7 @@ export function sheetName(mark: number, v: Pick<Mm3View, 'series' | 'night' | 'p
   const monster = [0, 1, 2].find(i => sheetMark(0xc5e + 4 * i) === mark);
   if (monster !== undefined) return v.pictures[5 + monster] || null;
   if (mark === sheetMark(0xcaa)) return 'charpow.icn';
+  if (missileOf(mark) >= 0) return `pow${missileOf(mark)}.icn`;
   if (mark === sheetMark(SHEET.sky)) return v.night ? 'night.vga' : 'day.vga';
   // outdoors the list names the ground pictures of the map's record (seven slots) and the water
   if (v.ground) {

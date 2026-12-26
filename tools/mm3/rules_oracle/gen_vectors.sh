@@ -47,6 +47,8 @@ for spec in walk:6000:700 cross:3000:300 blocks:600:16 startsq:200:60; do
   $PY rules7.py $unit generated/$unit.json --n $n
   $PY rules7.py subset generated/$unit.json vectors/$unit.json.gz --n $sub
 done
+# the walk's terrain control shows only in rare cases, none of them among the first 700
+$PY rules7.py subset generated/walk.json vectors/walk.json.gz --n 700 --also 727,1589,2042,2690,3110,3203
 $PY rules7.py retailview generated/retailview.json
 # pass 8 units (rules8.py): square events, their index, and the field test / take / set routines
 for spec in events:3000 index:40 cond:2500 take:2500 set:2500; do
@@ -96,3 +98,6 @@ PY
 .venv/bin/python rules17.py vectors/frame.json.gz --n 400
 .venv/bin/python rules13.py vectors/exchange.json.gz --n 250 --exchange
 .venv/bin/python rules18.py vectors/info.json.gz --n 300
+.venv/bin/python rules19.py vectors/missiles.json.gz --n 120
+.venv/bin/python paint.py missileviews generated/missilepaintviews.json
+.venv/bin/python paint.py missileoutviews generated/missileoutpaintviews.json

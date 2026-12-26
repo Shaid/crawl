@@ -693,3 +693,51 @@ number, in a fight too. Harness: `rules13.py --exchange` (400 key scripts; recor
 **Fight reports.** No string of the executable reports a blow, hit or miss (searched by pattern; grade code): the results
 show on the monsters and the strip. The remake's one-line report is its own and goes after 2 s.
 
+
+## 37. Missiles in the view; item power 76 (2026-12-27)
+
+**Slots** (confirmed). Eight bytes at `A4+0x21E8`: 0 = free, else the step of a flight, 1..4. Each composer first
+copies `step - 1` to `A4+0x333A` (bytes), which names the depth: 0 the party's square, 3 the farthest. Flags:
+`A4-0x33A9` set = the flight comes toward the party (monsters' shots), clear = it goes out (the party's shots and
+spells); `A4-0x351A` (word) set = drawn as arrows.
+
+**Drawing** (confirmed). Each composer draws depth 3, 2, 1, 0 in that order, straight after that depth's objects and
+monsters and before the wall or ground sheet of the next nearer depth: indoors `OV4+0x4654`, `0x4E3A`, `0x2ECC`,
+`0x3216`; out of doors `0x628E`, `0x6714`, `0x6AAC`, `0x6F94`. An item is the sheet header `A4+0xDCA` and one entry:
+
+| Field | Value |
+|---|---|
+| x, y | byte tables at `A4-0x3361-18k` and `A4-0x3358-18k` (k = depth), indexed by slot |
+| flags | `k << 8`, plus `slot % 2` unless drawn as arrows |
+| frame | `k % 3`, or `(slot % 2) * 3 + k % 3` for arrows |
+
+An outgoing flight ends where it is blocked, without being drawn: indoors by the wall flags of that depth (`A4+0x707F`
+and `0x7032` for the party's square, then `0x7084`/`0x7035`, `0x708B`/`0x7038`, `0x7094`/`0x703D`); out of doors by the
+wall kinds 1, 3, 5, 6, 7, 8, 11 of the nearer of two squares ahead, or raised ground on the farther (`A4-0x33A6` says
+the party already stands high). One that is drawn moves on: out 1, 2, 3, 4, gone; in down to 0. When no slot is left
+and `A4+0xDCA` holds a picture, the composer frees it and clears `A4-0x33AB`. Sound 9 on a block is not ported here.
+
+**Pictures** (code). `pow<n>.icn`: a monster's shot by its class (`A4-0x53C8` over `A4-0x5D42`), class 12 the shared
+`pow12.icn`; the party's arrows `pow11.icn`; a spell by its animation number. `pow11` and `pow12` are loaded with the
+fight's pictures (`A4-0x167A`, `-0x1676`). `A4+0x21F8`/`0xC22` keep the last one loaded.
+
+**The program waits** (code). The volley `R+0xC5FA` redraws until the picture is freed, and only then gives each shooter
+its turn. The fight's spell and shot engine `OV4+0xE6EA` redraws once before the first rank ahead and once before each
+further one, and stops when the picture is gone, so a wall ends a party's shot short of the ranks behind it.
+
+**Outside a fight** (code). Key S runs `R+0x114E4`: `A4+0x332C` = 2, `0x332E` = 0, the engine with animation 11, then
+the tick `OV4+0x108EC`.
+
+**Item power 76** (confirmed). `OV8+0x2518` adds 5 (a byte) to the user's record at `+0x15`.
+
+Checks: `rules_oracle/rules19.py`, `__tests__/missiles.test.ts` (120 made-up views each indoors and out: same list,
+slots, picture handle; 12 cases of power 76). Null controls: direction turned round, and arrows taken for the other
+kind, each leave under 30 of 120 equal. By pixels, `paint.py missileviews` / `missileoutviews` (hashes, in
+`generated/`, never committed) against the port's painter: every recorded view of the user's maps equal; with the
+missiles left out more than half differ. The made-up states pair arrow frames with `pow11` / `pow12` only, as the
+program does; pairing them with other pictures reads past the picture and gives no verdict.
+
+> **Correction:** the committed `outview.json.gz` (section 33) did not hold up by itself: the scrub took the made-up
+> x/y tables for the program's constants and refilled them from the executable, so 198 of 200 rows failed wherever
+> `generated/outview.json` was absent. `rules7.scrub` now removes a byte only when it equals the file's.
+> `MM3_COMMITTED=1` runs the tests on the committed sets alone, as a fresh checkout does.

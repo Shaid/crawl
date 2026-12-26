@@ -11,6 +11,8 @@ const OUTSIDE = [...'SCRBDVMIQ'].map(c => c.charCodeAt(0));
 
 /** how long our report of a fight's last event stays; ours, the program has no such line */
 const REPORT_MS = 2000;
+/** how long one step of a missile's flight is shown (the program's redraw time is not known) */
+const FLIGHT_MS = 180;
 
 export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   const c = ctx.canvas.getContext('2d')!;
@@ -19,7 +21,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   const sheets = await r.json() as ScreenJson;
   const screen = new Uint8Array(320 * 200), image = c.createImageData(320, 200);
   let last = '', typed = '', asked: Mm3View['ask'] = null, fighting = false, screenOpen: string | null = null;
-  let flashed = '', flashAt = 0;
+  let flashed = '', flashAt = 0, flown = -1, flownAt = 0;
   const back = Uint8Array.from(atob(sheets.back), ch => ch.charCodeAt(0));
   const small = loadFont(sheets.fonts['8']), large = loadFont(sheets.fonts['9']);
   /** the palette's colour nearest to one of ours */
@@ -79,14 +81,17 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       screenOpen = v.screen?.kind ?? null;
       // the composer's redraws, played back; how fast the machine ran them is not known
       // a hit or miss shows once, ahead of the loop
+      // missiles fly first, one redraw a step; the state is already the one after they landed
+      if (v.turn !== flown) { flown = v.turn; flownAt = performance.now(); }
+      const at = Math.floor((performance.now() - flownAt) / FLIGHT_MS), flying = at < v.flight.length ? v.flight[at]! : null;
       const hit = JSON.stringify(v.flash);
-      if (hit !== flashed) { flashed = hit; flashAt = performance.now(); }
+      if (hit !== flashed || flying) { flashed = hit; flashAt = performance.now(); }
       const early = Math.floor((performance.now() - flashAt) / 200);
-      const showing = early < v.flash.length ? v.flash[early]! : null;
+      const showing = flying ?? (early < v.flash.length ? v.flash[early]! : null);
       const step = v.frames.length > 1 ? Math.floor(performance.now() / 200) % v.frames.length : 0;
       const last2 = v.log[v.log.length - 1] ?? '', said = `${v.log.length}:${last2}:${v.minutes}:${v.fight?.actor}`;
       if (said !== spoken.said) spoken = { said, line: last2, until: performance.now() + REPORT_MS };
-      const key = `${showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
+      const key = `${flying ? `m${at}` : showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
       if (key === last) return;
       last = key;
       screen.set(back);

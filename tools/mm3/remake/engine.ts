@@ -17,8 +17,8 @@ import { endEffects, objectHere, recoverMonsters, skyMap } from '../loop.ts';
 import { rest, stepTick, thievery, trapDamage } from '../rules4.ts';
 import { partySkill } from '../rules6.ts';
 import { cellAt, crossEdges, loadBlocks, walk, MOVE, W, type BlockHost, type WalkHost } from '../walk.ts';
-import { composeIndoor, composeOutdoor, drawList, redrawIndoor, redrawOutdoor, SHEET, type Draw } from '../view.ts';
-import { engaged, FIGHT, fightCommand, castOutside, openMember, itemHost, monstersAct, startFight, type FightEvent, type FightHost, type SubScreen } from '../fight.ts';
+import { composeIndoor, composeOutdoor, drawList, redrawIndoor, redrawOutdoor, missileMark, missileOf, SHEET, type Draw } from '../view.ts';
+import { engaged, FIGHT, fightCommand, castOutside, openMember, itemHost, monstersAct, partyShoot, SHOOT_KEY, startFight, type FightEvent, type FightHost, type SubScreen } from '../fight.ts';
 import { itemScreen, type ItemMsg, type ItemWait } from '../items.ts';
 import { spellCost } from '../rules2.ts';
 import { dataHunkOf, dataStrings } from './data-hunk.ts';
@@ -51,6 +51,8 @@ export interface Member { name: string; level: number; hp: number; sp: number; d
 /** the engaged monsters in the order the program letters them, whose turn it is and whom a blow goes to */
 export interface FightView { screen: { kind: SubScreen['screen']; lines: string[] } | null; actor: number; target: number; foes: ({ name: string; health: 'full' | 'hurt' | 'low' } | null)[] }
 export interface Mm3View {
+  /** missiles of the last command, one list per redraw, and a count that tells commands apart */
+  flight: Draw[][]; turn: number;
   /** the program's control panel and party strip as draw lists, the click areas, and the roster place behind each portrait */
   frame: { panel: Draw[]; strip: Draw[]; buttons: Rect[]; portraits: Rect[]; roster: number[] };
   map: number; x: number; y: number; facing: number; outdoor: boolean; ground: string[] | null; series: string; night: boolean; minutes: number; day: number; year: number;
@@ -164,7 +166,16 @@ export function enterMap(st: Mm3State, map: number, from: number | null) {
 }
 
 /** the program's one redraw (`OV4+0x0000`) is two: indoors and out */
-const redraw = (m: ImageMem) => { if (m.r8(g(W.outdoors))) redrawOutdoor(m); else redrawIndoor(m); };
+/** the steps of a flight of missiles as the redraws of one command drew them, to be played once on screen: not state */
+const flights = new WeakMap<ImageMem, Draw[][]>();
+function redraw(m: ImageMem) {
+  if (m.r8(g(W.outdoors))) redrawOutdoor(m); else redrawIndoor(m);
+  const list = drawList(m);
+  if (list.some(d => missileOf(d.sheet) >= 0)) {
+    const steps = flights.get(m) ?? [];
+    if (steps.length < 40) flights.set(m, [...steps, list]);
+  }
+}
 const compose = (m: ImageMem) => { if (m.r8(g(W.outdoors))) composeOutdoor(m); else composeIndoor(m); };
 const inFight = (m: ImageMem) => m.r8(g(-0x104a)) === 2;
 const lost = (m: ImageMem) => m.r8(g(-0x3307)) !== 0;
@@ -188,6 +199,7 @@ function fightHost(st: Mm3State, turn: Turn): FightHost {
   const name = (i: number) => member(m, i).name;
   return {
     redraw: () => redraw(m),
+    load: missileMark,
     time: () => passTime(st, 1, turn),
     // the screens of a command are answered by `fight`; the opening of a fight has none
     nextKey: () => { throw new Error('a screen outside a command'); },
@@ -201,7 +213,7 @@ function fightHost(st: Mm3State, turn: Turn): FightHost {
       else if (e.e === 'struck') turn.say(e.damage ? `${name(e.member)} is hit for ${e.damage}.` : `${name(e.member)} is struck, unharmed.`);
       else if (e.e === 'ran') turn.say(e.got ? `${name(e.member)} gets away.` : `${name(e.member)} cannot get away.`);
       else if (e.e === 'block') turn.say(`${name(e.member)} blocks.`);
-      else if (e.e === 'used') turn.say(`${name(e.member)} uses it: ${spellName(st, e.spell)}.`);
+      else if (e.e === 'used') turn.say(e.spell < 0 ? `${name(e.member)} uses it.` : `${name(e.member)} uses it: ${spellName(st, e.spell)}.`);
       else if (e.e === 'item') turn.say(itemMessage(st, e.msg));
       else if (e.e === 'absent') absent(st, turn, e.what);
       else if (e.e === 'shot') turn.say('Something shoots at the party!');
@@ -246,7 +258,10 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
     }
   };
   revision.set(st, (revision.get(st) ?? 0) + 1);
+  flights.delete(st.m);
   st.window = [];
+  // class 12 of the shooting monsters shares a picture the program loads with the fight's
+  m.w32(g(-0x1676), missileMark(12));
   // the program redraws while it waits, so the last command's splats are gone by the next key
   if (!sub) for (let i = 0; i < 8 && splashing(m); i++) compose(m);
   const inside = inFight(m);
@@ -276,6 +291,7 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
   try {
     if (inside) over = fightCommand(m, code, host) === 'over';
     else if (code === FIGHT.cast || code === 67) castOutside(m, host);
+    else if (code === SHOOT_KEY) { partyShoot(m, host); host.time(); }
     else if (code >= 201 && code - 201 < m.r8(g(W.count))) openMember(m, host, code - 201);
   } catch (e) {
     if (!(e instanceof NeedKey)) throw e;
@@ -484,6 +500,7 @@ function command(st: Mm3State, code: number | null, answers: (number | string)[]
   };
   st.window = [];
   revision.set(st, (revision.get(st) ?? 0) + 1);
+  flights.delete(st.m);
   try {
     if (code === REST_KEY) restParty(st, turn);
     else if (code !== null) move(st, code, turn, out);
@@ -657,7 +674,7 @@ export function viewOf(st: Mm3State): Mm3View {
   return {
     frame, map, x: m.r8(g(W.x)), y: m.r8(g(W.y)), facing: m.r8(g(W.facing)), outdoor, series: world.series(map),
     night: !(minutes >= 0x12c && minutes < 0x4ec), minutes, day: m.r8(g(-0x1327)), year: m.r16(g(-0x1326)),
-    ground, draws: drawList(m), frames: drawn.frames, flash: drawn.flash, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, lost: lost(m),
+    ground, draws: drawList(m), frames: drawn.frames, flash: drawn.flash, flight: flights.get(m) ?? [], turn: flights.has(m) ? revision.get(st) ?? 0 : 0, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, lost: lost(m),
     pictures: st.pictures, dark: m.r8(g(0x21fb)) !== 0,
     party: Array.from({ length: m.r8(g(W.count)) }, (_, i) => member(m, i)),
     log: st.log, ask: st.ask && { kind: st.ask.kind, label: st.ask.label }, window: st.ask ? st.ask.window : st.window,
@@ -670,13 +687,15 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'sprite painter: every mode, mirroring, clipping', grade: 'harness', note: 'by pixels, against our own blitter model' },
   { area: 'clock and time passing', grade: 'harness' },
   { area: 'new game: the party, place and clock of the user\'s own starting state', grade: 'code' },
-  { area: 'outdoor view: ground, scenery, objects and monsters as a draw list, painted', grade: 'harness', note: 'missiles and spell effects are not drawn' },
+  { area: 'outdoor view: ground, scenery, objects and monsters as a draw list, painted', grade: 'harness', note: 'spell effects other than missiles are not drawn' },
   { area: 'fights out of doors', grade: 'harness', note: 'the fight engine compared on outdoor maps too' },
   { area: 'map loader: monsters and objects placed, the object a chest lock names', grade: 'harness' },
   { area: 'monsters and objects kept when a map is left', grade: 'code', note: 'ours; the program\'s map state save is not ported' },
   { area: 'objects in the view, their places and animation', grade: 'harness', note: 'the rate the frames change at is ours' },
   { area: 'monsters seen and drawn in the indoor view', grade: 'harness' },
-  { area: 'monsters moving towards the party (indoors)', grade: 'harness', note: 'when the move runs after a step is code-read; their shots do nothing yet' },
+  { area: 'missiles of shots and spells in both views', grade: 'harness', note: 'draw lists on made-up state and pixels on the user\'s maps' },
+  { area: 'party shots outside a fight (S)', grade: 'code' },
+  { area: 'monsters moving towards the party (indoors)', grade: 'harness', note: 'when the move runs after a step is code-read; their shots are resolved by the volley' },
   { area: 'square events: scripts, their field tests, gifts and takes', grade: 'harness', note: 'runner and field routines; how the engine answers their calls is code grade' },
   { area: 'town services: smithy (buy, sell, repair, identify), guild, training, temple, bank, inn, tavern, jester, shop restocking', grade: 'harness', note: 'whole screens with keys; the pages are ours, and after signing in the party walks out again' },
   { area: 'town services: the guild; found items in scripts, the ending', grade: 'stub', note: 'named when a square asks for them; a speaker\'s yes / no question is code grade' },
@@ -690,7 +709,7 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'information screen: day, time, effects in force', grade: 'harness', note: 'labels and layout ours' },
   { area: 'member page: exchanging places', grade: 'harness' },
   { area: 'quick reference', grade: 'open', note: 'ours stands in' },
-  { area: 'monsters\' shots and their volley', grade: 'code', note: 'routines harnessed on their own; missiles are not drawn' },
+  { area: 'monsters\' shots and their volley', grade: 'code', note: 'routines harnessed on their own; missiles drawn as the composer lists them, how long a step shows is ours' },
   { area: 'spells that open a display of their own (two)', grade: 'open' },
   { area: 'character creation, the roster, the game\'s own screen frame and menus', grade: 'open' },
   { area: 'sound and music', grade: 'open' },

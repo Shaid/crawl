@@ -141,6 +141,13 @@ Not done: missiles and spell pictures (8 slots at `A4+0x21E8`, phase copy `-0x33
 both composers, sheet `A4+0xDCA`, per-slot tables from `-0x3373`; slots filled near `R+0xC560`), spells 24 and 37, item
 power 76, stat boxes.
 
+## Round 16 (2026-12-27): missiles
+
+Missiles of shots and spells are drawn in both views (game-rules 37), the party can shoot outside a fight (key S), and a
+flight is shown once, one redraw a step, after the command that made it: the state is already the one after they landed,
+so saves and the bot do not wait. The steps' length on screen (180 ms) is our choice. Item power 76 is ported. Spells 24
+and 37 are still absent.
+
 ## What is still missing from fights
 
 | Piece | State |
@@ -150,15 +157,16 @@ power 76, stat boxes.
 | Spells 24, 37 | not carried out; say so, no cost |
 | Spells 4, 55, 57, 66 | harness, wired through item-screen modes 3-6 |
 | Hand-out of finds | harness, wired; full-pack screen harness, its opening code; the program's two other callers not read |
-| Monsters' shots and the volley | wired; missiles are not drawn |
-| Items (U) | harness as a whole, wired; item power 76 not ported |
+| Monsters' shots and the volley | wired; missiles drawn (harness), the wait for the flight is code |
+| Party shots outside a fight (S) | wired, code |
+| Items (U) | harness as a whole, wired, item power 76 included |
 | Item screen, wear / take off / give / throw away | harness (modes 0-8), wired |
 | Member page | keys harness; layout is the remake's (numbers from verified routines, the page's own sums not compared); Q, E, stat boxes missing |
 | Quick reference | our own page (Q in a fight) |
 | Information screen (I) | not ported |
 | Casting outside a fight | screen by code, handlers verified; travel spells use the map change; not compared as a whole |
 | Rest | rules harness; the ten ticks' wiring is ours |
-| Sound, the program's own panel, spell pictures, messages and death screen | not ported; the key waits after a failed spell and after each find are skipped |
+| Sound, the program's own panel, spell pictures other than missiles, messages and death screen | not ported; the key waits after a failed spell and after each find are skipped |
 | Fights out of doors | harness (600 made-up fights), wired |
 
 ## Missing, in the order of rounds

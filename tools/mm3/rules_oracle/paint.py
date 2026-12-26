@@ -184,7 +184,7 @@ def pack(px):
     return {'box': [x0, y0, x1 - x0, y1 - y0], 'sha': hashlib.sha1(px).hexdigest()[:16]}
 
 # ── the user's maps: the program composes a view and paints it; hashes only ────
-def views(path, outdoor=False):
+def views(path, outdoor=False, flying=False):
     """needs `npm run mm3:extract`: the picture files and maze records come from its output"""
     import rules7 as V
     from emu import load_exe
@@ -224,7 +224,7 @@ def views(path, outdoor=False):
         names = [world['pictures'].get(str(v), '') for v in picks]
         monsters = [] if not bin_ else [tuple(bin_[i:i + 3]) for i in range(0, bin_.index(0xff), 3)]
         mnames = [world['monsterPictures'].get(str(e.r8(e.g(-0x3e9b) + (mid - 1) * 3 + i)), '') for i in range(3)]
-        for turn in range(36):
+        for turn in range((16 if outdoor else 10) if flying else 36):
             x, y, f = rnd.randrange(16), rnd.randrange(16), rnd.randrange(4)
             things = [(o[0], o[1]) for o in (objects if turn % 2 else []) or monsters or objects]
             if things and turn % 3:                             # up to three steps short of an object or monster, facing it
@@ -242,6 +242,17 @@ def views(path, outdoor=False):
             e.w16(e.g(-0x1324), 1)
             e.w32(e.g(0xdca), 0)
             for i in range(8): e.w8(e.g(0x21e8) + i, 0)
+            missile = None
+            if flying:
+                # some slots mid-flight with a picture loaded, going either way, arrows or not
+                pows = sorted(int(k[3:-4]) for k in where if k.startswith('pow') and k.endswith('.icn') and k[3:-4].isdigit())
+                # as the program pairs them: arrows with `pow11` / `pow12`, the other missiles with the rest
+                arrows = rnd.choice((0, 0, 1))
+                n = rnd.choice([k for k in pows if (k in (11, 12)) == bool(arrows)])
+                for i in range(8): e.w8(e.g(0x21e8) + i, rnd.choice((0, 1, 2, 3, 4, 1, 2)))
+                e.w8(e.g(-0x33a9), rnd.choice((0, 1))); e.w16(e.g(-0x351a), arrows); e.w8(e.g(-0x33a6), rnd.choice((0, 1)))
+                e.w32(e.g(0xdca), where['pow%d.icn' % n])
+                missile = [where['pow%d.icn' % n], n]
             e.w8(e.g(0x1f72), len(monsters))
             for i, (mx, my, b) in enumerate(monsters):
                 slot, kind = b & 3, (b >> 2) + 0x28 if b >> 2 else e.r8(e.g(-0x3e9b) + (mid - 1) * 3 + (b & 3))
@@ -274,7 +285,8 @@ def views(path, outdoor=False):
             shown = sum(1 for d in list(range(0x3265, 0x3270)) + [-0x1044] if e.r8(e.g(d)))
             seen = sum(1 for d in list(range(0x324e, 0x3265)) + [0x1f73, -0x1ba, -0x1b9] if e.r8(e.g(d)))
             near = sum(1 for d in (0x1f73, -0x1ba, -0x1b9) if e.r8(e.g(d)))
-            out.append({'withMonsters': seen, 'engaged': near, 'monsters': [where.get(n, 0) for n in mnames], 'splats': where['charpow.icn'],
+            slots = [e.r8(e.g(0x21e8) + i) for i in range(8)]
+            out.append({'missile': missile, 'slots': slots, 'withMonsters': seen, 'engaged': near, 'monsters': [where.get(n, 0) for n in mnames], 'splats': where['charpow.icn'],
                         'pictures': names + mnames, 'objects': [where.get(n, 0) for n in names], 'withObjects': shown, 'map': mid, 'x': x, 'y': y, 'f': f, 'night': night, 'series': s,
                         'marks': {str(d): v for d, v in sheets if v}, 'ground': ground if outdoor else None,
                         'skyAt': sky, 'list': base64.b64encode(lst).decode(),
@@ -322,6 +334,8 @@ def main():
         views(sys.argv[2]); return
     if cmd == 'outviews':
         views(sys.argv[2], outdoor=True); return
+    if cmd in ('missileviews', 'missileoutviews'):
+        views(sys.argv[2], outdoor=cmd == 'missileoutviews', flying=True); return
     if cmd == 'subset':
         v = json.load(open(sys.argv[2]))
         with gzip.GzipFile(sys.argv[3], 'w', mtime=0) as f:

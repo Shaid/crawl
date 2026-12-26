@@ -480,6 +480,7 @@ export const itemPowerSpell = (m: Mem, power: number): number => (power >= 1 && 
 export function itemSpell(m: Mem, io: CastIo, power: number, o: CastOpts = {}): { calls: Call[]; unported: boolean } {
   const c = new Ctx(m, io, o);
   if (power === 0x4d) { m.w8(g(-0x339e), 1); return { calls: c.calls, unported: false }; }
+  if (power === 0x4c) { const user = m.r32(g(S.caster)); m.w8(user + 0x15, m.r8(user + 0x15) + 5); return { calls: c.calls, unported: false }; }
   const spell = itemPowerSpell(m, power);
   if (power === 0 || power > 0x4d) return { calls: c.calls, unported: false };
   if (spell < 0) return { calls: c.calls, unported: true };
@@ -604,7 +605,7 @@ const RANKS = [[0x1f73, -0x1ba, -0x1b9], [0x3264, 0x3259, 0x3252], [0x3261, 0x32
 export function combatEngine(m: Mem, anim: number, walk: number[], opts: {
   noRanks?: boolean; stopAfterGroup?: boolean;
   /** what the harness stubs: one monster is struck (`A4-0x3F2B`), the redraw, the wall test ahead */
-  hit?: () => void; redraw?: () => void; walkAt?: (x: number, y: number, mask: number) => number;
+  hit?: () => void; redraw?: () => void; load?: (n: number) => number; walkAt?: (x: number, y: number, mask: number) => number;
   /** the program's last call here, `OV4+0x13E14` (the hand-out of finds; logged under its short name) */
   done?: () => void;
 } = {}): Call[] {
@@ -624,7 +625,9 @@ export function combatEngine(m: Mem, anim: number, walk: number[], opts: {
   } else { m.w8(g(0x21e8), 1); m.w16(g(0x332a), 0); }
   m.w8(g(-0x33ab), 1);
   if (m.r32(g(0xdca))) { /* R+0x81A8 frees the old animation (quiet) */ }
-  if (u16(anim) === m.r16(g(0x21f8))) m.w32(g(0xdca), m.r32(g(0xc22))); else m.w32(g(0xdca), ANIM_HANDLE);
+  const kept = u16(anim) === m.r16(g(0x21f8)) ? m.r32(g(0xc22)) : 0;
+  if (opts.load) m.w32(g(0xdca), kept || opts.load(u16(anim)));
+  else m.w32(g(0xdca), u16(anim) === m.r16(g(0x21f8)) ? kept : ANIM_HANDLE);
   const saved715 = m.r8(g(0x715c)); const a3 = m.r8(g(-0x3f2b));
   const finish = () => { for (let i = 0; i < 8; i++) m.w8(g(0x21e8) + i, 0); };
   const ids: number[] = [0, 0, 0];

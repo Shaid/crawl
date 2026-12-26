@@ -171,6 +171,24 @@ describe.skipIf(!present)('mm3 shell engine', () => {
     expect(engine.step(st, [{ kind: 'move', code: MOVE.forward }])).toEqual([]);
   });
 
+  it('shows missiles in flight once, and keeps none of it in a save', () => {
+    const st = engine.newGame(world() as never, 1), m = st.m;
+    // give the first member a bow (the ids the program counts as one), so that someone can shoot
+    m.w8(g(-0xc78) + 0xdc, 0x1e);
+    m.w8(g(-0xc78) + 0x7d, 1);
+    engine.step(st, [{ kind: 'fight', code: 83 }]);
+    const v = engine.view(st);
+    expect(v.flight.length).toBeGreaterThan(0);
+    expect(v.flight.every(list => list.some(d => (d.sheet >>> 16) === 0x00bb))).toBe(true);
+    for (let i = 0; i < 8; i++) expect(st.m.r8(g(0x21e8) + i)).toBe(0);
+    expect(v.draws.some(d => (d.sheet >>> 16) === 0x00bb)).toBe(false);
+    const again = engine.restore(world() as never, engine.save(st)) as Mm3State;
+    expect(engine.view(again).flight).toEqual([]);
+    // turning is another command: the flight is not shown again
+    engine.step(st, [{ kind: 'move', code: MOVE.left }]);
+    expect(engine.view(st).flight).toEqual([]);
+  });
+
   it('wanders, saves and restores to the same play', () => {
     const w = world() as never;
     const sheets = JSON.parse(readFileSync(`${ASSETS}/sheets.json`, 'utf8')) as SheetsJson;

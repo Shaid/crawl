@@ -353,7 +353,8 @@ export function breakWeapons(m: Mem, c: number, opts: { allIds?: boolean } = {})
     if (m.r8(c + 0xdc + i) < 0x1e || opts.allIds) if (m.r8(c + 0x7d + i)) m.w8(c + 0x90 + i, m.r8(c + 0x90 + i) | 0x80);
   }
 }
-export interface VolleyIo { resource: number[]; turn?: (monster: number) => void }
+/** `load` and `redraw` are the live game's: the picture `pow<n>.icn`, and one redraw of the view (which moves the missiles and frees the picture when the last is gone); without them the harness's stubs are followed */
+export interface VolleyIo { resource: number[]; turn?: (monster: number) => void; load?: (n: number) => number; redraw?: () => void }
 export interface VolleyOpts { noWipeTest?: boolean; noModeRestore?: boolean; alwaysIdentity?: boolean }
 /**
  * R+0xC5FA encounter-start volley, called when a battle opens with the **ranged-attack list** `A4+0x1F4E[36]` (0xFF = empty) filled by the caller.
@@ -376,11 +377,15 @@ export function encounterVolley(m: Mem, io: VolleyIo, opts: VolleyOpts = {}): Ca
     if (d5 !== 0xc) m.w16(g(0x21f8), d5);
     if (m.r32(g(0xdca)) !== 0) calls.push(['free', [0x1000000 + 0xdca]]);
     if (d5 === 0xc) m.w32(g(0xdca), m.r32(g(-0x1676)));
-    else { calls.push(['resource', [B1154]]); const r = io.resource.length ? io.resource.shift()! : 0; m.w32(g(0xdca), r); m.w32(g(0xc22), r); }
-  } else m.w32(g(0xdca), m.r32(g(0xc22)));
+    else { calls.push(['resource', [B1154]]); const r = io.resource.length ? io.resource.shift()! : io.load?.(d5) ?? 0; m.w32(g(0xdca), r); m.w32(g(0xc22), r); }
+  } else m.w32(g(0xdca), m.r32(g(0xc22)) || (io.load?.(d5) ?? 0));
   if (d5 === 0xc) m.w16(g(-0x351a), 1);
   if (m.r16(g(-0x351a)) === 0) calls.push(['cue', [m.r8(g(-0x53c1) + m.r8(g(-0x5d42) + m.r8(g(LIST) + d4)))]]);
-  while (m.r32(g(0xdca)) !== 0) { calls.push(['redraw', []]); m.w32(g(0xdca), 0); }
+  if (io.redraw) {
+    // the program waits here for the flight: at most four steps, so the count only guards against a fault of ours
+    for (let i = 0; i < 8 && m.r32(g(0xdca)) !== 0; i++) { calls.push(['redraw', []]); io.redraw(); }
+    if (m.r32(g(0xdca)) !== 0) m.w32(g(0xdca), 0);
+  } else while (m.r32(g(0xdca)) !== 0) { calls.push(['redraw', []]); m.w32(g(0xdca), 0); }
   m.w16(g(-0x351a), 0);
   if (m.r8(g(-0x104a)) !== 2 || opts.alwaysIdentity) {
     for (let i = 0; i < m.r8(g(-0x1672)); i++) m.w8(g(-0xc81) + i, i);

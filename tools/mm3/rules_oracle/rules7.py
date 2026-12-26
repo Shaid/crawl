@@ -293,8 +293,17 @@ GEN = {'view': gen_view, 'walk': gen_walk, 'cross': gen_cross, 'blocks': gen_blo
 # the program's constant tables these routines read; committed vectors name the addresses, never the bytes
 CONSTANTS = ((-0x4c60, -0x4c00), (-0x3dd0, -0x3dc0), (-0x3398, -0x3397), (-0x25e4, -0x21ac), (-0x32ff, -0x32e2), (-0x3da1, -0x3d99), (-0x3f24, -0x3efc))
 
+_file = []
+def file_byte(d):
+    if not _file:
+        from emu import load_exe
+        _file.append([h for h in load_exe()['hunks'] if h.get('data') is not None][1]['data'])
+    at = 0x7ffe + d
+    return _file[0][at] if at < len(_file[0]) else 0
+
 def scrub(v):
-    rom = [int(k) for k in v['init'] if any(lo <= int(k) - A4V < hi for lo, hi in CONSTANTS)]
+    # a value the setup made up over a constant table differs from the file's and stays: it is not the game's
+    rom = [int(k) for k in v['init'] if any(lo <= int(k) - A4V < hi for lo, hi in CONSTANTS) and v['init'][k] == file_byte(int(k) - A4V)]
     for k in rom: del v['init'][str(k)]
     assert not any(any(lo <= int(k) - A4V < hi for lo, hi in CONSTANTS) for k in v['wpre']), 'a constant was written'
     v['rom'] = rom
@@ -305,8 +314,10 @@ def main():
     if cmd == 'subset':
         v = json.load(open(sys.argv[2]))
         n = int(sys.argv[sys.argv.index('--n') + 1])
+        # rare cases past the first n that a null control needs
+        also = [int(i) for i in sys.argv[sys.argv.index('--also') + 1].split(',')] if '--also' in sys.argv else []
         with gzip.GzipFile(sys.argv[3], 'w', mtime=0) as f:
-            f.write(json.dumps([scrub(x) for x in v[:n]], separators=(',', ':')).encode())
+            f.write(json.dumps([scrub(x) for x in v[:n] + [v[i] for i in also]], separators=(',', ':')).encode())
         return
     if cmd == 'retailview':
         return retailview(sys.argv[2])
