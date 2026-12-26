@@ -8,6 +8,7 @@ import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { monsterCast } from '../burst.ts';
 import { expireForces } from '../near.ts';
 import { useThing } from '../use.ts';
+import { pictureBlits, pictureCalls, type Blit } from '../picture.ts';
 import { choosable, choose, join, meeting, NOBODY, raise, raiseOffers } from '../scenes.ts';
 import { farReader, readDataSegment, readStart } from './exe.ts';
 import { bookButton, button, handUnder, held, memberButton, newParty, panelCalls, pressParty, screenBytes } from './party-state.ts';
@@ -64,7 +65,10 @@ export interface Eotb2State {
   /** the game is won: no command is taken any more and the shell keeps its last autosave */
   won?: boolean;
 }
-export interface Talk { text: string; answers: string[] }
+export interface Talk { text: string; answers: string[]; picture?: Shown }
+/** a conversation's pictures: what each step draws over the one before, and how long it stands (in the program's ticks);
+ * `from` is the first step this page has not been shown before */
+export interface Shown { steps: { blits: Blit[]; wait: number }[]; from: number }
 interface Seen { messages: number; talk: number; sounds: number }
 interface Snapshot { d: Uint8Array; script: Uint8Array; left: Record<string, Uint8Array>; shapes: Map<number, Shape>; log: string[]; due: number }
 class Ask extends Error {}
@@ -97,7 +101,7 @@ export interface Eotb2View {
   /** 0 the party panel, 1 a member's carried things, 2 the figures; and the program's drawing calls for it */
   page: number; panel: DrawCall[];
   /** the conversation screen on show, with its buttons and where they are */
-  talk: { text: string; answers: { label: string; x: number; y: number; w: number; h: number; lit: boolean }[] } | null;
+  talk: { text: string; answers: { label: string; x: number; y: number; w: number; h: number; lit: boolean }[]; picture?: Shown } | null;
   /** the creation screens while the party is being made */
   create: creation.CreateView | null;
   /** the portrait number of each of the six places */
@@ -187,22 +191,38 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
     const skipped = (what: string) => st.events.push({ type: 'unported', text: what });
     /** a command run again after an answer must not show a second time what it showed the first */
     const say = (message: string) => {
+      if (written && message.trim()) written.push(message.trim());
       const r = st.replay;
       r.made.messages++;
       if (r.skip.messages) r.skip.messages--;
       else st.events.push({ type: 'message', text: message });
     };
+    // the pictures of the conversation under way: made anew as a command is run again, so no part of the state
+    let reel: Shown = { steps: [], from: 0 }, loaded: string | null = null;
+    // and the text window of an open conversation (null when none is): what is printed there stays until cleared (-42)
+    let written: string[] | null = null;
+    const window = (t: string): string => {
+      if (!written) return t;
+      if (t.trim()) written.push(t.trim());
+      return written.slice(-9).join('\n');
+    };
+    /** the pictures for a page, and from here on they count as seen */
+    const shownNow = (): { picture?: Shown } => {
+      const picture = { steps: [...reel.steps], from: reel.from };
+      reel.from = reel.steps.length;
+      return picture.steps.length ? { picture } : {};
+    };
     const page = (t: Talk) => {
-      const r = st.replay;
+      const r = st.replay, held = { ...t, text: window(t.text), ...shownNow() };
       r.made.talk++;
       if (r.skip.talk) r.skip.talk--;
-      else st.talk.push(t);
+      else st.talk.push(held);
     };
     /** the answer given before (from 1), or the question is put and the command stops to run again with it */
     const ask = (t: string, answers: string[]): number => {
       const r = st.replay, given = r.answers[r.next];
-      if (given !== undefined) { r.next++; st.g.call('answered', given); return given; }   // (noted by `record.ts`)
-      st.talk.push({ text: t, answers });
+      if (given !== undefined) { r.next++; reel.from = reel.steps.length; st.g.call('answered', given); return given; }   // (noted by `record.ts`)
+      st.talk.push({ text: window(t), answers, ...shownNow() });
       throw new Ask();
     };
     const label = (at: number) => (at ? text(st.g.script, at) : '');
@@ -222,6 +242,18 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         // messages in the user's own words: a script's, and the program's for a door that will not give (DS:5BD2)
         // 'sound.door' alone is 0x2A300, a request by square at the party's; with a square it is 0x2A314 itself
         if (name === 'sound') sound(args[0]!);
+        else if (name === 'picture.open' || name === 'picture.close') {
+          // pictures nobody has seen get a page of their own before the conversation closes
+          if (name === 'picture.close' && reel.from < reel.steps.length) page({ text: '', answers: [cstr(world.ds, 0x1641)] });
+          reel = { steps: [], from: 0 }; loaded = null;
+          written = name === 'picture.open' ? [] : null;
+        } else if (name === 'picture.clear') { if (written) written = [];
+        } else if (name === 'picture') {
+          const [at, place, x, y, flags] = args as [number, number, number, number, number];
+          const file = text(st.g.script, at).slice(0, 12);
+          reel.steps.push({ blits: pictureBlits(world.ds, pictureCalls(world.ds, loaded, file, { place, x, y, flags }), file), wait: 0 });
+          loaded = file;
+        } else if (name === 'picture.wait') { const last = reel.steps.at(-1); if (last) last.wait += args[0]!; }
         else if (name === 'game.won') st.won = true;                  // 0x71070 and 0x72396 follow, then the program ends
         else if (name === 'monster.reborn') sound(0x38);              // the change's animation (0x68A3E) is not ported
         else if (name === 'sound.at' || name === 'sound.door') sound(args[0]!, args[1] ?? st.g.u16(B.party));
@@ -555,7 +587,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
         held: held(g), page: g.u8(0xee3a), panel: panelCalls(g),
         book: g.u8(BOOK.open) ? bookOps(g).map((o): BookPaintOp => (o[0] === 'text' ? ['text', cstr(g.d, o[1]), o[2], o[3], o[4], o[5]] : o)) : null, choosing: st.choosing,
         create: st.create ? creation.createView(g, st.world.tables, st.create) : null,
-        talk: st.talk[0] ? { text: st.talk[0].text, answers: talkButtons(st.world.ds, st.talk[0].answers.length).map((b, i) => ({ ...b, label: st.talk[0]!.answers[i]!, lit: i === st.cursor })) } : null,
+        talk: st.talk[0] ? { text: st.talk[0].text, picture: st.talk[0].picture, answers: talkButtons(st.world.ds, st.talk[0].answers.length).map((b, i) => ({ ...b, label: st.talk[0]!.answers[i]!, lit: i === st.cursor })) } : null,
         portraits: [0, 1, 2, 3, 4, 5].map(c => g.s8(CH.records + CH.size * c + 0x24)),
         level, wallSet: st.world.levels[level - 1]!.subs[g.u16(B.sub)]!.set, x: party & 31, y: party >> 5, facing,
         walls: Uint8Array.from({ length: 4096 }, (_, i) => g.u8(g.block(i >> 2) + (i & 3))),

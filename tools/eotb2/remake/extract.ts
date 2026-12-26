@@ -69,6 +69,17 @@ export function extract(dataDir: string, outDir: string): { levels: number; wall
       }
     }
   }
+  // the pictures the scripts show in conversations (instruction 0xE3 with 0xD3) and their frame
+  pages.add('BORDER');
+  for (const l of levels) {
+    const inf = new Uint8Array(Buffer.from(l.inf, 'base64'));
+    for (let p = 0; p + 22 <= inf.length; p++) {
+      if (inf[p] !== 0xe3 || inf[p + 1] !== 0xd3) continue;
+      let name = '';
+      for (let k = 0; k < 8 && inf[p + 2 + k]; k++) name += String.fromCharCode(inf[p + 2 + k]!);
+      if (/^[\w-]+$/.test(name) && names.has(`${name.toUpperCase()}.CPS`)) pages.add(name.toUpperCase());
+    }
+  }
   writeFileSync(join(outDir, 'gfx.json'), JSON.stringify({
     pages: Object.fromEntries([...pages].map(n => [n, b64(unpack(read(`${n}.CPS`)))])),
     dats: Object.fromEntries([...dats, 'FONT6.FNT', 'FONT8.FNT'].map(n => [n, b64(read(n))])),

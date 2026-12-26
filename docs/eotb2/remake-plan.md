@@ -289,9 +289,22 @@ steer: walking, several conversations, fights, levels changed, wall presses, a r
 a reload and a load. No console errors. Not reached: a forced door, a member's death.
 
 Noted and left:
-- A script's picture or sequence (0xE9 sub-kind 0xD3) is not shown; it is told in the shell's log only now.
+- A script's picture (0xE3 sub-kind 0xD3) was not shown (done in Round 28).
 - A reload starts at the new game screen; the autosave is off unless chosen (the shell's setting).
 - Not done: the burst's particles, the rising animation, the main loop's background sound.
+
+## Round 28: the pictures of conversations (2026-12-26)
+
+Done: the pictures and their frame, the moving ones by their waits, the conversation's text window (lines had been
+lost), its text in FONT6. Re-run `npm run eotb2:extract`. The scripted squares: 1029 equal, none stopped.
+
+Seen in the browser, from prepared saves (labelled debug: the party put beside a square or given two copied members or
+1 hit point): five conversations with pictures, whom to drop from a full party, Drop Character in the camp, a door
+forced, a game over. No console errors.
+
+Left: the burst's particles, the rising animation, the main loop's background sound; the longer sequences (0xE6 0xFE
+and 0xFF); the fade of a picture; the buttons' places and the text window's own measures (`0x6C800`, `0x6C83A`,
+`0x6CC2A`, not traced).
 
 ## Not looked at
 

@@ -303,12 +303,18 @@ function step(g: Game2, p: Cursor, op: number): void {
       else stop(`a special scene (E6 kind ${kind})`);
       return;
     }
-    case -27: p.skip(2); return;                                 // wait
+    case -27: g.call('picture.wait', p.u16()); return;            // wait
     case -28: return;                                            // draw the screen
     case -29: {                                                  // dialogue screens
       const sub = p.s8();
-      if (sub === -43 || sub === -42 || sub === -44) return;     // close, clear
-      if (sub === -45) { p.skip(20); skip(g, 'a picture or a sequence is shown'); return; }
+      if (sub === -43) { g.call('picture.open'); return; }        // the conversation opens
+      if (sub === -44) { g.call('picture.close'); return; }       // and closes
+      if (sub === -42) { g.call('picture.clear'); return; }      // the text is cleared
+      if (sub === -45) {                                         // a picture (`../picture.ts`): name, place, x, y, flags
+        const at = p.off, word = (k: number) => (g.script[at + k] ?? 0) | ((g.script[at + k + 1] ?? 0) << 8);
+        g.call('picture', at, g.script[at + 13] ?? 0, word(14), word(16), word(18));
+        p.skip(20); return;
+      }
       if (sub === -8) { const n = p.u16(); g.call('dialogue.say', n, textAt(g, p.u16())); return; }   // a text of TEXT.DAT, one button
       if (sub === -40) {                                         // the same with two or three answers
         const n = p.u16(), labels = [p.u16(), p.u16(), p.u16()].map(t => (t === 0xffff ? 0 : textAt(g, t)));

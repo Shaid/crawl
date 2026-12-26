@@ -4,6 +4,7 @@
  * (`paint.ts`), and what the remake has not got, said in words.
  */
 import type { ViewContext, ViewSurface } from '../../remake/registry';
+import { words } from '../../eotb/remake/create-render';
 import { blit, parseWallSet, pointerShape, shrinkPicture, type WallSet, type WallSetJson } from '../../eotb/remake/draw';
 import { renderView } from '../../eotb/renderer.ts';
 import type { Facing } from '../../eotb/view-model.ts';
@@ -35,7 +36,7 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
   const tables = (await get<{ create: CreateTables }>('screen.json')).create;
   let making: string | null = null, spin = 0;
   const sets = new Map<string, WallSet | null>();
-  let last = '';
+  let last = '', reelShown = '', reelStarted = 0;
   const load = (name: string) => {
     sets.set(name, null);
     get<WallSetJson>(`wallsets/${encodeURIComponent(name)}.json`).then(j => { sets.set(name, parseWallSet(j)); last = ''; }).catch(e => ctx.setStatus(String(e)));
@@ -133,7 +134,13 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
         return;
       }
       if (v.slot && !slotBusy) { slotBusy = true; queueMicrotask(() => { void useSlot(v.slot!); }); }
-      const key = JSON.stringify([v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.held, v.page, v.panel, v.talk, v.camp, v.book, mouse, v.walls.join('')]);
+      // how far the conversation's pictures have got: a step stands for its wait (55 ms a tick, assumed)
+      const reel = v.talk?.picture;
+      const reelId = reel ? JSON.stringify(reel) : '';
+      if (reelId !== reelShown) { reelShown = reelId; reelStarted = performance.now(); }
+      let step = reel ? Math.min(reel.from, reel.steps.length - 1) : 0;
+      if (reel) for (let t = (performance.now() - reelStarted) / 55; step < reel.steps.length - 1 && t >= reel.steps[step]!.wait; step++) t -= reel.steps[step]!.wait;
+      const key = JSON.stringify([step, v.level, v.x, v.y, v.facing, v.ops, v.compass, v.log, v.held, v.page, v.panel, v.talk, v.camp, v.book, mouse, v.walls.join('')]);
       if (key === last) return;
       last = key;
       const k = ctx.canvas.width / 320;
@@ -188,17 +195,46 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
         box(0, 121, 320, 29, '#000');
         text(v.over, 8, 132, '#fff', 7);
       }
+      if (reel) {
+        for (const b of reel.steps.slice(0, step + 1).flatMap(s => s.blits)) {
+          const sheet = gfx.pages[b.file.toUpperCase()];
+          if (!sheet || !b.w || !b.h) continue;
+          const cut = new Uint8Array(b.w * b.h);
+          for (let y = 0; y < b.h; y++) cut.set(sheet.subarray((b.sy + y) * 320 + b.sx, (b.sy + y) * 320 + b.sx + b.w), y * b.w);
+          over.width = b.w; over.height = b.h;
+          const o = over.getContext('2d')!, img = o.createImageData(b.w, b.h);
+          img.data.set(rgba(set, cut, b.w, b.h).data);
+          o.putImageData(img, 0, 0);
+          c.drawImage(over, b.x * k, b.y * k, b.w * k, b.h * k);
+        }
+      }
       if (v.talk) {
-        box(0, 121, 320, 79, '#000');
-        const words = v.talk.text.split(/\s+/).filter(Boolean), rows = [''];
-        for (const w of words) {
-          if ((rows.at(-1) + ' ' + w).length > 82 && rows.at(-1)) rows.push(w);
+        // the program prints a conversation in FONT6 (capitals only) under the view; the buttons' places are partly ours
+        const lower = new Uint8Array(64000), font = gfx.dats['FONT6.FNT']!, spoken = v.talk.text.trim().length > 0, wide = font[259]!;
+        const rows = [''];
+        for (const w of v.talk.text.replace(/\n/g, ' \n ').split(/[ \t\r]+/).filter(Boolean)) {
+          if (w === '\n') { if (rows.at(-1)) rows.push(''); continue; }
+          if ((rows.at(-1) + ' ' + w).length > Math.floor(312 / wide) && rows.at(-1)) rows.push(w);
           else rows[rows.length - 1] = `${rows.at(-1)} ${w}`.trim();
         }
-        rows.slice(0, 9).forEach((t, i) => text(t, 4, 123 + 7 * i));
+        const top = Math.min(187, ...v.talk.answers.map(a => a.y));
+        rows.slice(-Math.floor((top - 122) / 7)).forEach((t, i) => words(lower, font, t.toUpperCase(), 4, 122 + 7 * i, 15, 0, false));
+        const paintPart = (x: number, y: number, w: number, h: number) => {
+          const cut = new Uint8Array(w * h);
+          for (let r = 0; r < h; r++) cut.set(lower.subarray((y + r) * 320 + x, (y + r) * 320 + x + w), r * w);
+          over.width = w; over.height = h;
+          const o = over.getContext('2d')!, img = o.createImageData(w, h);
+          img.data.set(rgba(set, cut, w, h).data);
+          o.putImageData(img, 0, 0);
+          c.drawImage(over, x * k, y * k, w * k, h * k);
+        };
+        if (spoken) paintPart(0, 121, 320, 79);       // a page of pictures only leaves the message lines as they are
         for (const a of v.talk.answers) {
           box(a.x, a.y, a.w, a.h, a.lit ? '#666' : '#333');
-          text(a.label, a.x + 3, a.y + 1, a.lit ? '#f88' : '#fff');
+          const t = a.label.toUpperCase().slice(0, Math.floor((a.w - 4) / wide)), line = new Uint8Array(64000);
+          words(line, font, t, a.x + 3, a.y + 2, 1, 0, false);
+          c.fillStyle = a.lit ? '#f88' : '#fff';
+          for (let y = a.y; y < a.y + a.h; y++) for (let x = a.x; x < a.x + a.w; x++) if (line[y * 320 + x]) c.fillRect(x * k, y * k, Math.ceil(k), Math.ceil(k));
         }
       }
       const p = mouse && pointerShape(set, gfx as unknown as Parameters<typeof pointerShape>[1], v.held);

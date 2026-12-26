@@ -26,7 +26,7 @@ function play(v: Vector, script = Uint8Array.from(Buffer.from(v.script, 'hex')))
     else if (name === 'say') calls.push(['print', 0xf16e]);                        // a message with a member's name in it
     else if (name === 'dialogue.say') calls.push([name, args[0]!, ...far(args[1]!)]);
     else if (name === 'dialogue.ask') calls.push([name, args[0]!, ...args.slice(1).flatMap(far)]);
-    else if (!name.startsWith('skip:') && name !== 'item.picked') calls.push([name, ...args.slice(0, ARGS[name] ?? 0)]);
+    else if (!name.startsWith('skip:') && !name.startsWith('picture') && name !== 'item.picked') calls.push([name, ...args.slice(0, ARGS[name] ?? 0)]);
     return name === 'dialogue.ask' ? v.answer : 0;
   } });
   for (const [o, h] of v.pokes) g.d.set(Buffer.from(h, 'hex'), o);

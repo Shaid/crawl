@@ -673,8 +673,7 @@ bones, as above.
 of `0x1E452` (port `takeAll`, `scenes.ts`). Confirmed: a made-up test, and one script of the user's that uses it run
 again in `START.EXE` (equal; `rules_oracle/script.py` now runs `0x1E452` for real).
 
-With kinds 1, 2 and 4 ported no scene kind the port knows of stops a script; the scripted squares of section 6 were
-not counted again.
+With kinds 1, 2 and 4 ported, the scripted squares of section 6 give 1029 equal, none stopped, none different.
 
 ## 31. Spells cast by a script, wall switches, the other hand uses (2026-12-26)
 
@@ -755,3 +754,23 @@ game: the program calls the unit at 0x71070 (entries 0x71070 and 0x72396), then 
 
 *Code* only, not compared: how the screen driver draws what is asked for (the page wipe is a plain copy, fades are
 linear), which members get a face (flag byte +1 bit 0), and the picture on screen as a whole.
+
+## Conversations: pictures and the text window (2026-12-26)
+
+Instruction 0xE3 (`0x276F9`) is the conversation: 0xD5 opens it, 0xD4 closes it, 0xD6 clears the text window, 0xD3
+shows a picture, 0xF8 prints a text of TEXT.DAT and, with a label, waits, 0xD8 asks.
+
+**A picture** (`0x6D5DE`; harness `rules_oracle/picture.py`, port `picture.ts`): 13 bytes of file name, a place (0 or
+1), then x in columns of 8 pixels, y in pixels and flags, three words. The two places' widths, heights and positions are
+the program's table at DS:14B7: place 0 is inside the view window, place 1 is as wide as the screen. A file is loaded
+only when its name is not the one already loaded in this conversation; at place 0 a newly loaded one first gets the
+frame (`BORDER`, its name at DS:1646) unless flag 1 is set. Flag 2 brings the picture in with a fade. Pictures are
+`.CPS` files without colours of their own and are drawn in the level's. Several calls with waits (0xE5) between them
+make the moving pictures.
+
+**The text window** (`0x6CB3E`): everything printed during a conversation stays until it is cleared, the script's own
+messages as well as the TEXT.DAT ones. Before this the remake showed only the TEXT.DAT lines and lost the rest behind
+its own box.
+
+In the remake the pictures, frames and clears are followed; a tick of a wait is taken as 55 ms (assumed); the fade is
+not drawn; the text is FONT6 as the game's messages, while the buttons' places are partly the remake's.
