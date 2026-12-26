@@ -2,6 +2,7 @@
  * The town services in play: the ported screens (`../services.ts`) answered by the player's keys, with lines of our own.
  * A key, an amount or an answer not yet given is asked for through `SquareIo`, and the command is played again with it.
  */
+import type { ServiceSong } from '../sound/tables.ts';
 import { DOOR, leave, runService, serviceName, type ServiceScreen } from '../services.ts';
 import { worstCondition, CHAR0, CHAR_SIZE } from '../rules.ts';
 import { itemScreen, type ItemMsg, type ItemWait } from '../items.ts';
@@ -10,6 +11,7 @@ import { g } from '../rules-mem.ts';
 import type { ImageMem } from '../image-mem.ts';
 import { plain, type SquareIo } from './squares.ts';
 
+const AMOUNT = 'How much? Type a number.', FOOD = 'Buy food? (Y / N)', SMITHY = 'At the smithy.';
 const NAMES = { guild: 'the guild', jester: 'the jester', smithy: 'the smithy', bank: 'the bank', inn: 'the inn', tavern: 'the tavern', temple: 'the temple', training: 'the training hall' } as const;
 const SAID = {
   closed: 'The door is shut at this hour.', short: 'You do not have enough for that.', blocked: 'That one is in no state to do it.',
@@ -121,7 +123,18 @@ function dealt(msg: ItemMsg, item: (id: number) => string): string {
   }
 }
 
+/** the service a question of ours belongs to (its song plays while it is up), from the question's label */
+export function serviceOfAsk(label: string): ServiceSong | null {
+  if (label === AMOUNT) return 'bank';
+  if (label === FOOD) return 'tavern';
+  if (label === SMITHY) return 'smithy';
+  const name = (Object.keys(NAMES) as (keyof typeof NAMES)[]).find(k => label === `In ${NAMES[k]}.`);
+  return name && name !== 'jester' ? name : null;
+}
+
 export interface TownHost {
+  /** a sound of the item screen's deals */
+  sound?(n: number): void;
   itemName(id: number): string;
   time(minutes: number): void;
   endEffects(mode: number): void;
@@ -153,11 +166,11 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
   const home = m.r8(g(-0x1665)), facing = m.r8(g(-0x1668));
   runService(m, service, {
     key,
-    amount: s => { show(s); const v = Math.max(0, Math.trunc(Number(io.ask('text', 'How much? Type a number.')) || 0)); notes = []; return v >>> 0; },
+    amount: s => { show(s); const v = Math.max(0, Math.trunc(Number(io.ask('text', AMOUNT)) || 0)); notes = []; return v >>> 0; },
     confirm: () => {
       const price = m.r16(g(-0x3b3c) + 2 * (m.r8(g(-0x1665)) - 1));
       io.screen([`Food for the road costs ${price} gold. Buy it? (Y / N)`, ...notes]);
-      const v = Number(io.ask('yesno', 'Buy food? (Y / N)'));
+      const v = Number(io.ask('yesno', FOOD));
       notes = [];
       return v !== 0;
     },
@@ -166,12 +179,13 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
       const r = itemScreen(m, chr(member), mode, {
         key: w => {
           io.screen(itemLines(m, w, mode, host.itemName, notes));
-          const k = Number(io.ask('shop', 'At the smithy.'));
+          const k = Number(io.ask('shop', SMITHY));
           if (w.want === 'message') notes = [];
           return k;
         },
         note: msg => { notes = [dealt(msg, host.itemName)]; },
         use: () => { ended = true; },                      // nothing is used at the smithy
+        sound: n => io.sound(n),
       });
       notes = [];
       return ended ? member : r.member;

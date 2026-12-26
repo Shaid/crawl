@@ -101,3 +101,6 @@ PY
 .venv/bin/python rules19.py vectors/missiles.json.gz --n 120
 .venv/bin/python paint.py missileviews generated/missilepaintviews.json
 .venv/bin/python paint.py missileoutviews generated/missileoutpaintviews.json
+.venv/bin/python rules20.py synth vectors/sound.json.gz --n 48
+.venv/bin/python rules20.py retail generated/soundretail.json
+.venv/bin/python rules20.py effects generated/soundeffects.json

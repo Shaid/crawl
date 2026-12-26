@@ -27,3 +27,5 @@ Pass 2 (`rules2.py`, same recorder): monster turn / turn order / damage to a mon
 `npx tsx tools/mm3/rules-tables.ts` into `public/assets/mm3/amiga/data/rules-tables.json` (gitignored).
 
 Pass 3 (`rules3.py`): cast command + 75 spell handlers (`cast`), combat spell engine (`engine`), spell vs monster (`spellhit`), battle round loop (`wipecheck`, `roundover`, `alldown`, `compact`, `roundloop`), world clock (`clock`, `interest`, `timepasses`). `rules3.py UNIT OUT.json --n N`, `rules3.py subset IN OUT.gz --n N`. `emu.py` honours the +0x10000 flag in the overlay stubs' low byte.
+
+Sound (`rules20.py`): the player in the root hunk with exec, dos and audio.device stubbed. `synth` runs made-up songs, effects and commands tick by tick and records the audio.device requests and a digest of the player's memory (committed); `retail` does the same on the user's songs (hashes, gitignored); `effects` runs the effect switch, its gate and the map-song chain and records the program's constants (gitignored). `npx tsx tools/mm3/sound/render.ts` writes WAV pieces to build/mm3-remake/sound/.

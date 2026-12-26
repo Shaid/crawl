@@ -364,21 +364,58 @@ their last byte (confirmed for the sizes; the meaning of the fields below that a
 
 `fx.mx` holds no track, only instruments in slots 15 to 19; songs carry their own copies of these beside theirs.
 
-### The player (read in part, not ported)
+### The player (ported: `tools/mm3/sound/player.ts`)
 
 All in the root hunk; offsets are from its start.
 
 | Routine | What it does |
 |---|---|
-| `0x3FEC` / `0x416E` | open audio.device and set up 16 voices (`$1AD8`, 0x14 bytes each), 4 channels (`$1A08`, 0x34 bytes) and the IORequests / close |
-| `0x4A84` | start the song: stop, seek (`0x4A04`), set tempo (`0x45BA`) and filter (`0x460E`), flag `$1CE1` bit 0 |
-| `0x463E` | the tick: events of 6 bytes (note on `< 0x80`, `0x80` tempo, `0xA0` markers and loops, `0xB0` controls `0x39C6`, `0xC0` instrument `0x45A2`, `0xE0` bend `0x3B64`, `0xFF` end), note ends, voice updates `0x38C4` |
+| `0x3E78` | install: the vertical blank server and the two software interrupts, variables |
+| `0x3FF6` / `0x416E` | open audio.device, set up 16 voices (`$1AD8`, 0x14 bytes each), the effect voice (`$1C18`), 4 channels (`$1A08`, 0x34 bytes) and the IORequests / close |
+| `0x4A84` / `0x4B24` / `0x4B38` / `0x4B6C` | start the song (stop, seek `0x4A04`, tempo `0x45BA`, filter `0x460E`), start looped, stop, resume |
+| `0x463E` | the tick, once a screen frame: events of 6 bytes (note on `< 0x80`, `0x80` tempo, `0xA0` markers and loops, `0xB0` controls `0x39C6`, `0xC0` instrument `0x45A2`, `0xE0` bend `0x3B64`, `0xFF` end), note ends, voice updates `0x38C4` / `0x36CC` |
 | `0x41DA` | note on: channel allocation `0x34B2`, pitch `0x35DA`, the BeginIO requests for first part and repeat |
-| `0x4D80` | software interrupt for commands 1 (effect note), 2 (raw sample, one or two channels), 3 (stop it), 4 (still playing?), 5 (seek) |
-| `0x4BB6`, `0x4C20` | the callers of commands 1 and 2 |
-| `0x52C4`, `0x523E` | load a file / free it |
+| `0x4D80` | software interrupt for commands 1 (effect note), 2 (raw sample), 3 (stop it), 4 (still playing?), 5 (seek) |
+| `0x4BB6`, `0x4C20`, `0x4C8A`, `0x4D4A`, `0x4A48` | the callers of commands 1 to 5 |
+| `0x52C4`, `0x5242`, `0x523E` | load a file / free it |
 
-**Effects** (code). The program's sound call `F_971C(n)` reaches the switch at `0x611A`, whose arms push five constants
-(note, instrument slot, length, volume, priority) and call `0x4BB6`: an effect is one note on an `fx.mx` instrument,
-so the numbers the ports note index that switch, not the file. The constants are the program's data: read them from the
-executable at load.
+Grade **harness** for the player: `rules_oracle/rules20.py` runs these routines under Unicorn with exec, dos and
+audio.device stubbed, tick by tick with no reset between, and compares the audio.device requests of every step and the
+player's memory (`$1488..$1CEA`, `$1D6E..$1E6E`, the loaded samples). Made-up songs: 48 cases, 14,221 steps, all equal;
+four pairs that change one input on both sides (velocity, envelope, period table, volume) differ, so the comparison can
+fail. The user's 16 files: 53,908 steps, all equal by hash (they use far fewer paths than the made-up cases: no
+controls but 7 and 64, no loops). Not reproduced: for a pitch word of 0x100000 and up (a period that would not fit a word) the
+program's result takes bits left in a register by its caller (`Player.seen` counts it; no file of the user's gets there).
+The stubs stand for audio.device: whether the real device treats the requests as we assume is not tested.
+
+### Effects (ported: `tools/mm3/sound/tables.ts`)
+
+`F_971C(n)` (root `0x971C`) plays `n` if the effects switch (`A4-0x1664`) is on and `n < 0x97`, or if `n > 0x96` and the
+music switch (`A4-0x1663`) is on. The switch at `0x611A` covers one range (13 to 18) and a chain of single numbers; each
+arm pushes five constants (note, instrument slot, length, velocity, side) and calls `0x4BB6`; one note comes from the
+dice. The numbers with notes: 1, 3, 4, 7, 8, 13 to 18, 20, 21, 25, 36, 54, 55, 255; every other number is silent.
+The values are picked out of the instructions of the user's executable at load. Grade **harness**: numbers 0 to 299,
+the gate under all four switch settings, and the song of maps 1 to 121 equal the program (the dice's low end only).
+
+### Sound in the remake (`tools/mm3/sound/director.ts`)
+
+Grade **code** (read, not run), except the map's song above.
+
+- Map songs (`0x8D58..0x8F6C`): by ranges of the map number; maps 105 and 106 count as 16. A song is restarted only if
+  its name changes.
+- Services name their own song on entry (overlay 5), before the door question; training names a file the game does not
+  ship (silence), the arena and the jester name none. Leaving a service reloads the map and so its song, except the
+  training hall. A shut door changes nothing.
+- The party's death fades out, loads `jaws.mx` for an animation (not in the remake) and then names the title song.
+- A change of song fades the master volume down one step a frame, unloads, loads, starts looped at volume 0x3F. With
+  music off the program loads `fx.mx` for its instruments only. The two switches are on the control panel
+  (`OV4+0xB9F2`, `+0xBA14`); in the remake they are the comma and full stop keys, kept in the shell's title store.
+- Fights and rests change no song.
+
+Ours: the shell's stream plays a live port (effects take the music's channels, so clips could not do it); the four
+channels as audio.device and Paula would treat the requests (queue, one pass then the repeating part, volume and period
+at once, no output filter, gain one half a side); the effects' dice is not the game's. Fight sounds reach the player
+only where the fight's port or harness notes them. Nothing is saved. Nobody has listened to any of it.
+
+Loudness (`sound/render.ts`, 30 s of each song, our mixing): song peaks -13.7 to -1.8 dBFS, RMS -29.6 to -17.7 dBFS;
+effects alone peak -10.5 to -8.7 dBFS; no sample at full scale in any run.

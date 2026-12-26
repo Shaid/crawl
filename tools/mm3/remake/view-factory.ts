@@ -5,6 +5,8 @@ import { drawText, loadFont, textWidth, wrapText, type Font } from './font';
 import { rectAt, viewAreaAt, type Rect } from '../frame';
 import type { Mm3View } from './engine';
 import { MM3_KEYMAP, panelKey } from './keys';
+import { Mm3Sound } from '../sound/director';
+import type { Mm3Event, Mm3State } from './engine';
 
 /** the commands the nine buttons stand for outside a fight, as their keys (`OV4+0x7C52`) */
 const OUTSIDE = [...'SCRBDVMIQ'].map(c => c.charCodeAt(0));
@@ -29,6 +31,25 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   const white = ink(235, 235, 235), black = ink(0, 0, 0), grey = ink(90, 90, 110), yellow = ink(240, 220, 60), red = ink(230, 70, 70);
   let spoken = { said: '', line: '', until: 0 }, pressed = { button: -1, until: 0 };
   let shown: Mm3View | null = null, hot: { rect: Rect; code: string }[] = [];
+  // the game's music and effects from the user's files; without them (or without audio) there is silence
+  let sound: Mm3Sound | null = null, stream: { stop(): void } | null = null;
+  const set = (ctx.state() as Mm3State | undefined)?.world.sound;
+  if (set && set.files.size && ctx.audio?.stream) {
+    try {
+      sound = new Mm3Sound(set, { music: ctx.store?.get('music') !== 'off', effects: ctx.store?.get('effects') !== 'off' });
+      stream = ctx.audio.stream(sound, { tag: 'mm3', leadMs: 80, chunk: 1024 });
+    } catch (e) { sound = null; ctx.setStatus(`No sound: ${(e as Error).message}`); }
+  }
+  /** the program's two switches, as keys of ours: comma for the music, full stop for the effects */
+  const switchKey = (code: string) => {
+    if (!sound || (code !== 'Comma' && code !== 'Period')) return false;
+    const music = code === 'Comma' ? !sound.musicOn : sound.musicOn, effects = code === 'Period' ? !sound.effectsOn : sound.effectsOn;
+    sound.setSwitches(music, effects);
+    ctx.store?.set('music', music ? 'on' : 'off');
+    ctx.store?.set('effects', effects ? 'on' : 'off');
+    ctx.setStatus(`Music ${music ? 'on' : 'off'}, effects ${effects ? 'on' : 'off'}.`);
+    return true;
+  };
   return {
     // the mouse does what the program's areas do (`R+0x6F46`): the view walks and turns, a portrait opens its member, the nine
     // buttons give their commands; our own questions have a row of key buttons
@@ -61,6 +82,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
     // a typed answer is collected here and sent whole
     key(e) {
       if (e.ctrl || e.alt || e.meta) return false;
+      if (e.type === 'down' && asked?.kind !== 'text' && switchKey(e.code)) return true;
       const now = panelKey({ ask: asked?.kind ?? null, screen: screenOpen, fight: fighting }, e.code);
       if (now !== undefined) {
         if (e.type === 'down' && now !== null) ctx.command(now);
@@ -74,8 +96,13 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       else if (e.key?.length === 1 && typed.length < 30) typed += e.key;
       return true;
     },
-    render(view) {
+    render(view, frame) {
       const v = view as Mm3View;
+      if (sound) {
+        // a sound asked for while the browser still holds audio back would be heard late: dropped
+        sound.setScene({ map: v.map, service: v.service, dead: v.lost });
+        if (ctx.audio?.unlocked) for (const e of (frame?.events ?? []) as Mm3Event[]) if (e.type === 'sound') sound.effect(e.n);
+      }
       asked = v.ask;
       fighting = v.fight !== null;
       screenOpen = v.screen?.kind ?? null;
@@ -158,7 +185,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       for (let i = 0; i < screen.length; i++) image.data.set([...(sheets.palette[screen[i]!] ?? [0, 0, 0]), 255], i * 4);
       c.putImageData(image, 0, 0);
     },
-    dispose() {},
+    dispose() { stream?.stop(); },
   };
 }
 

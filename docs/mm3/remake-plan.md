@@ -148,6 +148,13 @@ flight is shown once, one redraw a step, after the command that made it: the sta
 so saves and the bot do not wait. The steps' length on screen (180 ms) is our choice. Item power 76 is ported. Spells 24
 and 37 are still absent.
 
+## Round 18 (2026-12-27): music and effects
+
+The player (`sound/player.ts`), the effect switch and song choice (`sound/tables.ts`) and the playback in the shell
+(`sound/director.ts`, wired in `remake/view-factory.ts`); details and grades in `amiga/data-structure.md` "Sound files".
+No assets to regenerate: the shell reads the `.mx` files and the executable from the user's data. `npx tsx
+tools/mm3/sound/render.ts` writes WAV pieces to build/mm3-remake/sound/. Open: listening to it, `mm3-remake-music`.
+
 ## What is still missing from fights
 
 | Piece | State |
@@ -175,7 +182,7 @@ and 37 are still absent.
    the inn's roster screen.
 4. **The rest of the view**: the game's screen frame and party strip.
 5. **Services**: done but for those in line 3 (round 10).
-6. **Creation** and the roster; **sound and music** (`.mx` format is open).
+6. **Creation** and the roster; sound and music are in (Round 18).
 
 ## Risks
 

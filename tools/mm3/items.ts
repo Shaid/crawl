@@ -32,6 +32,8 @@ export interface ItemHost {
   note(msg: ItemMsg): void;
   /** `OV7+0x0000(power)`: the item's spell, the user in `A4+0x3270` */
   use(power: number): void;
+  /** a sound a deal asks for (`R+0x971C`) */
+  sound?(n: number): void;
 }
 /** the stand-in `shopFlow` gives for the program's "not broken" text */
 const NOT_BROKEN = 0x2000000 + 7 * 0x100000 + 0x4d42;
@@ -183,6 +185,7 @@ export function itemScreen(m: Mem, ch: number, mode: ItemMode, host: ItemHost, o
       if (what === 'remove') removeItem(m, c, slot);
       else if (what === 'refresh') compactPack(m, g(0) + ((args as number[])[0]! - 0x1000000));
       else if (what === 'short') { host.note({ what: 'short' }); }
+      else if (what === 'cue') host.sound?.((args as number[])[0]!);
       else if (what === 'identify') {
         host.note({ what: 'identified', item: id(), slot });
         host.key({ want: 'message', ...at() });
