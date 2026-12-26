@@ -5,37 +5,52 @@
  * the user's `MAIN.EXE`. What a script calls that is not ported is counted and said in the log.
  */
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
-import { LolRules, L, loadSegments } from '../rules.ts';
+import { LolRules, L, loadSegments, DGROUP } from '../rules.ts';
 import { EmcState, loadEmc, type EmcScript } from '../emc.ts';
 import { NATIVES, NATIVE_INFO } from '../natives.ts';
-import type { LevelFiles } from './level-data.ts';
+import type { Decos, LevelFiles } from './level-data.ts';
+import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
 
 export type LolCmd =
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' }
   | { kind: 'turn'; dir: 'left' | 'right' }
-  | { kind: 'click' }
+  | { kind: 'click'; at?: { x: number; y: number } }
   /** a labelled addition for looking around: the game changes level by script, which is not ported */
   | { kind: 'level'; step: 1 | -1 };
 export type LolEvent = { type: 'blocked' } | { type: 'sound'; id: number } | { type: 'note'; text: string } | { type: 'error'; text: string };
 
 export interface LolView {
   level: number; wallSet: string; block: number; x: number; y: number; facing: number;
-  /** 1024 x 4 wall numbers, and the wall set's picture for each number */
-  walls: Uint8Array; vmp: Uint8Array;
+  /** the view's two layers of tile words (the walls, then the backdrop) and what is drawn over them, in order */
+  tiles: Uint16Array; ops: ViewOp[];
+  /** the pictures the shape operations name (a pointer is a place in this list, from 1) */
+  shapes: ShapeRef[];
 }
+export interface ShapeRef { file: string; index: number }
 
-export interface LolWorld { levels: LevelFiles[]; exe: Uint8Array }
+export interface LolWorld { levels: LevelFiles[]; exe: Uint8Array; decos: Decos; vmps: Record<string, Uint16Array> }
 
 export interface LolState {
   world: LolWorld; level: number; g: LolRules; script: EmcScript; emc: EmcState | null;
   events: LolEvent[]; tick: number; doorsAt: number; missing: Record<number, number>; told: Set<string>;
+  /** what a level left behind keeps: its squares and its 16 global words, by level number */
+  kept: Record<number, { blocks: Uint8Array; globals: Uint8Array }>;
+  /** a level change a script asked for; done when the script has ended */
+  pending: number | null;
+  /** the pictures loaded so far, the loaded decoration set and the program's cache of it */
+  shapes: ShapeRef[]; cache: Uint8Array; datName: string; shpName: string; doorName: string;
+  /** where the pointer was when a click came */
+  pointer: { x: number; y: number } | null;
 }
 
-/** how many shell ticks a moving door waits for its next stage (hyp: the program's timer period is not traced) */
-const DOOR_TICKS = 3;
+/** a moving door's timer: record 0 of the program's timer table (DS:2298) has a period of 15 of the 60 Hz ticks
+ *  (2db6:0000 asks the sound library for that rate), so a quarter of a second; read from the code */
+const DOOR_TICKS = 5;
 const BUTTON = { flags: 0, needsMember: 0 };
 /** the level-start function of a level script (the program calls it with every event bit) */
 const INIT = 0x400;
+/** functions of the `.INI` scripts that load files the export has already taken out */
+const LOADING = new Set([9, 10, 11, 22, 63, 86, 107, 148]);
 
 function host(st: () => LolState) {
   return (name: string, args: number[]): number => {
@@ -46,8 +61,16 @@ function host(st: () => LolState) {
       case 'sound': case 'soundAt': s.events.push({ type: 'sound', id: args[0]! }); return 0;
       case 'doorSwitch': s.g.doorSwitch(args[0]!, args[2]!); return 0;
       case 'setHand': s.g.w16(0x8048, args[0]!); return 0;
-      // the program asks whether the pointer is on the wall's decoration; here any click ahead counts
-      case 'hitTest': return 1;
+      // is the pointer on the wall's decoration? A key press (no pointer) counts as a hit (ours)
+      case 'hitTest': {
+        const p = s.pointer;
+        return !p || decorationHit({ g: s.g, shape: ptr => shapeSize(s, ptr) }, args[0]!,
+          (x1, y1, x2, y2) => p.x >= s16(x1) && p.x <= s16(x2) && p.y >= s16(y1) && p.y <= s16(y2)) ? 1 : 0;
+      }
+      case 'decoration': return decoration(s, args[0]!);
+      case 'decoSet': openDecos(s, scriptText(s, args[1]!), scriptText(s, args[0]!)); return 0;
+      case 'doorFile': s.doorName = scriptText(s, args[0]!); return 0;
+      case 'doorShape': return addShape(s, s.doorName, args[0]!);
       case 'special1': return s.g.wallScript(args[0]!, args[1]!);
       case 'special2': return s.g.lever(args[0]!, args[1]!, 1);
       case 'special3': return s.g.lever(args[0]!, args[1]!, -1);
@@ -55,16 +78,87 @@ function host(st: () => LolState) {
       case 'special5': return s.g.doorButton(args[0]!, args[1]!);
       case 'special6': note(s, 'A wall of this kind is not ported yet.'); return 0;
       case 'killMonsters': note(s, 'There are no monsters yet.'); return 0;
+      case 'keepLevel': keepLevel(s); return 0;
+      case 'loadLevel': s.pending = args[0]!; return 0;
       // drawing, animation, button lights, timers and the automap: the shell draws from the state each frame
       default: return 0;
     }
   };
 }
 
+const s16 = (v: number) => (v << 16) >> 16;
+
+/** a string of the running script's text table */
+function scriptText(s: LolState, n: number): string {
+  const t = s.emc!.script.text;
+  let out = '';
+  for (let at = (t[2 * n]! << 8) | t[2 * n + 1]!; t[at]; at++) out += String.fromCharCode(t[at]!);
+  return out.toUpperCase();
+}
+
+function addShape(s: LolState, file: string, index: number): number {
+  const at = s.shapes.findIndex(r => r.file === file && r.index === index);
+  return at >= 0 ? at + 1 : s.shapes.push({ file, index });
+}
+
+function shapeSize(s: LolState, ptr: number): { width: number; height: number } {
+  const r = s.shapes[ptr - 1];
+  return (r && s.world.decos.shps[r.file]?.[r.index]) || { width: 0, height: 0 };
+}
+
+/** 2d2c:0130: a set of decoration records and pictures replaces the one loaded */
+function openDecos(s: LolState, dat: string, shp: string): void {
+  s.datName = dat; s.shpName = shp;
+  s.cache.fill(0);
+}
+
+function decoration(s: LolState, n: number): number {
+  const dat = s.world.decos.dats[s.datName];
+  if (!dat || 0x48 * (n + 1) > dat.length) { note(s, 'A wall decoration is missing from the extracted files.'); return 0; }
+  return loadDecoration(s.g, n, dat, s.cache, i => addShape(s, s.shpName, i));
+}
+
+/** 2d2c:14a0: the wall table's first word names the level's decoration set, by the program's two name lists */
+function wallTableSet(s: LolState, n: number): void {
+  const exe = s.world.exe, u16 = (o: number) => exe[o]! | (exe[o + 1]! << 8);
+  const name = (table: number) => {
+    const at = 0x3800 + DGROUP * 16 + table + 4 * n;
+    let o = 0x3800 + u16(at + 2) * 16 + u16(at), out = '';
+    while (exe[o]) out += String.fromCharCode(exe[o++]!);
+    return out.toUpperCase();
+  };
+  openDecos(s, name(0xd26), name(0xcf6));
+  s.g.w16(0x4b46, 1); s.g.w16(0x4b48, 1);
+}
+
 function note(s: LolState, text: string): void {
   if (s.told.has(text)) return;
   s.told.add(text);
   s.events.push({ type: 'note', text });
+}
+
+/** one function of the current script, run to its end */
+function runFunction(s: LolState, e: EmcState, what: string): void {
+  s.emc = e;
+  try {
+    for (let n = 0; n < 20000; n++) {
+      const live = e.step((k, state) => {
+        const native = NATIVES[k];
+        if (native) return native(s.g, state);
+        if (LOADING.has(k)) return 0;
+        s.missing[k] = (s.missing[k] ?? 0) + 1;
+        const info = NATIVE_INFO[k];
+        note(s, `Script function ${k}${info ? ` (${info[0]})` : ''} is not ported yet.`);
+        return 0;
+      });
+      if (!live) return;
+    }
+    s.events.push({ type: 'error', text: `${what} did not end` });
+  } catch (err) {
+    s.events.push({ type: 'error', text: `${what}: ${err instanceof Error ? err.message : String(err)}` });
+  } finally {
+    s.emc = null;
+  }
 }
 
 /** 0845:1343: a level function runs when its event mask holds one of the flags */
@@ -77,25 +171,22 @@ function runScript(s: LolState, fn: number, flags: number): void {
   e.setVariable(1, 0xffff);
   e.setVariable(5, fn);
   e.setVariable(6, (s.g.u8(L.lastDir) << 24) >> 24);
-  s.emc = e;
-  try {
-    for (let n = 0; n < 20000; n++) {
-      const live = e.step((k, state) => {
-        const native = NATIVES[k];
-        if (native) return native(s.g, state);
-        s.missing[k] = (s.missing[k] ?? 0) + 1;
-        const info = NATIVE_INFO[k];
-        note(s, `Script function ${k}${info ? ` (${info[0]})` : ''} is not ported yet.`);
-        return 0;
-      });
-      if (!live) return;
-    }
-    s.events.push({ type: 'error', text: `script ${fn} did not end` });
-  } catch (err) {
-    s.events.push({ type: 'error', text: `script ${fn}: ${err instanceof Error ? err.message : String(err)}` });
-  } finally {
-    s.emc = null;
-  }
+  runFunction(s, e, `script ${fn}`);
+  changeLevel(s);
+}
+
+function changeLevel(s: LolState): void {
+  const n = s.pending;
+  if (n === null) return;
+  s.pending = null;
+  if (!s.world.levels.some(l => l.level === n)) { note(s, `Level ${n} is not extracted; the party stays in the level's files it has.`); return; }
+  enter(s, n);
+}
+
+const GLOBALS = 0x8114;
+function keepLevel(s: LolState): void {
+  if (!s.level) return;
+  s.kept[s.level] = { blocks: s.g.ds.slice(L.blocks, L.blocks + 0x2800), globals: s.g.ds.slice(GLOBALS, GLOBALS + 32) };
 }
 
 /** the wall tables (2d2c:14a0) and the grid (2d2c:057c) of a level, over cleared blocks */
@@ -104,14 +195,20 @@ function loadLevel(s: LolState, n: number): void {
   if (!files) throw new Error(`level ${n} is not extracted`);
   const g = s.g;
   s.level = n;
+  g.w8(0x7fe5, n);
   s.script = loadEmc(files.inf);
   g.ds.fill(0, L.blocks, L.blocks + 0x2800);
   g.ds.fill(0, L.doors, L.doors + 12);
+  g.ds.fill(0, GLOBALS, GLOBALS + 32);
   // the wall tables start empty here (the program clears part of them by script)
   for (const at of [L.wallFlags, L.wallShape, L.wallVmp]) g.ds.fill(0, at, at + 80);
   g.fs.fill(0, L.wallSpecial, L.wallSpecial + 80);
   g.fs.fill(0, L.wallAutomap, L.wallAutomap + 80);
-  g.loadWalls(files.wll, 0);
+  // the pictures and records of the level left are dropped, then the wall table's own set is loaded
+  s.shapes = [];
+  g.ds.fill(0, 0x5412, 0x5a52 + 0x48 * 64);
+  wallTableSet(s, files.wll[0]! | (files.wll[1]! << 8));
+  g.loadWalls(files.wll, 1);
   const cmz = files.cmz;
   const size = cmz[4]! | (cmz[5]! << 8);
   for (let b = 0; b < 0x400; b++) {
@@ -120,6 +217,13 @@ function loadLevel(s: LolState, n: number): void {
     g.w8(at + 8, 5);
     if (g.f8(L.wallAutomap + ((g.wall(b, 0) << 24) >> 24)) === 0x11) g.w8(at + 9, (g.u8(at + 9) & 0xef) | 0x20);
   }
+  runIni(s, n, 0);
+}
+
+function runIni(s: LolState, n: number, fn: number): void {
+  const e = new EmcState(loadEmc(s.world.levels.find(l => l.level === n)!.ini));
+  e.reset();
+  if (e.start(fn)) runFunction(s, e, `set-up script ${fn} of level ${n}`);
 }
 
 /** a place to stand when the level's scripts name none: the first open square with an open neighbour (ours) */
@@ -131,37 +235,50 @@ function openSquare(g: LolRules): [number, number] {
   return [0, 0];
 }
 
-function enter(s: LolState, n: number, place: boolean): void {
+/**
+ * A level's start, in the order of 2d2c:11d6 (code): the wall table, the `.INI` script (function 0, and function 1 on
+ * the first visit, which places a new game's party), then on a return what the level was left with, then the `.INF`
+ * script's start function. A script asking for another level from here is obeyed afterwards.
+ */
+function enter(s: LolState, n: number): void {
+  const kept = s.kept[n];
   loadLevel(s, n);
-  if (place) s.g.w16(L.party, 0);
+  if (!kept) runIni(s, n, 1);
+  if (kept) { s.g.ds.set(kept.blocks, L.blocks); s.g.ds.set(kept.globals, GLOBALS); }
   runScript(s, INIT, 0xffff);
-  if (place) {
-    if (!s.g.u16(L.party)) {
-      const [b, d] = openSquare(s.g);
-      s.g.w16(L.party, b); s.g.w16(L.dir, d);
-      note(s, 'The party stands on a square the remake chose: how the program places it is not ported yet.');
-    }
-    s.g.w16(L.updateFlags, 0);
-    runScript(s, s.g.u16(L.party), 1);
+}
+
+/** the remake's own jump to another level: the party keeps its square if it can stand there */
+function jump(s: LolState, n: number): void {
+  keepLevel(s);
+  s.g.w16(L.party, 0);
+  enter(s, n);
+  if (!s.g.u16(L.party)) {
+    const [b, d] = openSquare(s.g);
+    s.g.w16(L.party, b); s.g.w16(L.dir, d);
   }
 }
 
 function makeState(world: LolWorld): LolState {
   const { ds, fs } = loadSegments(world.exe);
   const g = new LolRules({ call: host(() => st) }, ds, fs);
-  const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, missing: {}, told: new Set() };
+  const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, missing: {}, told: new Set(), kept: {}, pending: null,
+    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', pointer: null };
   return st;
 }
 
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 /** the fields of the data segment a game in progress changes and a save holds */
-const SAVED: [number, number][] = [[L.blocks, 0x2800], [0x804c, 0x100], [L.party, 0x20], [L.doors, 12], [L.seed, 4], [0x8048, 2]];
+const SAVED: [number, number][] = [[L.blocks, 0x2800], [0x804c, 0x100], [L.party, 0x20], [L.doors, 12], [L.seed, 4], [0x8048, 2],
+  [GLOBALS, 32], [0x81d8, 0x30], [0x20d7, 2], [0x4ee0, 4 * 0xb5],
+  // the wall tables, and the decorations' slots, pictures and counts (a level script may load more)
+  [0x531e, 0xf0], [0x5412, 0x640 + 0x48 * 64], [0x4b46, 4]];
 
-export function makeLolEngine(levels: LevelFiles[] | null): Engine<LolWorld, LolState, LolCmd, LolEvent, LolView> {
+export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorld, 'decos' | 'vmps'>): Engine<LolWorld, LolState, LolCmd, LolEvent, LolView> {
   return {
     id: 'lol',
-    timing: { tickMs: 55 },
+    timing: { tickMs: 50 },
     detect(files: FileSet) {
       if (!files.has('MAIN.EXE') || !files.has('GAME.DAT')) return null;
       return { engine: 'lol', variant: 'dosvga', title: 'Lands of Lore', evidence: ['MAIN.EXE', 'GAME.DAT'].map(n => `${n} ${files.size(n)}`) };
@@ -169,13 +286,21 @@ export function makeLolEngine(levels: LevelFiles[] | null): Engine<LolWorld, Lol
     load(files: FileSet) {
       const exe = files.read('MAIN.EXE');
       if (!exe) throw new Error('MAIN.EXE is missing');
-      if (!levels) throw new Error('Lands of Lore levels are not extracted: run `npm run lol:extract`');
-      return { exe, levels };
+      if (!levels || !assets) throw new Error('Lands of Lore levels are not extracted: run `npm run lol:extract`');
+      return { exe, levels, ...assets };
     },
     newGame(world, seed, opts) {
       const s = makeState(world), o = (opts ?? {}) as { level?: number };
       s.g.w16(L.seed, seed); s.g.w16(L.seed + 2, seed >>> 16);
-      enter(s, o.level ?? 1, true);
+      // the program's new game (2d2c:135f, code): the party flags, then level 1; the level's set-up places the party
+      s.g.w16(0x7fda, s.g.u16(0x7fda) | 0x1b);
+      if ((o.level ?? 1) === 1) enter(s, 1);
+      else jump(s, o.level!);
+      if (!s.g.u16(L.party)) {
+        const [b, d] = openSquare(s.g);
+        s.g.w16(L.party, b); s.g.w16(L.dir, d);
+        note(s, 'The party stands on a square the remake chose.');
+      }
       return s;
     },
     step(s, cmds) {
@@ -186,11 +311,11 @@ export function makeLolEngine(levels: LevelFiles[] | null): Engine<LolWorld, Lol
         for (const c of cmds) {
           if (c.kind === 'move') s.g.step(c.dir, BUTTON);
           else if (c.kind === 'turn') s.g.turn(c.dir, BUTTON);
-          else if (c.kind === 'click') s.g.clickAhead();
+          else if (c.kind === 'click') { s.pointer = c.at ?? null; s.g.clickAhead(); s.pointer = null; }
           else {
             const i = s.world.levels.findIndex(l => l.level === s.level);
             const next = s.world.levels[(i + c.step + s.world.levels.length) % s.world.levels.length]!;
-            enter(s, next.level, true);
+            jump(s, next.level);
             s.events.push({ type: 'note', text: `Level ${next.level} (jumped to: the remake's own key).` });
           }
         }
@@ -202,36 +327,48 @@ export function makeLolEngine(levels: LevelFiles[] | null): Engine<LolWorld, Lol
     },
     view(s) {
       const g = s.g, block = g.u16(L.party);
-      const walls = new Uint8Array(0x1000);
-      for (let b = 0; b < 0x400; b++) for (let side = 0; side < 4; side++) walls[4 * b + side] = g.wall(b, side);
+      const exe = s.world.exe;
+      const set = s.world.levels.find(l => l.level === s.level)!.wallSet;
+      const m: ViewMemory = {
+        g, vmp: s.world.vmps[set]!,
+        far: (seg, ofs) => exe[0x3800 + seg * 16 + ofs] ?? 0,
+        shape: ptr => shapeSize(s, ptr),
+      };
+      const draw = viewDraw(m);
+      draw.walls(block, g.u16(L.dir));
+      draw.scene();
       return {
-        level: s.level, wallSet: s.world.levels.find(l => l.level === s.level)!.wallSet,
-        block, x: block & 31, y: block >> 5, facing: g.u16(L.dir) & 3, walls, vmp: g.ds.slice(L.wallVmp, L.wallVmp + 256),
+        level: s.level, wallSet: set, block, x: block & 31, y: block >> 5, facing: g.u16(L.dir) & 3,
+        tiles: tileLayers(g.ds), ops: draw.ops, shapes: s.shapes.slice(),
       };
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 1, level: s.level, tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
+        v: 3, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals)]])), tick: s.tick, doorsAt: s.doorsAt, missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
     restore(world, bytes) {
-      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[] };
-      if (j.v !== 1) throw new Error('not a save of this version');
+      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string]>; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string };
+      if (j.v !== 3) throw new Error('not a save of this version');
       const s = makeState(world);
       loadLevel(s, j.level);
       SAVED.forEach(([at], i) => s.g.ds.set(unb64(j.ds[i]!), at));
+      s.kept = Object.fromEntries(Object.entries(j.kept).map(([n, [b, g]]) => [n, { blocks: unb64(b), globals: unb64(g) }]));
       s.tick = j.tick; s.doorsAt = j.doorsAt; s.missing = j.missing;
+      s.shapes = j.shapes; s.cache = unb64(j.cache); [s.datName, s.shpName, s.doorName] = j.names;
+      s.g.fs.set(unb64(j.door), 0x58a);
       return s;
     },
     coverage(): CoverageRow[] {
       return [
         { area: 'steps, turns, passability', grade: 'harness' },
-        { area: 'doors and wall switches', grade: 'harness', note: 'where on the wall a click lands is not checked; door timing hyp' },
+        { area: 'doors and wall switches', grade: 'harness', note: 'the click rectangle of a decoration included; the rectangle test itself read from the code; door timing read from the code' },
         { area: 'level scripts', grade: 'harness', note: `the interpreter and ${Object.keys(NATIVES).length} of the game's functions; the others are reported and do nothing` },
-        { area: 'level loading', grade: 'code', note: 'wall table harness; grid and start of level read from the code' },
-        { area: '3D view', grade: 'hyp', note: 'walls only: no door pictures, decorations, items or monsters; not compared with the program' },
-        { area: 'start square, level changes, party, items, monsters, combat, magic, shops, dialogue, sound', grade: 'open' },
+        { area: 'level loading and level changes', grade: 'code', note: 'wall table and the level-change function harness; the order of a level\'s start read from the code' },
+        { area: 'what a level keeps when left', grade: 'hyp', note: 'squares and global words; the program\'s own store is not traced' },
+        { area: '3D view', grade: 'harness', note: 'walls, decorations and doors as the program\'s draw calls; painting them is ours (no shading, no frame); no items or monsters' },
+        { area: 'party, items, monsters, combat, magic, shops, dialogue, sound', grade: 'open' },
       ];
     },
   };

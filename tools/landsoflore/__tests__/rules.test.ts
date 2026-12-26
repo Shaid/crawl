@@ -64,7 +64,10 @@ function run(v: Vec, start: { ds: Uint8Array; fs: Uint8Array }, breakIt?: Break)
       if (!v.u.startsWith('native')) return `unknown unit ${v.u}`;
       const state = new EmcState({ code: new Uint8Array(0), order: [], text: new Uint8Array(0) });
       for (let i = 0; i < 0x100; i += 2) state.set(i, buf[i]! | (buf[i + 1]! << 8));
+      state.ip = 1;
       r = NATIVES[Number(v.u.slice(6))]!(g, state);
+      // the level change ends its script: the program clears the instruction pointer in the record
+      if (v.u === 'native60' && (state.ip !== -1 || !v.w.some(w => w[0] === 'buf' && w[1] === 0 && w[2].startsWith('00000000')))) return 'script not ended';
     }
   }
   if (r !== undefined && v.r !== undefined && r !== v.r) return `result ${r} for ${v.r}`;
@@ -85,7 +88,7 @@ function run(v: Vec, start: { ds: Uint8Array; fs: Uint8Array }, breakIt?: Break)
   return '';
 }
 
-const GROUPS = ['dice', 'block', 'move', 'door', 'click', 'walls', 'natives'];
+const GROUPS = ['dice', 'block', 'move', 'door', 'click', 'walls', 'natives', 'natives2', 'change'];
 
 describe.skipIf(!existsSync(EXE))('Lands of Lore rules against the program', () => {
   const start = existsSync(EXE) ? loadSegments(readFileSync(EXE)) : undefined!;
@@ -113,7 +116,7 @@ describe.skipIf(!existsSync(EXE))('Lands of Lore rules against the program', () 
   });
 
   it('every ported native has vectors and is graded by them', () => {
-    const seen = new Set(load('natives').map(v => Number(v.u.slice(6))));
+    const seen = new Set([...load('natives'), ...load('natives2'), ...load('change')].map(v => Number(v.u.slice(6))));
     for (const n of Object.keys(NATIVES).map(Number)) expect(seen.has(n) && NATIVE_INFO[n]![1] === 'harness').toBe(true);
   });
 
@@ -125,6 +128,9 @@ describe.skipIf(!existsSync(EXE))('Lands of Lore rules against the program', () 
     expect(fails('move', 'move', g => { g.passable = () => true; })).toBeGreaterThan(50);
     expect(fails('natives', 'native7', g => { g.w16 = () => {}; })).toBeGreaterThan(50);
     expect(fails('natives', 'native0', g => { g.setWall = () => {}; })).toBeGreaterThan(50);
+    expect(fails('natives2', 'native46', g => { g.w16 = () => {}; })).toBeGreaterThan(100);
+    expect(fails('natives2', 'native47', g => { g.u16 = () => 1; })).toBeGreaterThan(50);
+    expect(fails('change', 'native60', g => { g.coords = () => [0, 0]; })).toBeGreaterThan(200);
     expect(fails('door', 'doorTimer', g => { g.flagsOf = () => 0; })).toBeGreaterThan(20);
   });
 

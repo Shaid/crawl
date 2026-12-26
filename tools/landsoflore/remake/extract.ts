@@ -10,8 +10,8 @@ import { readPak } from '../pak.ts';
 import { decodeKyraBitmap } from '../kyra-bitmap.ts';
 import { decodeIniWallSet } from '../decode-ini.ts';
 import { decodeVcn } from '../decode-vcn.ts';
-import { decodeVmp } from '../decode-vmp.ts';
-import type { LevelJson } from './level-data.ts';
+import { decodeShp } from './shp.ts';
+import type { DecoJson, LevelJson } from './level-data.ts';
 
 const iso = resolve(process.argv[2] ?? 'data/landsoflore/dosvga', 'GAME.DAT');
 const out = resolve('public/assets/landsoflore/dosvga/engine');
@@ -29,26 +29,34 @@ for (const n of numbers) {
   let wallSet = '';
   try { wallSet = ini ? decodeIniWallSet(ini) : ''; } catch { wallSet = ''; }
   if (!cmz || !wll || !inf || !wallSet) { console.log(`  level ${n}: left out (files or wall set missing)`); continue; }
-  levels.push({ level: n, wallSet: wallSet.toLowerCase(), cmz: b64(decodeKyraBitmap(cmz)), wll: b64(wll), inf: b64(inf) });
+  levels.push({ level: n, wallSet: wallSet.toLowerCase(), cmz: b64(decodeKyraBitmap(cmz)), wll: b64(wll), inf: b64(inf), ini: b64(ini!) });
 }
 
 mkdirSync(join(out, 'wallsets'), { recursive: true });
-const sets = [...new Set(levels.map(l => l.wallSet.toUpperCase()))];
+/** the twelve sets the program's name tables list (DS:0cf6 and 0d26) */
+const DECO_SETS = ['KEEP', 'FOREST1', 'MANOR', 'CAVE1', 'SWAMP', 'URBISH', 'MINE1', 'TOWER1', 'YVEL', 'CATWALK', 'RUIN', 'CIMMERIA'];
+const sets = [...new Set([...levels.map(l => l.wallSet.toUpperCase()), ...DECO_SETS])];
+const deco: DecoJson = { dats: {}, shps: {} };
 ensureExtracted(iso, CACHE_DIR, sets.map(s => `DATA/${s}.PAK`));
 const done = new Set<string>();
 for (const set of sets) {
   try {
     const files = readPak(readFileSync(join(CACHE_DIR, 'DATA', `${set}.PAK`)));
-    const vcn = decodeVcn(files.get(`${set}.VCN`)!), vmp = decodeVmp(files.get(`${set}.VMP`)!, vcn.numTiles);
+    for (const [name, data] of files) {
+      if (name.endsWith('.DAT')) deco.dats[name] = b64(data);
+      if (!name.endsWith('.SHP')) continue;
+      try { deco.shps[name] = decodeShp(data).map(s => ({ w: s.width, h: s.height, p: b64(s.pixels) })); }
+      catch (e) { console.log(`  shapes ${name}: ${(e as Error).message}`); }
+    }
+    const vcn = decodeVcn(files.get(`${set}.VCN`)!), vmp = decodeKyraBitmap(files.get(`${set}.VMP`)!);
     writeFileSync(join(out, 'wallsets', `${set.toLowerCase()}.json`), JSON.stringify({
       numTiles: vcn.numTiles, palette: vcn.palette, tiles: vcn.tiles.map(t => b64(t)),
-      vmp: {
-        backdrop: vmp.backdrop.map(c => c.map(r => [r.tileIndex, +r.mirrorX, +r.zMask])),
-        wallTiles: vmp.wallTiles.map(c => c.map(r => [r.tileIndex, +r.mirrorX, +r.zMask])),
-      },
+      /** the map's words as the program holds them, the count word left out */
+      vmp: b64(vmp.subarray(2)),
     }));
     done.add(set.toLowerCase());
   } catch (e) { console.log(`  wall set ${set}: ${(e as Error).message}`); }
 }
+writeFileSync(join(out, 'deco.json'), JSON.stringify(deco));
 writeFileSync(join(out, 'levels.json'), JSON.stringify({ levels: levels.filter(l => done.has(l.wallSet)) }));
 console.log(`${levels.filter(l => done.has(l.wallSet)).length} levels, ${done.size} wall sets -> ${out}`);

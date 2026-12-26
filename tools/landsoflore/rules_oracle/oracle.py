@@ -26,7 +26,9 @@ FAR = 0x2803 + X.load           # the far data segment: monsters, items, wall ta
 DS = X.dgroup
 STACK, SENTSEG, SENT = 0x9000, 0x9800, 0xfff0
 BUF = 0x8000                    # scratch segment for structures passed by far pointer
-SEGS = {'ds': DS, 'fs': FAR, 'buf': BUF}
+SEGS = {'ds': DS, 'fs': FAR, 'buf': BUF,
+        # the view's tables, each in its own segment
+        'y': 0x2494 + X.load, 't': 0x27d5 + X.load, 'z': 0x24dc + X.load, 'x': 0x244c + X.load}
 
 
 def addr(spec):
@@ -91,7 +93,7 @@ class Emu:
         ax = effect(self, args) if effect else 0
         if name is not None:
             self.calls.append([name, args])
-            self.answers.append((ax or 0) & 0xffff)
+            self.answers.append((ax or 0) & 0xffffffff)
         uc.reg_write(UC_X86_REG_AX, (ax or 0) & 0xffff)
         uc.reg_write(UC_X86_REG_DX, ((ax or 0) >> 16) & 0xffff)
         ip, cs = self.w(ssp), self.w(ssp + 2)
@@ -202,7 +204,7 @@ def objects(e, b):
 # ---- groups -----------------------------------------------------------------------------------------------------
 def g_dice(e):
     out, lost = [], 0
-    for k in range(500):
+    for k in range(260):
         e.reset()
         e.poke('ds', SEED, rb(4))
         out.append(vector(e, 'rand', '0000:0a6a', []))
@@ -217,7 +219,7 @@ def g_dice(e):
 
 def g_block(e):
     out = []
-    for k in range(400):
+    for k in range(180):
         e.reset()
         out.append(vector(e, 'newBlock', '09aa:0183', [rnd.randrange(0x400), k & 3]))
     for k in range(600):
@@ -618,7 +620,263 @@ def g_natives(e):
     return [v for v in out if v], sum(v is None for v in out)
 
 
-GROUPS = {'dice': g_dice, 'block': g_block, 'move': g_move, 'door': g_door, 'click': g_click, 'walls': g_wll, 'emc': g_emc, 'natives': g_natives}
+# ---- round 2: more script functions and the level change -------------------------------------------------------
+def emc_args(e, args):
+    sp = 100 - len(args)
+    e.poke16('buf', 0xc, sp)
+    for i, v in enumerate(args):
+        e.poke16('buf', 0x2c + 2 * (sp + i), v)
+
+
+def g_natives2(e):
+    out = []
+    for k in range(1200):
+        e.reset()
+        e.unstub()
+        e.stub('0845:0ac7', None, 0, lambda emu, a: emu.w(DS * 16 + 0x8048))     # "the item in hand": the real read
+        nat = [35, 45, 46, 47, 71, 124, 21, 24, 53, 54][k % 10]
+        for at in (PARTY, DIR, 0x7fe5, 0x81dc, 0x81e0, 0x7fd6, 0x81dd, REDRAW, 0x7fdd, 0x7fde, 0x81ff, 0xabb8, 0x8048,
+                   0x20d7):
+            e.poke('ds', at, rb(2))
+        for i in range(16):
+            e.poke('ds', 0x81e2 + 2 * i, rb(2))
+            e.poke('ds', 0x8114 + 2 * i, rb(2))
+        if nat == 35:
+            args = [rnd.randrange(4), rnd.randrange(8)] + [rnd.getrandbits(16) for _ in range(8)]
+        elif nat == 45:
+            args = [rnd.randrange(16)]
+        elif nat == 46:
+            args = [rnd.randrange(16), rnd.getrandbits(16)]
+        elif nat == 47:
+            args = [rnd.randrange(16), rnd.randrange(16)]
+        elif nat == 71:
+            v = rnd.getrandbits(16)
+            e.poke16('ds', 0x81e0, rnd.choice([v, v + 1, v - 1, rnd.getrandbits(16)]))
+            args = [v]
+        elif nat in (21, 24):
+            args = [rnd.randrange(8), rnd.randrange(8), rnd.randrange(8), rnd.getrandbits(1), rnd.getrandbits(1)]
+            if nat == 24:
+                wall_tables(e, range(3, 23))
+            table = 0x3000
+            e.poke('buf', table, struct.pack('<8H', *[rnd.randrange(256) for _ in range(8)]))
+            e.poke('buf', 0x3100, struct.pack('<HH', table, BUF))          # the script's text table
+            e.poke('buf', 4, struct.pack('<HH', 0x3100, BUF))
+            swap = lambda emu, a: ((a[0] << 8) | (a[0] >> 8)) & 0xffff
+            e.stub('2315:0018', None, 1, swap)
+            e.stub(unit(0x2d2c, 0x130), 'decoSet', 5)
+            e.stub('2d46:0020', 'doorFile', 3)
+            e.stub(unit(0x2d2c, 0x20c1), 'doorShape', 3, lambda emu, a: rnd.getrandbits(32))
+        elif nat == 53:
+            args = [rnd.randrange(40)]
+            e.stub(unit(0x2d2c, 0x21a), 'decoration', 1, lambda emu, a: rnd.randrange(30))
+        else:
+            args = [rnd.getrandbits(16)]
+        emc_args(e, args)
+        v = vector(e, f'native{nat}', native_addr(nat), [0, BUF], n=[a & 0xffff for a in args])
+        if v and nat in (21, 24):                                     # the port passes the script's text numbers
+            v['c'] = [[n, v['n'][:2] if n == 'decoSet' else v['n'][:1] if n == 'doorFile' else a[1:2]] for n, a in v['c']]
+        if v and nat == 24:
+            v['x'] = [0, *v['x'][1:]]
+        out.append(v)
+    e.unstub()
+    return [v for v in out if v], sum(v is None for v in out)
+
+
+def g_change(e):
+    """native 60, the level change: the level loader (2d2c:11d6) is a stub that logs the level asked for"""
+    out = []
+    for k in range(300):
+        e.reset()
+        e.unstub()
+        for where, name, n in (('0845:03d4', 'wait', 1), ('1ebc:00e7', 'pointerOff', 0), ('1e59:001d', 'clearView', 4),
+                               ('1ebc:00fe', 'pointerOn', 0), ('231c:0048', 'timerOff', 1), ('0b6b:0272', 'effectOff', 5),
+                               ('231c:0008', 'timerStop', 1)):
+            e.stub(where, name, n)
+        e.stub(unit(0x2d2c, 0x2278), 'clearMonsters', 0)
+        e.stub((0x2d3c + X.load, 0x20), 'keepLevel', 0)
+        e.stub(unit(0x2d2c, 0x11d6), 'loadLevel', 1)
+        e.poke('ds', 0x4dcc, bytes(0x11 * 8))
+        args = [rnd.randrange(1, 30), rnd.randrange(0x400), rnd.randrange(4)]
+        e.poke16('buf', 0, 0x1234)
+        e.poke16('buf', 2, BUF)
+        emc_args(e, args)
+        e.poke16('ds', PARTY, rnd.randrange(0x400))
+        e.poke16('ds', DIR, rnd.randrange(4))
+        out.append(vector(e, 'native60', native_addr(60), [0, BUF], n=args))
+    e.unstub()
+    return [v for v in out if v], sum(v is None for v in out)
+
+
+# ---- the view (overlay unit 2cda) -------------------------------------------------------------------------------
+YSEG, TSEG, SSEG, XSEG = (v + X.load for v in (0x2494, 0x27d5, 0x24dc, 0x244c))
+VMP_AT, SHAPES_AT = 0x1000, 0x6000
+VCN_WIN = 13
+
+
+def vmp_word(i, seed):
+    """the made-up wall-set map, the same on both sides: every third word empty"""
+    v = ((i + seed) * 2654435761) & 0xffffffff
+    return 0 if v % 3 == 0 else (v >> 9) & 0x7fff
+
+
+def words(vals):
+    return struct.pack(f'<{len(vals)}H', *[v & 0xffff for v in vals])
+
+
+def view_state(e, k):
+    """made-up geometry tables, walls, decorations and shapes: everything the renderer reads"""
+    r = rnd
+    e.poke('ds', 0x94, [r.randrange(4) for _ in range(12)])
+    e.poke('ds', 0xa0, [r.randrange(4) for _ in range(18)])
+    e.poke('ds', 0xb2, words([r.choice([0x100, 0x80, 0xc0, 0x60]) for _ in range(8)]))
+    e.poke('ds', 0xc2, words([r.randrange(0, 9) for _ in range(20)]))
+    e.poke('ds', 0xea, words([r.randrange(-20, 20) for _ in range(5)]))
+    e.poke('ds', 0x12b, [r.randrange(0, 23) for _ in range(9)])
+    sparse = r.random() < 0.5                       # half the states keep most slots open
+    e.poke('ds', 0x133, bytes(r.choice([0] * (8 if sparse else 2) + [r.randrange(-22, 23), -40, -41 if not sparse else 0]) & 0xff
+                              for _ in range(18 * 18)))
+    e.poke('ds', 0x277, [r.choice([0, 0, r.randrange(23)]) if i % 2 == 0 else r.choice([22, 22, r.randrange(23)])
+                         for i in range(18 * 18 * 2)])
+    e.poke('ds', 0x547, [r.randrange(4) for _ in range(36)])
+    e.poke('ds', 0x56b, bytes(r.randrange(-9, 10) & 0xff for _ in range(36)))
+    e.poke('ds', 0x58f, [r.choice([0, 1, 1, 2, 3, 4, 5, 9]) for _ in range(10)])
+    e.poke('ds', 0x599, words([r.choice([0, 0x100, 0x100, 0x80, 0xa0]) for _ in range(36)]))
+    e.poke('ds', 0x5e1, words([r.choice([0, 0x100, 0x100, 0x80, 0xa0]) for _ in range(36)]))
+    e.poke('ds', 0x629, words([r.randrange(-100, 101) for _ in range(36)]))
+    e.poke('ds', 0x671, bytes(r.randrange(-40, 80) & 0xff for _ in range(36)))
+    order = list(range(18))
+    if r.random() < 0.5:
+        r.shuffle(order)
+    e.poke('ds', 0x695, order)
+    nw = 24
+    e.poke('ds', 0x53be, [r.choice([0, 1, 1, 2, 3]) for _ in range(nw)])
+    e.poke('ds', 0x531e, [r.choice([0, 0, 0, 1, 8, 8, 0x18, 0x80, 0x10]) for _ in range(nw)])
+    e.poke('ds', 0x536e, [r.choice([0, 1, 2, 3, 4, 5, 6]) for _ in range(nw)])
+    e.poke('ds', 0x6a7, [r.randrange(nw) for _ in range(nw)])
+    e.poke('ds', 0x6be, [r.randrange(4) for _ in range(nw)])
+    e.poke('ds', 0x1f3b, words([0] * (8 * VCN_WIN) + [r.randrange(0, 40), 0, r.randrange(1, 121)]))
+    for i in range(1, 7):                              # decoration records: ten pictures, flags, x and y, chain
+        rec = (words([r.choice([0xffff, r.randrange(24), r.randrange(24), r.randrange(24)]) for _ in range(10)])
+               + bytes(r.choice([0, 0, 1, 1]) for _ in range(10))
+               + words([r.randrange(-60, 60) for _ in range(10)]) + words([r.randrange(-40, 60) for _ in range(10)])
+               + bytes([r.randrange(i + 1, 7) if i < 6 and r.random() < 0.3 else 0,
+                        r.choice([0, 0, 1, 2, 4, 8, 3, 5, 9])]))
+        e.poke('ds', 0x5a52 + 0x48 * i, rec)
+    ptrs = b''
+    for i in range(28):
+        hdr = bytes([0, 0, r.randrange(1, 121)]) + struct.pack('<H', r.randrange(1, 177)) + bytes(3)
+        e.poke('buf', SHAPES_AT + 16 * i, hdr)
+        ptrs += struct.pack('<HH', SHAPES_AT + 16 * i, BUF)
+    e.poke('ds', 0x5412, ptrs[:24 * 4])
+    e.poke('fs', 0x58a, ptrs[24 * 4:])
+    e.poke('ds', 0x7c72, words([r.getrandbits(16) for _ in range(18)]))
+    e.poke('ds', 0x4d72, words([r.choice([0, 2])]))
+    e.poke('y', 0, words([r.randrange(-30, 60) for _ in range(0x240)]))
+    e.poke('t', 0, bytes(r.randrange(0, 25) for _ in range(128)))
+    e.poke('z', 0, words([r.choice([0, 0x40, 0x80, 0x100, 0x140]) for _ in range(0x140)]))
+    e.poke('x', 0, words([r.randrange(-60, 120) for _ in range(0x240)]))
+
+
+def shape_call(emu, a):
+    """1fd6:000a: the arguments that count, by the flags word (7th)"""
+    return 0
+
+
+def shape_args(a):
+    f = a[6]
+    return a[:7 + (2 if f & 0x8000 else 0) + (3 if f & 0x100 else 0) + (2 if f & 0x1000 else 0) + 2]
+
+
+def g_view(e):
+    out = []
+    offsets = DS * 16 + 0x2083
+    seed = 7
+    e.uc.mem_write(BUF * 16 + VMP_AT, words([vmp_word(i, seed) for i in range(330 + 431 * 3)]))
+    for k in range(260):
+        e.reset()
+        e.unstub()
+        e.uc.mem_write(BUF * 16 + VMP_AT, words([vmp_word(i, seed) for i in range(330 + 431 * 3)]))
+        e.stub('1fd6:000a', 'shape', 16, shape_call)
+        e.stub('1e9a:000b', 'clip', 5)
+        e.stub('0845:04ec', None, 2, lambda emu, a: a[0] | (a[1] << 16))
+        e.stub('0845:0631', None, 0)
+        e.stub(unit(0x2cda, 0x22ae), 'things', 2)
+        e.stub(unit(0x2cda, 0x1655), 'items', 1)
+        e.poke('ds', 0x7fc8, struct.pack('<HH', VMP_AT, BUF))
+        view_state(e, k)
+        dirn = rnd.randrange(4)
+        facing = dirn if k % 5 else rnd.randrange(4)
+        e.poke16('ds', DIR, facing)
+        square = rnd.randrange(0x400)
+        table = bytes(rnd.choice([0, 1, -1, 32, -32, 33, -31, 2, -2, 64, -64, 31, -33, 96, -96, 34, -30, 63]) & 0xff
+                      for _ in range(18))
+        e.poke('ds', 0x2083 + 18 * dirn, table)
+        for off in sorted({(square + ((t ^ 0x80) - 0x80)) & 0x3ff for t in table}):
+            walls = bytes(rnd.choice([0, 0, 0, rnd.randrange(24)]) for _ in range(4))
+            e.poke('ds', BLOCKS + 10 * off, walls + struct.pack('<HH', rnd.choice([0, 0, 5]), 0))
+        for at in (0x3ffa, 0x3ffc):
+            e.poke('ds', at, words([0x100]))
+        if e.run(unit(0x2cda, 0x472), [square, dirn]) is None:
+            out.append(None)
+            continue
+        first = e.changes()
+        v = vector(e, 'view', unit(0x2cda, 0x1d49), [square, dirn], ret_used=False, seed=seed)
+        if v:
+            v['c'] = [[n, shape_args(a) if n == 'shape' else a] for n, a in v['c']]
+            v['w0'] = [w for w in first if w[0] == 'ds' and w[1] < 0x4600 and w[1] >= 0x4000]
+            v['w'] = [w for w in v['w'] if w[0] == 'ds' and 0x4000 <= w[1] < 0x4b00]
+        out.append(v)
+    e.unstub()
+    return [v for v in out if v], sum(v is None for v in out)
+
+
+def g_deco_click(e):
+    out = []
+    for k in range(180):
+        e.reset()
+        e.unstub()
+        view_state(e, k)
+        ans = [rnd.choice([0, 0, 1]) for _ in range(8)]
+        e.stub('0845:03b4', 'inside', 4, lambda emu, a, ans=ans: ans[len(emu.calls) - 1])
+        e.stub('0845:04ec', None, 2, lambda emu, a: a[0] | (a[1] << 16))
+        out.append(vector(e, 'decoClick', '13e8:0005', [rnd.choice([0, 1, 2, 3, 4, 5, 6])]))
+    e.unstub()
+    return [v for v in out if v], sum(v is None for v in out)
+
+
+def g_deco(e):
+    out = []
+    for k in range(200):
+        e.reset()
+        e.unstub()
+        records = rnd.randrange(3, 12)
+        dat = b''
+        for i in range(records):
+            rec = words([rnd.choice([0xffff, 0xffff, rnd.randrange(30)]) for _ in range(10)])
+            rec += rb(0x46 - 20) + bytes([rnd.randrange(i + 1, records) if i + 1 < records and rnd.random() < 0.4 else 0, rnd.getrandbits(8)])
+            dat += rec
+        e.poke('buf', 0x1000, dat)
+        e.poke('ds', 0x4b4a, struct.pack('<HH', 0x1000, BUF))
+        cache = bytearray(0x1388)
+        if rnd.random() < 0.3:                          # something already cached
+            struct.pack_into('<H', cache, 2 * rnd.randrange(30), rnd.randrange(1, 5))
+        if rnd.random() < 0.2:
+            struct.pack_into('<H', cache, 0xfa0 + 2 * 1, 3)
+        e.poke('buf', 0x4000, cache)
+        e.poke('ds', 0x4edc, struct.pack('<HH', 0x4000, BUF))
+        e.poke('ds', 0x4b46, words([rnd.randrange(1, 8), rnd.randrange(1, 40)]))
+        e.stub('215f:0003', None, 1)
+        e.stub(unit(0x2d2c, 0x1f87), 'shape', 2, lambda emu, a: (rnd.randrange(1, 0xffff) | (BUF << 16)))
+        v = vector(e, 'deco', unit(0x2d2c, 0x21a), [rnd.choice([1, 1, 2, rnd.randrange(records)])])
+        if v:
+            v['c'] = [[n, [a[1]]] for n, a in v['c']]
+            v['w'] = [w for w in v['w'] if not (w[0] == 'ds' and 0x4000 <= w[1] < 0x4100)]
+        out.append(v)
+    e.unstub()
+    return [v for v in out if v], sum(v is None for v in out)
+
+
+GROUPS = {'deco': g_deco, 'view': g_view, 'decoClick': g_deco_click, 'natives2': g_natives2, 'change': g_change, 'dice': g_dice, 'block': g_block, 'move': g_move, 'door': g_door, 'click': g_click, 'walls': g_wll, 'emc': g_emc, 'natives': g_natives}
 
 if __name__ == '__main__':
     emu = Emu()

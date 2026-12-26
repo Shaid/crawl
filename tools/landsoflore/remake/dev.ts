@@ -20,8 +20,8 @@ async function main() {
     const events = engine.step(state, cmds.splice(0, 1)) as LolEvent[];
     for (const e of events) if (describeEvent(e) !== null) log.textContent = `${describeEvent(e)}\n${log.textContent ?? ''}`;
     const view = engine.view(state);
-    surface.render(view, { dtMs: 55, ticks: 1, events });
+    surface.render(view, { dtMs: 50, ticks: 1, events });
     hud.textContent = lolEntry.hints.hud!(view).join(' | ');
-  }, 55);
+  }, 50);
 }
 void main();

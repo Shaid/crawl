@@ -2,30 +2,25 @@
 
 Started 2026-12-26. Rules from the user's `MAIN.EXE` only (`dosvga/game-rules.md`); no other reimplementation is read.
 
-## What exists after round 1
+## What exists after round 2
 
-- Loader and harness (`tools/landsoflore/rules_oracle/`): the program is the same build shape as `EOB.EXE`, so single
-  routines run under Unicorn as they did there. Nothing stood in the way.
-- Ported and compared: dice, passability, steps, turns, doors, wall clicks of types 1 to 5, the wall-table loader, the
-  script interpreter, 9 script functions.
-- `npm run lol:extract`: 28 of 29 levels (grid, wall table, script) and 11 wall sets. Level 22 lacks a file or a wall
-  set name this reader recognises.
-- Engine `tools/landsoflore/remake/` (shell id `lol`; stand-alone page `index.html` there): walking, turning, doors,
-  scripts, walls in the view, save and load.
+- Loader and harness (`tools/landsoflore/rules_oracle/`); ported and compared: dice, movement, doors, wall clicks,
+  the script interpreter, 19 script functions, the level change, the view's draw calls, the decorations' click
+  rectangle and loader.
+- `npm run lol:extract`: 28 of 29 levels (grid, wall table, both scripts), 11 wall sets, the decoration sets. Level 22
+  lacks a file or a wall set name this reader recognises.
+- Engine `tools/landsoflore/remake/` (shell id `lol`, registered): a new game on the program's square, walking, doors,
+  level changes by script, walls, decorations and door leaves in the view, save and load.
 
 ## Missing, in the order proposed
 
-1. **The start and the level change.** How a new game places the party, the script functions that move it between
-   levels and load walls (48 is ported; find the level-change call), the `.INI` functions. Then level 1 plays as laid
-   out. Also the functions the level scripts call most that are still open (26, 73, 55, 25, 98, 35).
-2. **The view and the screen.** Door pictures, decorations (the `.DAT` records, also needed for click rectangles),
-   the play frame and compass, the game's font. Compare draw calls with the program as in EOB2.
-3. **Text and dialogue.** `.TLC` / `LANDS.ENG`, functions 94, 111, 69, 78 to 80 (`.TIM` animation scripts).
-4. **Party and items.** Character records (0xb5 bytes at DS:4ee0, code), choosing a champion, inventory, items on the
-   floor and in the hand, shops.
-5. **Monsters and combat.** Monster records and their timers, attacks, damage, death.
-6. **Magic, camp and rest, automap, saving as the game does.**
-7. **Sound and music** (AdLib; `tools/eotb/sound/` may carry over: compare the driver first).
+1. **Text and dialogue.** `.TLC` / `LANDS.ENG`, functions 94, 111, 69, 78 to 80 (`.TIM` animation scripts); 98, 25, 27.
+2. **The screen.** The play frame, compass and font; the distance shading.
+3. **Party and items.** Character records (0xb5 bytes at DS:4ee0, code), choosing a champion, inventory, items on the
+   floor and in the hand (functions 15, 17, 73), shops.
+4. **Monsters and combat.** Monster records and their timers (56), attacks, damage, death.
+5. **Magic, camp and rest, automap, saving as the game does.**
+6. **Sound and music** (AdLib; `tools/eotb/sound/` may carry over: compare the driver first).
 
 ## Risks
 
@@ -33,8 +28,8 @@ Started 2026-12-26. Rules from the user's `MAIN.EXE` only (`dosvga/game-rules.md
   that change state need a harness.
 - `.TIM` animation scripts are a second small language.
 - Speech is in the `.TLK` archives (30 files, hundreds of MB): leave it until last.
-- Real-time timers (doors, monsters, spell effects) need the program's timer table traced; the door period is a guess now.
-- The view has not been compared with the program; rotation is the walker's and could be wrong for some facings.
+- Monsters and spell effects run off the program's timer table (DS:2298), of which only the door's record is read.
+- The view's draw calls equal the program's; the painting of them is the remake's own.
 
 ## What carries over from Eye of the Beholder
 
@@ -44,5 +39,5 @@ formats and the view's 25 wall positions. Run vectors before sharing any of it; 
 
 ## Estimate
 
-Level 1 playable with its own start, doors, switches, texts and a picture that looks like the game: about 4 rounds of
-this size. The first three levels with a party, items and fights: about 10 to 14 rounds.
+Level 1 playable with texts, the frame and its people speaking: about 2 to 3 rounds of this size. The first three
+levels with a party, items and fights: about 8 to 12 rounds.

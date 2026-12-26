@@ -22,7 +22,8 @@ export const L = {
 } as const;
 
 /** DGROUP and the far data segment, relative to the load module */
-const DGROUP = 0x2e2d, FARSEG = 0x2803, MZ_HEADER = 0x3800;
+export const DGROUP = 0x2e2d;
+const FARSEG = 0x2803, MZ_HEADER = 0x3800;
 
 /** the two segments as the program starts with them, from the user's file */
 export function loadSegments(exe: Uint8Array): { ds: Uint8Array; fs: Uint8Array } {

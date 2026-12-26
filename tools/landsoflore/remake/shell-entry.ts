@@ -5,7 +5,7 @@
  */
 import type { EngineEntry } from '../../remake/registry';
 import { makeLolEngine, type LolCmd, type LolEvent, type LolView } from './engine';
-import { parseLevels, type LevelsJson } from './level-data';
+import { loadAssets } from './level-data';
 
 const k = (cmd: LolCmd, repeat = true) => ({ cmd, repeat });
 export const LOL_KEYMAP: Record<string, { cmd: LolCmd; repeat: boolean }> = {
@@ -23,13 +23,13 @@ export const describeEvent = (e: LolEvent): string | null =>
 
 export const lolEntry: EngineEntry = {
   id: 'lol',
-  title: 'Lands of Lore (DOS), walking only',
+  title: 'Lands of Lore (DOS), exploring only',
   dataDirs: ['landsoflore/dosvga'],
   assetBase: '/assets/landsoflore/dosvga/engine',
   engine: makeLolEngine(null),
   bind: async assets => {
-    const j = await assets.json<LevelsJson>('levels.json');
-    return makeLolEngine(j ? parseLevels(j) : null);
+    const a = await loadAssets(<T>(path: string) => assets.json<T>(path));
+    return makeLolEngine(a?.levels ?? null, a ?? undefined);
   },
   hints: {
     keymap: LOL_KEYMAP,

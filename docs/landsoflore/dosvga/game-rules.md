@@ -1,6 +1,6 @@
 # Lands of Lore (DOS CD): rules of the program
 
-Read from the user's `MAIN.EXE`; round 1, 2026-12-26. Grades: **harness** = compared with the program's own routine
+Read from the user's `MAIN.EXE`; rounds 1 and 2, 2026-12-26. Grades: **harness** = compared with the program's own routine
 under Unicorn (`tools/landsoflore/rules_oracle/`, made-up state), **code** = read from the disassembly, **hyp**, **open**.
 Addresses are `segment:offset` with the segment relative to the load module.
 
@@ -27,14 +27,59 @@ Default data segment 0x2e2d; a second data segment 0x2803 (0x3885 bytes: monster
 | wall clicks and their dispatcher | 13e8:00d4, 011c, 017c, 01dc, 01f1, 02fa | types 1 to 5 by the wall's click type; 6 (13e8:0261) not ported | 1600 |
 | wall table loader | 2d2c:14a0 | `.WLL` records into five tables | 80 |
 | script interpreter | 0f28:032c, 035f, 04a0 | 550 made-up scripts, 23,232 steps, 1,385 native calls | 550 |
-| 9 script functions | see section 5 | | 1400 |
+| script functions | see section 9 | 9 from round 1, then 35, 45, 46, 47, 71, 124, 21, 24, 53, 54 | 2600 |
+| level change | 2d2c:1e41 | script function 60, the level loader itself stubbed | 300 |
+| view: walls | 2cda:0472 | the two layers of tile words | 260 |
+| view: the 18 squares | 2cda:1d49 | column spans, decorations, doors: every drawing and window call | (the same 260) |
+| decoration click | 13e8:0005 | | 180 |
+| decoration loader | 2d2c:021a | records, their chain and pictures | 200 |
 
 Vectors left out: interpreter runs that left the code, underflowed the script stack or divided by zero (550 of 1100).
 Null controls in `__tests__/rules.test.ts` and `emc.test.ts`. Eye of the Beholder's routines on these vectors: the
 random number holds (500 of 500); the dice hold for the 480 of 700 cases whose arguments fit a signed byte (EOB takes
 bytes and a bonus; this program takes words). No other EOB routine was run here.
 
-## 3. Squares, walls, movement
+## 3. A new game and a change of level
+
+**New game** (2d2c:135f, code): the party flags get bits 0x1b, the level byte DS:7fe5 is 1 and the level change below
+runs. The party block was cleared at program start, so **the square and direction come from the data**: function 1 of
+`LEVEL1.INI`, which runs on a first visit, sets them with script function 48. No square is written by the program.
+
+**Level change** (2d2c:11d6, code): the `.WLL` table (with its decoration set), then `LEVELn.INI` function 0 and, if the
+level has not been visited (bit mask DS:81f9), function 1; a visited level's stored state is brought back
+(2d3c:0196, not traced); then `LEVELn.INF` is loaded and its function 0x400 run. Scripts change level with function 60
+(2d2c:1e41, harness): level, square, direction; it sets the party, calls the loader and ends the script.
+
+**Levels in the remake:** a level left keeps its squares and its 16 global words. What the program's own store keeps
+is not traced (hyp).
+
+## 4. The view (2cda)
+
+The screen is 320 x 200; the view is window 13: columns 14 to 35, rows 0 to 119.
+
+- `0000` points 18 view slots at blocks: DS:2083 holds 18 square offsets per direction.
+- `0472` builds two 22 x 15 layers of tile words at DS:404c (walls) and after it (backdrop). A wall number's picture
+  (DS:53be) selects a 431-word part of the `.VMP`; the backdrop is its first 330 words, mirrored on every other square
+  (`(x + y + facing) & 1`; the walker's `x & y & facing` is wrong).
+- `1d49` goes over the slots far to near: `00f3` finds the columns still open (tables DS:0133, 0277), `19a9` draws the
+  two sides' decorations, `22ae` / `1655` draw monsters and items, and a door (wall flag 8) is drawn by `0ae5`, clipped
+  to the rows of the doorway (DS:012b / 012f by depth).
+- A decoration record (`.DAT`, 0x48 bytes): ten picture numbers, ten flag bytes (+0x14), ten x (+0x1e) and ten y
+  (+0x32) words, the next record (+0x46), flags (+0x47: 1 two mirrored halves, 2 and 4 mirroring, 8 front only).
+- The wall table's first word picks the level's decoration set from two name lists (DS:0cf6 pictures, 0d26 records).
+
+Compared with the program: every call to the shape drawer (1fd6:000a) and to the window setter (1e9a:000b) and the
+tile words, on made-up views; and on the user's levels (`view-census.ts`, `view_levels.py`; see section 8). Not
+ported: the tile blitter, the shape drawer (painting is the remake's own, without the distance shading), monsters,
+items, the frame and compass.
+
+## 5. Clocks
+
+The sound library calls 2318:0002 at 60 Hz (2db6:0000, code); it counts 16 words at DS:384c. The program's timers are
+19-byte records at DS:2298 (routine, period, due time, counter); record 0 is the moving door, period 15: a quarter of a
+second per stage (code).
+
+## 6. Squares, walls, movement
 
 A level is 32 x 32 squares; the record in memory is 10 bytes at DS:8203: walls N E S W, object list, draw list, a
 direction byte (set to 5 on load), flags. The wall numbers index the level's `.WLL` tables: picture DS:53be, decoration
@@ -44,17 +89,22 @@ automap 2803:3835. A step writes the square, runs the scripts of the square left
 The grid loader (2d2c:057c, code) copies the four walls of each square of the `.CMZ` and marks squares whose first
 wall has automap byte 0x11.
 
-## 4. Level scripts
+## 7. Level scripts
 
 A function runs when the word before its start holds one of the flags asked for (0845:1343, code). Variables: 0 the
 flags, 1 0xffff, 5 the square, 6 the last step's direction. Function N is square N's; 0x400 is run once when the
 level's script is loaded (2d2c:158e). The interpreter is as `decode-emc.ts` describes; a jump target is taken modulo
 0x8000 words and nothing checks the stack's bounds.
 
-## 5. The script functions
+## 8. The user's levels
+
+`view-census.ts` with every third square and all four directions of the 28 extracted levels: 38,304 views with 68,363 shape calls, all equal; with the program's
+party turned a quarter first, all 38,304 differ. Retail output stays in the gitignored `build/lol-remake/`.
+
+## 9. The script functions
 
 Calls in the user's `LEVELn.INF` / `.INI` (all 29 levels) and in the other two scripts; counts only, numbers never
-called are left out. 175 of 192 are called, 12704 calls; the 9 ported ones make 4132 of them.
+called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make 4582 of them.
 
 | No. | Address | In levels | Elsewhere | What it does | Grade |
 |---|---|---|---|---|---|
@@ -67,23 +117,23 @@ called are left out. 175 of 192 are called, 12704 calls; the 9 ported ones make 
 | 33 | `0fbe:0a52` | 477 | 0 | is the pointer inside a rectangle | code |
 | 3 | `0fbe:0053` | 433 | 6 | dice | harness, ported |
 | 48 | `0fbe:0e81` | 396 | 8 | set one of the game's variables by number (square, direction, item in hand, ...) | harness, ported |
-| 56 | `0fbe:1239` | 307 | 1 | - | open |
+| 56 | `0fbe:1239` | 307 | 1 | place a monster | hyp |
 | 14 | `2d50:0043` | 0 | 285 | - | open |
 | 28 | `0fbe:0a4a` | 274 | 5 | the party's direction | harness, ported |
 | 18 | `0fbe:04a8` | 199 | 60 | a property of an item | code |
 | 17 | `0fbe:03fc` | 228 | 0 | make an item and put it into the level | code |
 | 83 | `0fbe:1a1d` | 211 | 0 | the item in hand | harness, ported |
-| 26 | `0fbe:08cb` | 209 | 0 | - | open |
-| 73 | `0fbe:181b` | 204 | 3 | - | open |
-| 55 | `0fbe:1126` | 200 | 3 | - | open |
+| 26 | `0fbe:08cb` | 209 | 0 | animate a character's portrait | hyp |
+| 73 | `0fbe:181b` | 204 | 3 | make an item and put it in the empty hand | code |
+| 55 | `0fbe:1126` | 200 | 3 | copy a rectangle of the screen | code |
 | 148 | `2d2c:00b6` | 199 | 4 | load a named file (067a:084d) | hyp |
-| 25 | `2d5f:00d9` | 175 | 0 | - | open |
-| 98 | `2d5f:0106` | 174 | 0 | - | open |
-| 35 | `0fbe:0b0f` | 173 | 0 | - | open |
+| 25 | `2d5f:00d9` | 175 | 0 | text or speech over a picture (2d5f:1135) | hyp |
+| 98 | `2d5f:0106` | 174 | 0 | a picture effect on the screen | hyp |
+| 35 | `0fbe:0b0f` | 173 | 0 | set the eight words of one of a character's entries (16 bytes each, from +0x15) | harness, ported |
 | 111 | `0fbe:1fa0` | 131 | 8 | print a message | code |
 | 99 | `0fbe:1df1` | 134 | 0 | sound or music call | hyp |
-| 36 | `0fbe:0c11` | 133 | 0 | - | open |
-| 27 | `2d5f:00de` | 121 | 0 | - | open |
+| 36 | `0fbe:0c11` | 133 | 0 | a routine of the sound and speech unit (130a:0c28) | hyp |
+| 27 | `2d5f:00de` | 121 | 0 | free a loaded animation | code |
 | 100 | `0fbe:1e0e` | 121 | 0 | sound or music call | hyp |
 | 49 | `0fbe:0f94` | 111 | 0 | open or shut the door of a block | harness, ported |
 | 15 | `0fbe:0341` | 108 | 2 | make an item | code |
@@ -99,9 +149,9 @@ called are left out. 175 of 192 are called, 12704 calls; the 9 ported ones make 
 | 63 | `2d2c:00a7` | 78 | 1 | - | open |
 | 11 | `2d2c:0093` | 76 | 1 | - | open |
 | 79 | `0fbe:19ad` | 77 | 0 | run a timed animation script | hyp |
-| 47 | `0fbe:0dd3` | 69 | 6 | - | open |
+| 47 | `0fbe:0dd3` | 69 | 6 | read one of the game's variables by number | harness, ported |
 | 106 | `0fbe:1f39` | 73 | 0 | - | open |
-| 60 | `2d2c:00ca` | 71 | 0 | - | open |
+| 60 | `2d2c:00ca` | 71 | 0 | change level: the new level, the square and the direction | harness, ported |
 | 42 | `0fbe:0d17` | 69 | 0 | - | open |
 | 58 | `0fbe:11db` | 64 | 3 | - | open |
 | 103 | `0fbe:1e6c` | 67 | 0 | - | open |
@@ -133,23 +183,23 @@ called are left out. 175 of 192 are called, 12704 calls; the 9 ported ones make 
 | 88 | `0fbe:177a` | 29 | 0 | - | open |
 | 174 | `2d7d:0025` | 28 | 0 | - | open |
 | 102 | `0fbe:1e28` | 27 | 0 | - | open |
-| 45 | `0fbe:0db9` | 26 | 0 | - | open |
+| 45 | `0fbe:0db9` | 26 | 0 | read one of the level's 16 global words | harness, ported |
 | 127 | `0fbe:25d1` | 25 | 1 | - | open |
 | 140 | `2d5f:009d` | 26 | 0 | - | open |
 | 132 | `0fbe:2798` | 25 | 0 | - | open |
 | 92 | `0fbe:1c17` | 18 | 5 | - | open |
 | 150 | `0fbe:2a1f` | 21 | 1 | - | open |
-| 24 | `2d2c:00a2` | 21 | 0 | - | open |
+| 24 | `2d2c:00a2` | 21 | 0 | load the door pictures and set what each door stage lets through | harness, ported |
 | 133 | `0fbe:27f6` | 21 | 0 | - | open |
 | 136 | `0fbe:2922` | 21 | 0 | - | open |
 | 141 | `2d5f:00a2` | 21 | 0 | - | open |
-| 46 | `0fbe:0d8c` | 20 | 0 | - | open |
+| 46 | `0fbe:0d8c` | 20 | 0 | set one of the level's 16 global words | harness, ported |
 | 187 | `0fbe:33b5` | 9 | 11 | - | open |
 | 110 | `0fbe:1f4e` | 19 | 0 | - | open |
 | 135 | `0fbe:28cc` | 19 | 0 | - | open |
 | 155 | `2d5f:00ca` | 18 | 0 | - | open |
 | 20 | `0fbe:079e` | 1 | 16 | - | open |
-| 21 | `2d2c:0098` | 17 | 0 | - | open |
+| 21 | `2d2c:0098` | 17 | 0 | load a set of wall decorations (pictures and records) | harness, ported |
 | 22 | `2d2c:009d` | 17 | 0 | - | open |
 | 68 | `0fbe:162c` | 17 | 0 | - | open |
 | 82 | `2d5f:0115` | 17 | 0 | - | open |
@@ -157,9 +207,9 @@ called are left out. 175 of 192 are called, 12704 calls; the 9 ported ones make 
 | 81 | `2d5f:0110` | 15 | 0 | - | open |
 | 154 | `2d5f:00c5` | 15 | 0 | - | open |
 | 40 | `0fbe:0c6a` | 14 | 0 | - | open |
-| 53 | `2d2c:00d4` | 14 | 0 | load a decoration record | code |
-| 54 | `2d2c:00cf` | 14 | 0 | clear the walls' decoration numbers | code |
-| 71 | `0fbe:17b8` | 14 | 0 | - | open |
+| 53 | `2d2c:00d4` | 14 | 0 | load a decoration record | harness, ported |
+| 54 | `2d2c:00cf` | 14 | 0 | set the decoration number of the door walls | harness, ported |
+| 71 | `0fbe:17b8` | 14 | 0 | is the number at most the word at DS:81e0 | harness, ported |
 | 130 | `0fbe:269d` | 0 | 14 | - | open |
 | 116 | `0fbe:22dc` | 13 | 0 | - | open |
 | 156 | `2d5f:00cf` | 13 | 0 | - | open |
@@ -185,7 +235,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 9 ported ones make 
 | 179 | `2d5f:00e3` | 6 | 0 | - | open |
 | 181 | `0fbe:30f8` | 5 | 1 | - | open |
 | 97 | `0fbe:1d58` | 3 | 2 | - | open |
-| 124 | `0fbe:25aa` | 5 | 0 | - | open |
+| 124 | `0fbe:25aa` | 5 | 0 | set the word at DS:20d7 | harness, ported |
 | 142 | `2d5f:00a7` | 5 | 0 | - | open |
 | 173 | `0fbe:2f3f` | 0 | 5 | - | open |
 | 190 | `0fbe:34b8` | 5 | 0 | - | open |

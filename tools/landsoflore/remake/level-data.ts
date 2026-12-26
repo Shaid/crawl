@@ -1,8 +1,33 @@
 /** what `npm run lol:extract` writes under `public/assets/landsoflore/dosvga/engine/` (from the user's files; gitignored) */
-export interface LevelJson { level: number; wallSet: string; /** base64: the unpacked grid, the wall table, the level script */ cmz: string; wll: string; inf: string }
+export interface LevelJson { level: number; wallSet: string; /** base64: the unpacked grid, the wall table, the level script */ cmz: string; wll: string; inf: string; ini: string }
 export interface LevelsJson { levels: LevelJson[] }
-export interface LevelFiles { level: number; wallSet: string; cmz: Uint8Array; wll: Uint8Array; inf: Uint8Array }
+export interface LevelFiles { level: number; wallSet: string; cmz: Uint8Array; wll: Uint8Array; inf: Uint8Array; ini: Uint8Array }
 
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 export const parseLevels = (j: LevelsJson): LevelFiles[] =>
-  j.levels.map(l => ({ level: l.level, wallSet: l.wallSet, cmz: unb64(l.cmz), wll: unb64(l.wll), inf: unb64(l.inf) }));
+  j.levels.map(l => ({ level: l.level, wallSet: l.wallSet, cmz: unb64(l.cmz), wll: unb64(l.wll), inf: unb64(l.inf), ini: unb64(l.ini) }));
+
+/** a wall set's decoration files: the records (`.DAT`) and the pictures (`.SHP`), by file name */
+export interface DecoJson { dats: Record<string, string>; shps: Record<string, { w: number; h: number; p: string }[]> }
+export interface Decos { dats: Record<string, Uint8Array>; shps: Record<string, { width: number; height: number; pixels: Uint8Array }[]> }
+export const parseDecos = (j: DecoJson): Decos => ({
+  dats: Object.fromEntries(Object.entries(j.dats).map(([n, d]) => [n, unb64(d)])),
+  shps: Object.fromEntries(Object.entries(j.shps).map(([n, l]) => [n, l.map(s => ({ width: s.w, height: s.h, pixels: unb64(s.p) }))])),
+});
+
+/** a wall set as extracted: tiles, palette and the map's words */
+export interface SetJson { numTiles: number; palette: [number, number, number][]; tiles: string[]; vmp: string }
+export const vmpWords = (b: string) => { const a = unb64(b); return Uint16Array.from({ length: a.length >> 1 }, (_, i) => a[2 * i]! | (a[2 * i + 1]! << 8)); };
+
+/** everything the engine reads besides the user's program */
+export async function loadAssets(json: <T>(path: string) => Promise<T | null | undefined>) {
+  const lj = await json<LevelsJson>('levels.json'), dj = await json<DecoJson>('deco.json');
+  if (!lj || !dj) return null;
+  const levels = parseLevels(lj), vmps: Record<string, Uint16Array> = {};
+  for (const set of new Set(levels.map(l => l.wallSet))) {
+    const s = await json<SetJson>(`wallsets/${set}.json`);
+    if (!s) return null;
+    vmps[set] = vmpWords(s.vmp);
+  }
+  return { levels, decos: parseDecos(dj), vmps };
+}
