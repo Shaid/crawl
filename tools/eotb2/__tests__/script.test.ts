@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { decompressInf, parseInfLevelData } from '../decode-inf.ts';
-import { H, linkLevelItems, loadItems } from '../items.ts';
+import { CH, H, linkLevelItems, loadItems } from '../items.ts';
 import { M, noticeAll } from '../monsters.ts';
 import { readDataSegment } from '../remake/exe.ts';
 import { loadLevel2 } from '../remake/level.ts';
@@ -63,6 +63,19 @@ describe('EOB2 script interpreter equals START.EXE', () => {
       run(g, block, 0x40);
       expect(g.u32(S.levelFlags + 4)).toBe(8);
     }
+  });
+  it('takes the two things of scene kind 5 from the party, and nothing else', () => {
+    const g = new Game2({ call: () => 0 });
+    g.w16(B.level, 1);
+    g.w8(0xe608 + 1, 1);                                          // one member, three made-up things
+    [[46, 5], [46, 4], [46, 6]].forEach(([type, value], i) => {
+      g.w8(B.items + 14 * (i + 1) + 4, type!); g.w8(B.items + 14 * (i + 1) + 13, value!);
+      g.w16(0xe608 + CH.inventory + 2 * (i + 2), i + 1);
+    });
+    g.w16(g.block(40) + 8, 1);
+    g.script = Uint8Array.from([0, 0xe2, 5, 0, 0xf1]);
+    run(g, 40, 0x40);
+    expect([2, 3, 4].map(n => g.u16(0xe608 + CH.inventory + 2 * n))).toEqual([0, 2, 0]);
   });
   it('made-up scripts let spells fly, and a port that lets none is caught', () => {
     // a spell let fly shows as a flying record of the second sort (2) newly written

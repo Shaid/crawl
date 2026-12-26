@@ -650,6 +650,10 @@ to join, then sets flag 8; the other turns the party north.
 bones carried (named from the companion's record) and a line that calls it off. A dead member gets 1 hit point; bones
 bring the companion in as above (harness).
 
+**Instruction 0xE2 kind 5** (`0x27A59`): the party loses every item of two fixed type-and-value pairs, by two calls
+of `0x1E452` (port `takeAll`, `scenes.ts`). Confirmed: a made-up test, and one script of the user's that uses it run
+again in `START.EXE` (equal; `rules_oracle/script.py` now runs `0x1E452` for real).
+
 Of the scripted squares of section 6: the four that stopped on 2026-12-26 are down to 0xE2 kinds 1 and 4; none differ.
 
 ## 31. Spells cast by a script, wall switches, the other hand uses (2026-12-26)

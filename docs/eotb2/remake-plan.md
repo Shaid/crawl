@@ -242,6 +242,23 @@ there). Counts only here.
 - The two old stuck places are side ways: nothing inside the level 2 room opens it (read from the scripts and walls, not
   proven), and level 6 has other arrivals, from one of which the level 5 stairs are reached from inside.
 
+## Round 21: level 15 (2026-12-26)
+
+Level 15 had three causes; it is now passed in the port from a level 6 arrival to level 16.
+
+- Explorer: its state key held walls, level flags, kinds carried and the party's square, so two states that differed
+  only in what lay on the floor were taken as one. The key now also counts what lies on squares with a script.
+- A piece not ported: instruction 0xE2 kind 5 (`game-rules.md`, "Scenes"), which the way through needs.
+- The prepared start: a walk begun on a later level lacks what play before it would have brought, so the packs were
+  filled by hand (debug aid).
+- Method: the walk was cut into stages, each ending on a square chosen from reading the scripts (`walk` takes such a
+  goal), and the last presses were made by hand, each from the square in front. So this is not one unbroken walk by
+  the explorer. Debug aids as before: monsters removed (they drop what they carry), hit points and food topped up.
+- Run again in `START.EXE`: 6 records of the level's mechanism, 1 of the new scene and 12 of the last presses
+  (with the level change), all equal. Not every step of the way was replayed.
+- `record.ts` had dropped every script that asks a question (it counted the place as seen before the script ended).
+  Earlier replay counts therefore held no such script.
+
 ## After that
 
 1. Items, then monsters and combat, then spells and camp (the character record map comes first).

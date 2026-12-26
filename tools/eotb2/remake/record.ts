@@ -36,9 +36,10 @@ export function recorder(max: number) {
       const walls = createHash('sha256').update(g.d.subarray(0xa360, 0xa360 + 0x2800)).update(g.d.subarray(0x6de2, 0x6de2 + 0x48)).digest('hex');
       const key = `${level}:${kind}:${block}:${arg}:${walls}`;
       if (seen.has(key) || records.length >= max) return () => {};
-      seen.add(key);
       return () => {
-        if (missed !== before_) return;
+        // counted only once a run ends: one stopped at a question is run again with its answer
+        if (missed !== before_ || seen.has(key)) return;
+        seen.add(key);
         const now = g.u16(B.level), moved = now !== level || g.u16(B.sub) !== sub;
         records.push({ level, kind, block, arg, flags, answer: g.u8(S.answer), before, after: take(), to: moved ? now : null });
       };

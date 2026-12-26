@@ -157,6 +157,15 @@ export async function makeExplorer(dir: string, seed: number) {
     let h = 2166136261, k = 2166136261;
     const mix = (v: number) => { h = Math.imul(h ^ v, 16777619) >>> 0; k = Math.imul(k ^ (v + 7), 2246822519) >>> 0; };
     for (let b = 0; b < 1024; b++) { const at = g().block(b); for (let s = 0; s < 4; s++) mix(d[at + s]!); }
+    // what lies on a square with a script counts too: its script may ask what is there, or move it on
+    for (let b = 0; b < 1024; b++) {
+      if (!g().u16(g().block(b) + 8)) continue;
+      const first = g().u16(g().block(b) + 6), kinds: number[] = [];
+      for (let it = first, n = 0; it && n < 16; n++) { kinds.push(kindOf(it)); it = g().u16(B.items + 14 * it + 10); if (it === first) break; }
+      if (!kinds.length) continue;
+      mix(b);
+      for (const v of kinds.sort((p, q) => p - q)) mix(v);
+    }
     for (let i = 0; i < 0x48; i++) mix(d[S.levelFlags + i]!);
     const kinds: number[] = [];
     for (const it of found()) kinds.push(kindOf(it));
@@ -166,7 +175,7 @@ export async function makeExplorer(dir: string, seed: number) {
   }
 
   /** walk one level from the state now held; returns the exits (the states that left it) */
-  async function walk(maxStates: number, until: number) {
+  async function walk(maxStates: number, until: number, goal?: (block: number, held: number[]) => boolean) {
     const level = here();
     clear();
     const base = g().d.slice(), script = g().script, shapes = st.shapes, left = { ...st.left };
@@ -242,6 +251,8 @@ export async function makeExplorer(dir: string, seed: number) {
           if (before.has(next)) continue;
           before.set(next, [k, path]);
           const at = g().u16(B.party), fresh = squares.has(at) ? 0 : 1;
+          // a square asked for: the walk ends there, so that the next one can set out from it
+          if (goal?.(at, found().map(it => g().u8(B.items + 14 * it + 4) * 256 + g().u8(B.items + 14 * it + 13)))) { aid(); return { exits, states, tried, squares: squares.size, visited: [...squares, at], most, left: queue.length, reached: engine.save(st) }; }
           squares.add(at);
           const entry = { k: next, node: take(), fresh };
           // new ground, and changes to the level, are followed first
@@ -249,7 +260,7 @@ export async function makeExplorer(dir: string, seed: number) {
         }
       }
     }
-    return { exits, states, tried, squares: squares.size, visited: [...squares], most, left: queue.length };
+    return { exits, states, tried, squares: squares.size, visited: [...squares], most, left: queue.length, reached: null };
   }
 
   return {

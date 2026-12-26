@@ -23,6 +23,7 @@ REAL = {(0x1e24, 5), (0x1e24, 0x12f), (0x1e24, 0x91), (0x1e24, 0x869), (0x18d7, 
         (0x1e24, 0x352), (0x1e24, 0x37c), (0x18ae, 0x197)}
 REAL |= {(0x1e24, 0x6e9), (0x1e24, 0x1be), (0x1e24, 0xbbc), (0x1e24, 0x148),     # is a member there; rings; who carries
          (0x20e2, 0x2afb), (0x20e2, 0x84a)}                                    # what a death clears; a spell let fly
+REAL |= {(0x1e24, 0x212)}                                     # scene kind 5: things leave the party
 REAL_SEG = (0x1cbe, 0x1f55, 0x1b54, 0x1997, 0x2a68)            # the item lists; members; class tables; monsters; distance
 ASK, SAY = (0x3af4, 0xac), (0x3af4, 0x2f)                     # the two dialogue screens
 # calls recorded in a vector: name and how many argument words say something

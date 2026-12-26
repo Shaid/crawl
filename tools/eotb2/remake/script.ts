@@ -10,6 +10,7 @@ import { F, scriptThrow, turnFlying } from '../flight.ts';
 import { count, H, moveItems, scriptCreate, scriptDelete, scriptIdentify, takeFromParty } from '../items.ts';
 import { allWarded, anyOfClass, anyOfRace, awardExperience, carrying, hasPortrait, heal, partySize, strike } from '../member.ts';
 import { countType, createMonster, markMonster, moveMonsters } from '../monsters.ts';
+import { takeAll } from '../scenes.ts';
 import { B, type Game2 } from './rules.ts';
 
 export class Unported extends Error {}
@@ -315,7 +316,8 @@ function step(g: Game2, p: Cursor, op: number): void {
       if (kind === 0) { g.w8(0x62a5, 0); g.w8(B.redraw, 1); skip(g, 'the view shakes'); return; }
       if (kind === 6) { skip(g, 'an animation is shown'); return; }  // writes nothing of the game's (read, not run)
       if (kind === 3) { g.call('scene.raise'); return; }          // the dead are raised (`../scenes.ts`)
-      stop(`a special scene (E2 kind ${kind})`); return;           // 1, 2, 4 and 5 change the party
+      if (kind === 5) { takeAll(g, 46, 5); takeAll(g, 46, 6); return; } // 0x27A59: two things leave the party
+      stop(`a special scene (E2 kind ${kind})`); return;           // 1, 2 and 4 are not in the remake
     }
   }
 }
