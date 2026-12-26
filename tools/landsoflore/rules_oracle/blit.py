@@ -51,7 +51,7 @@ def draw_shape(e, shape, x, y, win, mirror, shade, sw, sh):
     return e.run('1fd6:000a', args, count=3000000)
 
 
-def draw_item(e, shape, x, y, win, shade, sw, sh, shadow, value):
+def draw_item(e, shape, x, y, win, shade, sw, sh, shadow, value, flags=0):
     """an item on the floor: flags 0x2124, or 0xa124 with a table of one colour for the pick page"""
     e.uc.mem_write(BUF * 16 + SHAPE_AT, shape)
     e.uc.mem_write(BUF * 16 + SHADE_AT, shade)
@@ -61,7 +61,7 @@ def draw_item(e, shape, x, y, win, shade, sw, sh, shadow, value):
     if value is not None:
         e.uc.mem_write(DS * 16 + 0x500, bytes([value]) * 15)
         extra = [0x4ff, DS]
-    args = [0, SHAPE_AT, BUF, x, y, 13, 0x2124 | (0x8000 if extra else 0), *extra, SHADE_AT, BUF, 1, sw, sh, SHADOW_AT, BUF]
+    args = [0, SHAPE_AT, BUF, x, y, 13, 0x2124 | flags | (0x8000 if extra else 0), *extra, SHADE_AT, BUF, 1, sw, sh, SHADOW_AT, BUF]
     return e.run('1fd6:000a', args, count=3000000)
 
 
@@ -192,12 +192,14 @@ def main():
         shade = bytes([0] + [rnd.randrange(1, 256) for _ in range(254)] + [255])
         shadow = bytes(rnd.randrange(1, 255) for _ in range(256))
         value = rnd.choice([None, None, rnd.randrange(1, 140)])
+        # a thing in flight may be mirrored (1) or upside down (2); taken from the count, not from the generator
+        flags = k % 4
         clear(e, 9)
-        if draw_item(e, record, x, y, win, shade, sw, sh, shadow, value) is None:
+        if draw_item(e, record, x, y, win, shade, sw, sh, shadow, value, flags) is None:
             out['lost'] += 1
             continue
         p = screen(e)
-        out['items'].append({**shape, 'x': x, 'y': y, 'win': win, 'shade': shade.hex(), 'shadow': shadow.hex(), 'value': value,
+        out['items'].append({**shape, 'x': x, 'y': y, 'win': win, 'shade': shade.hex(), 'shadow': shadow.hex(), 'value': value, 'flags': flags,
                              'sw': sw, 'sh': sh, 'n': sum(1 for b in p if b != 9), 'r': hashlib.sha1(p).hexdigest()})
     for k in range(12):
         n = 24

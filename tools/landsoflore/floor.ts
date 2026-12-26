@@ -12,6 +12,7 @@
 import { HAND, kindOf, setHand, type HandHost, type HandMemory } from './inventory.ts';
 import { ITEM, ITEMS } from './party.ts';
 import { scaled, VIEW_SEG, BLOCKS } from './view-draw.ts';
+import { FLYING, FLY_SLOT, FLY_SLOTS } from './flying.ts';
 
 export interface FloorMemory extends HandMemory { ds: Uint8Array; u8(a: number): number; w8(a: number, v: number): void }
 export interface FloorHost extends HandHost {
@@ -186,8 +187,11 @@ export interface FloorView {
   far(seg: number, ofs: number): number;
   height(ptr: number): number;
   kind: HandHost['kind'];
-  /** the program's pointer to an item kind's picture on the floor (`ITEMSHP.SHP`, `THROWN.SHP`) */
-  picture(thrown: boolean, index: number): number;
+  /** the program's pointer to an item kind's picture on the floor (`ITEMSHP.SHP`; kinds with flag 0x40 are in
+   *  `GAMESHP.SHP`, its list at far 00a6) */
+  picture(game: boolean, index: number): number;
+  /** the pointer to a picture of a thing in flight (`THROWN.SHP`, DS:4e54) */
+  flyer(index: number): number;
   /** `2cda` +0x120b: a monster of the list (not ported) */
   monster?(id: number): void;
 }
@@ -198,14 +202,35 @@ const TABLES_37B1 = 0x27b1;
 
 const kindByte = (v: FloorView, id: number, at: number) => v.kind(kindOf(v.g, id))?.[at] ?? 0;
 const kindFlags = (v: FloorView, id: number) => kindByte(v, id, 3) | (kindByte(v, id, 4) << 8);
-/** an item still flying, which the program draws with other pictures (not ported) */
+/** an item still flying, which the program draws with other pictures (`flightLook`) */
 const flying = (v: FloorView, id: number) => !!(kindFlags(v, id) & 0x1000) && !(word(v.g, id, 0x0e) & 0xc000);
 
 /** +0x0c8f and +0x0d63 for one item; one behind the party is asked for with no place and no size */
+/**
+ * How a thing in flight looks (`2cda` +0x1791): by the side it is seen from, a shape out of its kind's record at
+ * 24dc:0082, with the record's marks (1 mirrored, 0x1000 see-through, 2 upside down in the drawer's own flags). A
+ * thing that no flight holds is not drawn.
+ */
+function flightLook(v: FloorView, id: number): { index: number; marks: number } | null {
+  const g = v.g, ds = g.ds;
+  const n = kindFlags(v, id) & 0x800 ? 7 : kindByte(v, id, 2);
+  const rec = (at: number) => v.far(0x24dc, 0x82 + 10 * n + at) | (v.far(0x24dc, 0x83 + 10 * n + at) << 8);
+  let slot = 0;
+  while (slot < FLY_SLOTS && !(ds[FLYING + FLY_SLOT * slot] && g.u16(FLYING + FLY_SLOT * slot + 4) === id)) slot++;
+  if (slot === FLY_SLOTS) return null;
+  let marks = rec(6);
+  if (rec(8) && (word(g, id, 7) ^ word(g, id, 9)) & 0x20) marks |= rec(8);
+  const side = (g.u16(DIR) - (s8(ds[FLYING + FLY_SLOT * slot + 0x0b]!) >> 1)) & 3;
+  if (side === 3) marks |= 0x10;
+  return { index: rec([2, 4, 0, 4][side]!), marks };
+}
+
 function itemDraw(v: FloorView, id: number, value?: number): ItemDraw | null {
   const g = v.g, ds = g.ds, z = byte(g, id, 4);
-  const thrown = !!(kindFlags(v, id) & 0x40), n = kindByte(v, id, 2);
-  const ptr = v.picture(thrown, thrown ? n : v.far(TABLES_37B1, 0x4c + 2 * n));
+  const game = !!(kindFlags(v, id) & 0x40), n = kindByte(v, id, 2);
+  const flight = flying(v, id) ? flightLook(v, id) : null;
+  if (flying(v, id) && !flight) return null;
+  const ptr = flight ? v.flyer(flight.index) : v.picture(game, game ? n : v.far(TABLES_37B1, 0x4c + 2 * n));
   if (!ptr) return null;
   const table8 = (at: number) => ds[at]! | (ds[at + 1]! << 8) | (ds[at + 2]! << 16) | (ds[at + 3]! << 24);
   const [right, ahead] = seen(g, id, g.u16(DIR));
@@ -222,9 +247,11 @@ function itemDraw(v: FloorView, id: number, value?: number): ItemDraw | null {
   const px = s8(ds[scatter + (id & 7)]!) * 2;
   let py = s8(ds[scatter + ((id >> 1) & 7)]!) + 5;
   if (z >= 2) py -= (z - 1) * 6;
+  if (flight) py += s16(v.height(ptr)) >> 2;
   if (px) x = (x + scaled(px, s)) & 0xffff;
   if (py) y = (y + scaled(py, s)) & 0xffff;
-  const flags = 0x124 | (g.ds[LEVEL] === 0x16 ? 0 : 0x2000);
+  const marks = flight?.marks ?? 0;
+  const flags = 0x124 | (g.ds[LEVEL] === 0x16 ? 0 : 0x2000) | (marks & 0x10 ? 1 : 0) | (marks & 0x20 ? 0x1000 : 0) | (marks & 0x40 ? 2 : 0);
   if (value !== undefined) return { ptr, x: s16(x), y: s16(y), flags: flags | 0x8000, table: table8(0x7c8e), sw: s, sh: s, value };
   const fade = Math.max(0, Math.min(7, 7 - (Math.trunc(si / 3) - 1)));
   return { ptr, x: s16(x), y: s16(y), flags, table: table8(0x7c72 + 4 * fade), sw: s, sh: s };
@@ -245,7 +272,7 @@ export function drawItems(v: FloorView, slot: number, draw: (d: ItemDraw) => voi
       id = word(g, id, 2);
       continue;
     }
-    if (!(byte(g, id, 4) >= 2 && slot >= 15) && !flying(v, id)) {
+    if (!(byte(g, id, 4) >= 2 && slot >= 15)) {
       const d = itemDraw(v, id);
       if (d) draw(d);
     }

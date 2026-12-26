@@ -176,6 +176,16 @@ round for two or three; (3) one shared routine for the flying pictures, after wh
   one way of taking a corridor).
 
 
+## Round 24: things in flight (2026-12-27)
+
+- Done: unit `0b6b`, monsters' missiles, throwing, script functions 114 and 117, landing on leaving a level, the
+  flight pictures (rules § 4.17); wired into the engine, the camp and saves. Two faults of ours fixed: kinds with
+  flag 0x40 were drawn from `THROWN.SHP`, and the level keys did not set the party's place in map coordinates.
+- Unaided bot (`build/lol-remake/r23/`): 0 of 6 and 0 of 6 with careful facing get past the level 3 event, as in
+  round 23. From the state at the losing square the program and the port agree over 100 fights (19,971 runs), and
+  a party that only stands and strikes falls once; the bot moves on instead. Whether the group can be killed there
+  is not established (the harness stops after 200 steps). Next: a bot that draws them into a corridor.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size

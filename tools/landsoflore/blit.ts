@@ -21,7 +21,8 @@ export interface Ghost { rows: Uint8Array | null; zero: boolean }
 
 /** `1fd6:000a` with flags 0x104 (0x105: mirrored); `screen` is 320 x 200 palette indices */
 export function drawShape(screen: Uint8Array, shape: BlitShape, x: number, y: number, win: Window, mirror: boolean,
-  shade: Uint8Array | null, sw: number, sh: number, shadow: Uint8Array | null = null, ghost: Ghost | null = null): void {
+  shade: Uint8Array | null, sw: number, sh: number, shadow: Uint8Array | null = null, ghost: Ghost | null = null,
+  flip = false): void {
   const scale = (v: number, f: number) => ((v * (f & 0xffff)) >>> 8) & 0xffff;
   const winX = s16(win.x << 3), winW = s16(win.w << 3), top = s16(win.y), bottom = s16(win.y + win.h);
   const data = shape.data;
@@ -33,6 +34,7 @@ export function drawShape(screen: Uint8Array, shape: BlitShape, x: number, y: nu
   y = s16(y);
 
   // vertical clipping: the rows above the window are consumed, the rows below it dropped
+  const fullH = h;
   let above = 0, t = s16(y - top);
   if (t < 0) {
     h = s16(h + t);
@@ -43,6 +45,8 @@ export function drawShape(screen: Uint8Array, shape: BlitShape, x: number, y: nu
   t = s16(bottom - y);
   if (t <= 0) return;
   if (t < h) h = t;
+  // upside down (flag 2): the rows cut off below are the ones skipped, and the picture is laid from its foot upwards
+  if (flip) above = s16(fullH - above - h);
 
   // horizontal clipping, in destination pixels
   let left = 0, right = 0, w = fullW;
@@ -56,7 +60,7 @@ export function drawShape(screen: Uint8Array, shape: BlitShape, x: number, y: nu
   if (t <= 0) return;
   if (t < (w & 0xffff)) { w = t; right = s16(fullW - left - w); }
 
-  let at = y * SCREEN_W + winX + x;
+  let at = (flip ? y + h - 1 : y) * SCREEN_W + winX + x;
   if (mirror) { left = right; at += w - 1; }
   const step = mirror ? -1 : 1;
   // the clipped left edge as source pixels to skip, and the fraction left over
@@ -149,7 +153,7 @@ export function drawShape(screen: Uint8Array, shape: BlitShape, x: number, y: nu
         else if (remaining < 0) { while (pos < data.length && data[pos++]) ; pos++; }
       }
     }
-    at += SCREEN_W;
+    at += flip ? -SCREEN_W : SCREEN_W;
     if (!--h) return;
     acc = (acc - 0x100) & 0xffff;
     if (acc & 0xff00) pos = start; else nextRow();
@@ -162,10 +166,10 @@ export function drawShape(screen: Uint8Array, shape: BlitShape, x: number, y: nu
  */
 export function drawItemShape(screen: Uint8Array, shape: BlitShape, x: number, y: number, win: Window,
   shade: Uint8Array | null, sw: number, sh: number, shadow: Uint8Array | null, value?: number, mirror = false,
-  ghost: Ghost | null = null): void {
+  ghost: Ghost | null = null, flip = false): void {
   const half = (v: number, f: number) => (((v * (f & 0xffff)) >>> 8) & 0xffff) >> 1;
   const painted = value === undefined ? shape : { ...shape, table: new Uint8Array(16).fill(value, 0, 16) };
-  drawShape(screen, painted, s16(x - half(shape.width, sw)), s16(y - half(shape.height, sh)), win, mirror, shade, sw, sh, shadow, ghost);
+  drawShape(screen, painted, s16(x - half(shape.width, sw)), s16(y - half(shape.height, sh)), win, mirror, shade, sw, sh, shadow, ghost, flip);
 }
 
 /** `1aff:00b9`: 22 x 15 cells at screen column 112. `words` is the two layers `walls` leaves: 330 wall words, then

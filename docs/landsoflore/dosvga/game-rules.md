@@ -227,7 +227,8 @@ list at +6 and at +8 the facing the draw list was sorted for (5: none).
 - A level left stamps each square's first item with level and block (the rest stay chained to it) and empties the
   lists (`58bb` +0x10d5); entering puts them back and clears every item's draw link (+0x1172).
 - View: `2cda` +0x1655 draws a square's items, centred, flags 0x2124 (colour 255 of a shape darkens the floor through
-  shade table 4). Pictures: `ITEMSHP.SHP` by the byte table at `27b1:004c`, or `THROWN.SHP` for kinds with flag 0x40.
+  shade table 4). Pictures: `ITEMSHP.SHP` by the byte table at `27b1:004c`, or `GAMESHP.SHP` (the list at far 00a6) for kinds with flag 0x40.
+> **Correction (round 24):** this said `THROWN.SHP`. `THROWN.SHP` is the list at DS:4e54, for things in flight (§ 4.17).
 - Clicks: record 49 (`0ca0:07e9`) paints the items of the square ahead and the party's own, each in one colour, on the
   hidden page (+0x23c2), reads the colour under the mouse (21 offsets) and takes that item; records 45 to 48
   (`0ca0:08af`) put the held one down in a quarter of the view. The record list's order (**code**): movement areas, 49,
@@ -236,7 +237,7 @@ list at +6 and at +8 the facing the draw list was sorted for (5: none).
 
 Painting: on made-up shapes 193 cases equal the drawer pixel for pixel; on the user's levels as they stand at a new
 game 2,641 different draw lists with something on the floor are equal by picture hash (one without verdict; shifted
-one column, 294 of 300 differ). Not ported: the pictures of things still flying (kind flag 0x1000).
+one column, 294 of 300 differ). The pictures of things still flying (kind flag 0x1000) are in § 4.17.
 
 **Panel** (`0a21:022b` with `00ec`, `000b`, `0845:00ac`; **harness**, 1,800 made-up members): 66 x 34 at y = 143, x from
 `0a21:0a0c` (one member: 167). Face = `FACEnn.SHP` frame from +0x10, forced to 1 by flags 0x1108, 14 further on at half
@@ -569,7 +570,7 @@ Script functions 4, 76, 90, 103, 104, 110 and 133 are ported (**harness**, `rule
 none without verdict; the movement routines, the die, the party's size and the maker and packer under 76 are stood in
 for). A script that a scripted step would start does not run inside the running one (**ours**; the program's may).
 A probe of every function called by the scripts of levels 1 to 5 leaves one unhandled: 117 (`0fbe:22fb`), which
-goes through the things and monsters on a block and needs the flying things.
+goes through the things and monsters on a block and needs the flying things (since ported, § 4.17).
 
 Level 22 loads its walls from one archive holding two numbered sets (`YVEL1`, `YVEL2`); the export had looked for a set
 without a number and left the level out. Its 588 sampled views draw with the same calls as the program
@@ -598,6 +599,37 @@ The things such monsters take in a blow (§ 4.9, effect 1) are the program's rul
 **Not in yet, and met here:** most ranged attacks. The engine says so when one is made, so the level is easier in the
 remake than it would be with them.
 
+
+### 4.17 Things in flight (2026-12-27, round 24; `tools/landsoflore/flying.ts`)
+Unit `0b6b`: eight records of 0x11 bytes at DS:4dcc: +0 active, +1 type (0 stays on the floor, 1 deleted where it
+comes down), +2 owner (member; 0x8000 | monster; 0xffff), +4 item, +6 x, +8 y, +0xa height, +0xb direction of eight,
++0xc range, +0xe priority, +0xf what stops it, +0x10 wall mask. While it flies the item is in its square's list.
+
+| Routine | What it does | Grade |
+|---|---|---|
+| `0bbc:040b` | timer record 4, period 1: one step of 32 units for every flight; the camp calls it too | harness (the camp's call: code) |
+| `0b6b:00f9` | what is struck: the square's script (flag 0x8000), monsters (all on the block for kind flag 0x4000, else the nearest), members; harm is done by the item's own script with event 0x8000 | harness (the calls, not each script) |
+| `0b6b:032f` | launch; with all eight in use the farthest is evicted | harness |
+| `0d6c:1630` | monsters' missiles, attack codes with 0x8000 or 0x4000 | harness |
+| `0ca0:01cf` | the party throws the thing in hand | harness; the two click areas (button records 86, 87) code |
+| script functions 114, 117 | launch from a script; move everything on a block to another | harness |
+| `2d2c:1e72` | on leaving a level thrown things come down; spells' things are kept with the level | harness for the landing, code for the keeping |
+
+Comparison: `turns.py flying 100` (`vectors/flying.json.gz`), whole made-up fights with these switched on, all 100
+equal. Exercised: flight steps 3538, throws 971, script launches 479, moves 272, levels left 246; ends by wall 592,
+monster 157, party 78, range 83; item told of flight 243. Launches by member / monster / nobody: type 0 830 / 81 /
+106, type 1 65 / 79 / 134. Null controls (changing the expected side): flights turned 90 of 100 differ, no wall stops
+them 44, the party a square off 93. One made-up world is cut short (the program's sum of harms for nobody reads stray
+memory: no verdict), and made-up weapon scripts in this mode do not read a monster's field (stray memory for an empty
+slot). Attack code 4 (`2da0:002a`, levels 19 and 21) is not ported. The program looks the flying size up in the kind
+table by the item's **number**; the port keeps that and takes no flag past the table's end.
+
+**Drawing** (`2cda` +0x1791, in the item pass; `floor.ts` `flightLook`): a kind with flag 0x1000 whose item has
+neither 0x4000 nor 0x8000 takes a 10-byte record at 24dc:0082 (the kind's picture byte; 7 with flag 0x800): three
+shapes by the side it is seen from (the fourth side is the third mirrored) and two flag words (mirrored,
+see-through, upside down). A thing no flight holds is not drawn. **Harness** by draw calls (75 flying draws of the
+990 floor cases; a turned flight differs in 20 of 225) and the upside-down blit by pixels (`blit.py`, 24 cases;
+drawn upright 22 differ). Seen once in the browser. Not compared with the running game.
 
 ## 5. Clocks
 
@@ -677,7 +709,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 6 | `0fbe:0273` | 90 | 2 | wait a number of ticks | stand-in (code) |
 | 78 | `0fbe:1910` | 91 | 0 | load a timed animation script (.TIM) | code |
 | 80 | `0fbe:19e1` | 89 | 0 | release a timed animation script | code |
-| 117 | `0fbe:22fb` | 89 | 0 | - | open |
+| 117 | `0fbe:22fb` | 89 | 0 | move the things and monsters on a block to a block (§ 4.17) | harness, ported |
 | 4 | `0fbe:0168` | 85 | 0 | press the movement button of a number: step, turn, or step to a compass direction; 10 to 13 not ported | harness, ported |
 | 34 | `0fbe:0aa2` | 85 | 0 | clear the text window | code |
 | 2 | `0fbe:014b` | 80 | 0 | redraw the view | stand-in (code) |
@@ -696,7 +728,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 122 | `0fbe:24e9` | 60 | 0 | a spoken line with its text | code |
 | 72 | `0fbe:17d9` | 59 | 0 | set one of the three script timers | harness, ported |
 | 96 | `0fbe:1a93` | 57 | 0 | - | open |
-| 114 | `0fbe:2188` | 54 | 3 | - | open |
+| 114 | `0fbe:2188` | 54 | 3 | launch a thing into flight (§ 4.17) | harness, ported |
 | 52 | `0fbe:1063` | 55 | 0 | change a square's wall back and forth between two | harness, ported |
 | 41 | `0fbe:0c8a` | 49 | 3 | - | open |
 | 85 | `0fbe:1a27` | 49 | 0 | give a monster a thing to carry | harness, ported |

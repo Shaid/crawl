@@ -13,10 +13,10 @@ const s16 = (v: number) => (v << 16) >> 16;
 export interface CampHost {
   /** the program's 60 Hz tick count */
   now(): number;
-  /** the two records of the monsters' turn (`0bbc:000a`), the doors (`004a`) and record 4 (`040b`) */
+  /** the two records of the monsters' turn (`0bbc:000a`), the doors (`004a`) and the flying things (`040b`) */
   turn(half: 0 | 1): void;
   doors(): void;
-  portraits(): void;
+  flying(): void;
   /** the player did something: it breaks the rest off */
   stirred(): boolean;
   /** `070c:07f5`: a poisoned sleeper loses a point */
@@ -86,7 +86,7 @@ export function campStart(g: TurnMemory, h: CampHost): CampState | null {
 }
 
 function monsters(h: CampHost): void {
-  h.turn(0); h.turn(1); h.doors(); h.portraits();
+  h.turn(0); h.turn(1); h.doors(); h.flying();
 }
 
 /** one pass of the loop; true when the rest is over (`campEnd` then) */

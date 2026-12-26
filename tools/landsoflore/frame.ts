@@ -60,6 +60,13 @@ export function floorButtons(exe: Uint8Array): { quarters: PadArea[]; view: PadA
   };
   return { quarters: [45, 46, 47, 48].map(area), view: area(49) };
 }
+/** records 86 and 87, the upper view: the thing in hand is thrown (`0ca0:01cf`); their places are on the screen as they stand */
+export function throwAreas(exe: Uint8Array): PadArea[] {
+  return [86, 87].map(id => {
+    const u = (i: number) => { const at = HEADER + 0x2568 * 16 + 22 * id + 2 * i; return exe[at]! | (exe[at + 1]! << 8); };
+    return { x: u(5), y: u(6), w: u(7), h: u(8) };
+  });
+}
 export interface PadArea { x: number; y: number; w: number; h: number }
 export const inArea = (b: PadArea, x: number, y: number) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
 

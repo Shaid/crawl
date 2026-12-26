@@ -21,7 +21,8 @@ interface Case {
 const all = JSON.parse(gunzipSync(readFileSync(join(__dirname, '../rules_oracle/vectors/floor.json.gz'))).toString()) as Case[];
 const hex = (s: string) => Uint8Array.from(Buffer.from(s, 'hex'));
 const s16 = (v: number) => (v << 16) >> 16;
-const FAR: Record<number, [string, number]> = { 0x24dc: ['scale', 0], 0x27b1: ['picture', 0x4c], 0x27dd: ['quarter', 0] };
+const FAR: Record<number, string> = { 0x27b1: 'picture', 0x27dd: 'quarter' };
+const FAR_AT: Record<string, number> = { picture: 0x4c, quarter: 0 };
 
 function run(c: Case, twist = 0) {
   const g = new LolRules({ call: () => 0 });
@@ -36,7 +37,10 @@ function run(c: Case, twist = 0) {
   };
   const tables = Object.fromEntries(Object.entries(c.far).map(([k, v]) => [k, hex(v)]));
   const view: FloorView = {
-    g, far: (seg, ofs) => tables[FAR[seg]![0]]![ofs - FAR[seg]![1]] ?? 0,
+    // segment 24dc holds the scale table and, over part of it, the looks of things in flight
+    g, far: (seg, ofs) => (seg === 0x24dc ? (ofs >= 0x82 && ofs < 0x82 + 120 ? tables.record![ofs - 0x82] : tables.scale![ofs])
+      : tables[FAR[seg]!]![ofs - FAR_AT[FAR[seg]!]!]) ?? 0,
+    flyer: n => (0x80000000 + 0x1000 + 16 * (n + 1 + 24) + twist * 16) >>> 0,
     height: ptr => c.shapes[ptr] ?? 0, kind: host.kind,
     picture: (thrown, n) => (0x80000000 + 0x1000 + 16 * (n + (thrown ? 12 : 0)) + twist * 16) >>> 0,
     monster: id => { calls.push({ monster: id }); },
@@ -99,6 +103,14 @@ describe('things on the floor', () => {
     expect(cases.length).toBeGreaterThan(40);
     const bad = cases.filter(c => !same(c, run(c)));
     expect(bad.length).toBe(0);
+  });
+
+  it('null control: things in flight seen from another side differ', () => {
+    const cases = all.filter(c => c.u === 'items' || c.u === 'pick');
+    const turned = (c: Case): Case => ({ ...c, i: [...c.i, ['ds', 0x4dcc + 11, '02'], ['ds', 0x4dcc + 28, '04']] });
+    const bad = cases.filter(c => !same(c, run(turned(c))));
+    console.log('turned flights differ in', bad.length, 'of', cases.length);
+    expect(bad.length).toBeGreaterThan(8);
   });
 
   it.each(['insert', 'prepend', 'nth', 'place', 'f16', 'f17', 'items', 'pick', 'putDown'])('null control: a changed %s differs', name => {

@@ -4,7 +4,8 @@
  * (`13c5`), wandering (`1419`), stepping aside before a blow (`1050`), chasing (`1183`), walking (`089e`, `05f4`,
  * `059d`) and the fall (`1354`). Compared with the program as whole turns in `rules_oracle/turns.py`.
  *
- * Not ported: the blow itself (`070c:044a` and on) and what a ranged attack sends out. Both are host calls.
+ * The blow itself (`070c:044a` and on) and what a ranged attack sends out are host calls (`monster-blow.ts`,
+ * `flying.ts`).
  */
 import { direction, dropCarried, monsterAt, moveMonster, room, setState, type MonsterHost, type MonsterMemory } from './monsters.ts';
 import { seenFrom } from './floor.ts';
@@ -19,8 +20,8 @@ export interface TurnHost extends MonsterHost {
   cry?(id: number): void;
   /** a monster strikes: the program goes on with `070c:044a` (not ported) */
   blow?(at: number): void;
-  /** a ranged attack of this code goes off (not ported) */
-  shot?(at: number, code: number): void;
+  /** a ranged attack of this code goes off; `facing` (of four) is the line in which the party was seen */
+  shot?(at: number, code: number, facing: number): void;
 }
 export type TurnMemory = MonsterMemory;
 
@@ -57,7 +58,7 @@ export function apart(a: number, b: number): number {
 }
 
 /** `0d6c:0004`: the place one step on in one of the eight directions */
-function ahead(g: TurnMemory, x: number, y: number, dir: number): [number, number] {
+export function ahead(g: TurnMemory, x: number, y: number, dir: number): [number, number] {
   return [(x + g.u16(0x243a + 2 * dir)) & 0x1fff, (y + g.u16(0x244a + 2 * dir)) & 0x1fff];
 }
 
@@ -141,7 +142,8 @@ function sight(g: TurnMemory, from: number, facing: number, reach: number, to: n
 function ranged(g: TurnMemory, at: number, far: Far, h: TurnHost): boolean {
   if (!g.f8(at + 0x25)) return false;
   if (s8(g.f8(at + 0x27)) > 0) { g.fw8(at + 0x27, g.f8(at + 0x27) - 1); return false; }
-  if (sight(g, blockOf(g, at), s8(g.f8(at + 0x18)), 4, g.u16(PARTY), far) === 5) return false;
+  const seen = sight(g, blockOf(g, at), s8(g.f8(at + 0x18)), 4, g.u16(PARTY), far);
+  if (seen === 5) return false;
   const k = kindAt(g, at), count = g.f16(k + 0x44);
   let n: number;
   if (g.f16(k + 0x3e) & 0x10) n = (g.roll(1, count) - 1) & 0xffff;
@@ -152,14 +154,14 @@ function ranged(g: TurnMemory, at: number, far: Far, h: TurnHost): boolean {
   }
   const code = g.f16((k + 2 * ((n + 2) & 0xffff) + 0x42) & 0xffff);
   const gap = apart(blockOf(g, at), g.u16(PARTY));
-  if (code & 0xc000) { if (gap > 1) h.shot?.(at, code); }
+  if (code & 0xc000) { if (gap > 1) h.shot?.(at, code, seen); }
   else if (!(code & 0x2000)) {
     if (gap >= 2 || (code !== 1 && code !== 3 && code !== 4)) return false;
     if (code === 3) for (let i = 0; i < 30; i++) {
       // the call for help: every monster within six blocks takes up the chase
       if (apart(blockOf(g, monsterAt(i)), blockOf(g, at)) <= 6) setState(g, at, 7, far, h);
     }
-    h.shot?.(at, code);
+    h.shot?.(at, code, seen);
   }
   if (g.f8(at + 0x25) !== 0xff) g.fw8(at + 0x25, g.f8(at + 0x25) - 1);
   g.fw8(at + 0x27, ((8 * g.f16(g.f16(k + 0x14) + 8)) >>> 8));

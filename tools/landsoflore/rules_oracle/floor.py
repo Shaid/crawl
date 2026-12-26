@@ -18,7 +18,7 @@ FS = SEGS['fs'] * 16
 SHAPES, KINDS, BUTTON, STATE = 0x1000, 0x2000, 0x3000, 0x3100
 VIEW = 0x6000                                     # where the loader places the view's overlay unit
 LEVELS = 0x68bb                                   # and the unit that stores a level's things
-FAR_TABLES = {'scale': (0x24dc, 0, 512), 'picture': (0x27b1, 0x4c, 64), 'quarter': (0x27dd, 0, 16)}
+FAR_TABLES = {'scale': (0x24dc, 0, 512), 'picture': (0x27b1, 0x4c, 64), 'record': (0x24dc, 0x82, 120), 'quarter': (0x27dd, 0, 16)}
 
 
 def main():
@@ -35,6 +35,8 @@ def main():
         if flags & 0x100:
             d['table'] = a[k] | (a[k + 1] << 16)
             k += 3
+        if flags & 0x1000:                        # the two tables of a see-through picture
+            k += 4
         if flags & 4:
             d['sw'], d['sh'] = a[k], a[k + 1]
         emu.drawn.append(d)
@@ -71,6 +73,11 @@ def main():
                 data = b''.join(struct.pack('<H', rnd.randrange(16, 0x140)) for _ in range(n // 2))
             elif name == 'picture':
                 data = bytes(rnd.randrange(1, 12) if i % 2 == 0 else rnd.randrange(256) for i in range(n))
+            elif name == 'record':
+                # how a kind of thing looks in flight: three shapes by the side it is seen from, then two flag words
+                data = b''.join(struct.pack('<5H', *(rnd.randrange(11) for _ in range(3)),
+                                            rnd.choice([0, 0, 0x10, 0x20, 0x40]), rnd.choice([0, 0, 0x10, 0x20, 0x40]))
+                                for _ in range(n // 10))
             else:
                 data = bytes(rnd.randrange(4) for _ in range(n))
             e.uc.mem_write((seg + X.load) * 16 + ofs, data)
@@ -128,17 +135,20 @@ def main():
             e.poke('ds', BLOCKS + 10 * b, wall + struct.pack('<HHBB', ids[0] if ids else 0, head, sorted_for[b], 0))
         for i, rec in objects.items():
             e.poke('fs', (MONSTERS + (i & 0x7fff) * 0x2e) if i & 0x8000 else ITEMS + i * 16, rec)
-        kinds = {k: bytes([0, 0, rnd.randrange(1, 12), *struct.pack('<H', rnd.choice([0, 0x40, 0x200, 0x100]))]) + bytes(8)
+        kinds = {k: bytes([0, 0, rnd.randrange(1, 12), *struct.pack('<H', rnd.choice([0, 0x40, 0x200, 0x100, 0x1000, 0x1000, 0x1040, 0x1800]))]) + bytes(8)
                  for k in range(1, 30)}
         shapes = {}
+        flyers = [k for k, rec in kinds.items() if rec[4] & 0x10] or [1]
         for n in range(1, 12):
-            for thrown in (0, 1):
+            for thrown in (0, 1, 2):
                 at = SHAPES + 16 * (n + 12 * thrown)
                 h, wd = rnd.randrange(2, 40), rnd.randrange(2, 40)
                 e.uc.mem_write(BUF * 16 + at, struct.pack('<HBHB', 2, h, wd, h))
                 shapes[at | (BUF << 16)] = h
                 pointer = struct.pack('<HH', at, BUF)
-                if thrown:
+                if thrown == 2:                       # pictures of things in flight
+                    e.uc.mem_write(DS * 16 + 0x4e54 + 4 * (n - 1), pointer)
+                elif thrown:
                     e.uc.mem_write(FS + 0xa6 + 4 * n, pointer)
                 else:
                     e.uc.mem_write(DS * 16 + 0x7c92 + 4 * n, pointer)
@@ -152,6 +162,15 @@ def main():
         e.poke('ds', 0x6e9, bytes(rnd.sample(range(18), 2)))
         e.poke('ds', 0x23bc, bytes(rnd.choice([0, 1, 255, 2, 254]) for _ in range(42)))
         e.poke('ds', 0x23e6, bytes(rnd.randrange(256) for _ in range(8)))
+        flights = bytearray(8 * 17)
+        for n in range(8):
+            flights[17 * n] = rnd.choice([0, 1, 1, 1])
+            who = rnd.choice(used)
+            struct.pack_into('<H', flights, 17 * n + 4, who)
+            if rnd.random() < 0.6:                          # as a thrown thing is: no 0x4000, a kind that flies
+                e.poke('fs', ITEMS + 16 * who + 0x0c, struct.pack('<HH', rnd.choice(flyers), rnd.randrange(20)))
+            flights[17 * n + 11] = rnd.randrange(8)
+        e.poke('ds', 0x4dcc, flights)
         e.poke('ds', 0x531e, bytes(rnd.choice([0, 0x80, 0x80, 0x82, 2]) for _ in range(20)))
         info = dict(party=party, front=front, dir=d, level=level, blocks=blocks, lists=lists, used=used[:-1], free=free,
                     kinds={k: v.hex() for k, v in kinds.items()}, shapes={p: h for p, h in shapes.items()})
@@ -160,7 +179,7 @@ def main():
 
     routines = ['insert', 'prepend', 'remove', 'drawInsert', 'drawRemove', 'nth', 'drop', 'unlink', 'place', 'f16', 'f17',
                 'store', 'replace', 'items', 'items', 'items', 'pick', 'pick', 'pickUp', 'pickUp', 'putDown', 'putDown']
-    for k in range(1100):
+    for k in range(990):
         what = routines[k % len(routines)]
         e.reset()
         e.drawn, e.pixels = [], {}

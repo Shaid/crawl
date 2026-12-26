@@ -35,7 +35,7 @@ function differs(exe: Uint8Array, c: Case, twist?: (g: LolRules) => void): boole
       if (woke[1] >= 0) g.fw8(0x362d + 0x82 * woke[1] + 0x42, g.f8(0x362d + 0x82 * woke[1] + 0x42) || 1);
     },
     doors: () => log.push('doors'),
-    portraits: () => log.push('portraits'),
+    flying: () => log.push('portraits'),
     stirred: () => { now += paces[looks] ?? 1; return c.stirs.includes(looks++); },
     poison: m => {
       const a = 0x362d + 0x82 * m, hp = (g.f16(a + 0x39) - 1) & 0xffff;

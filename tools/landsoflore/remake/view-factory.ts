@@ -56,9 +56,9 @@ export function composeView(v: LolView, set: Paint, decos: Decos): Uint8Array {
     let painted = d.frame ? { ...shape, table: variantOf(v, decos, d.frame, shape.table?.length ?? 0) ?? shape.table } : shape;
     let light = d.count === 0 ? null : shade;
     if (d.made) { painted = shape; light = d.count ? d.made : null; }
-    const extra = d.count === undefined ? null : { rows: d.flags & 0x1000 ? v.ghost ?? null : null, zero: d.count === 0 };
-    const mirror = (d.flags & 1) !== 0;
-    if (d.flags & 0x20) drawItemShape(screen, painted, d.x, d.y, win, light, d.sw, d.sh, d.flags & 0x2000 ? shades[4]! : null, undefined, mirror, extra);
+    const extra = d.count === undefined && !(d.flags & 0x1000) ? null : { rows: d.flags & 0x1000 ? v.ghost ?? null : null, zero: d.count === 0 };
+    const mirror = (d.flags & 1) !== 0, flip = (d.flags & 2) !== 0;
+    if (d.flags & 0x20) drawItemShape(screen, painted, d.x, d.y, win, light, d.sw, d.sh, d.flags & 0x2000 ? shades[4]! : null, undefined, mirror, extra, flip);
     else drawShape(screen, painted, d.x, d.y, win, mirror, light, d.sw, d.sh, null, extra);
   }
   const out = new Uint8Array(W * H);

@@ -26,7 +26,7 @@ from pathlib import Path
 from collections import Counter
 
 from unicorn import UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_BP, UC_X86_REG_BX, UC_X86_REG_SP, UC_X86_REG_SS, UC_X86_REG_CS, UC_X86_REG_IP
+from unicorn.x86_const import UC_X86_REG_SI, UC_X86_REG_DS, UC_X86_REG_BP, UC_X86_REG_BX, UC_X86_REG_SP, UC_X86_REG_SS, UC_X86_REG_CS, UC_X86_REG_IP
 
 from oracle import HERE, BUF, DS, SEGS, STACK, X, Emu, addr, emc_args, native_addr, save
 
@@ -59,9 +59,11 @@ def main():
         own = json.loads((HERE.parents[2] / 'build/lol-remake/r17/iteminf.json').read_text())
     # `magic`: fights in which the members also cast
     magic = sys.argv[1:2] == ['magic']
-    fights = own is not None or magic or sys.argv[1:2] == ['fights']
-    args = sys.argv[2 if sys.argv[1:2] in (['fights'], ['items'], ['magic']) else 1:]
-    worlds = int(args[0]) if args else (300 if fights else 400)
+    # `flying`: fights in which things fly: monsters' ranged attacks, throws, script launches and function 117
+    flying = sys.argv[1:2] == ['flying']
+    fights = own is not None or magic or flying or sys.argv[1:2] == ['fights']
+    args = sys.argv[2 if sys.argv[1:2] in (['fights'], ['items'], ['magic'], ['flying']) else 1:]
+    worlds = int(args[0]) if args else (90 if flying else 300 if fights else 400)
     e = Emu()
     reached, states, effects, answers = Counter(), Counter(), Counter(), Counter()
 
@@ -94,7 +96,14 @@ def main():
             e.drawn.append(['itemScript', m, item, flags])
         s, o = addr('07bc:047f')
         e.uc.hook_add(UC_HOOK_CODE, told, None, s * 16 + o, s * 16 + o)
-        e.stub('07bc:044c', None, 1, note('delete', lambda a: [a[0]]))
+        if flying:      # records are really freed: a note on the way through
+            def freed(uc, a, size, ud):
+                sp = uc.reg_read(UC_X86_REG_SS) * 16 + uc.reg_read(UC_X86_REG_SP)
+                e.drawn.append(['delete', struct.unpack('<H', uc.mem_read(sp + 4, 2))[0]])
+            s, o = addr('07bc:044c')
+            e.uc.hook_add(UC_HOOK_CODE, freed, None, s * 16 + o, s * 16 + o)
+        else:
+            e.stub('07bc:044c', None, 1, note('delete', lambda a: [a[0]]))
         s, o = addr('0a21:07b3')
         assert e.uc.mem_read(s * 16 + o, 1) == b'\x74'
         e.uc.mem_write(s * 16 + o, b'\x90\x90')
@@ -104,7 +113,8 @@ def main():
     e.stub('0845:04ec', None, 2, lambda emu, a: a[0] | (a[1] << 16))
     e.stub('0845:0631', None, 2)
     # a ranged attack: each kind's first call out names it
-    e.stub('07bc:012d', None, 3, note('shot', lambda a: [a[0]]))
+    if not flying:
+        e.stub('07bc:012d', None, 3, note('shot', lambda a: [a[0]]))
     e.stub('0845:06f8', None, 1)
     e.stub('0845:01c4', None, 3, None if fights else note('shot', lambda a: [3]))
     e.stub('17d6:0006', None, 1, note('shot', lambda a: [1]))
@@ -146,6 +156,20 @@ def main():
     for name, where in ROUTINES.items():
         s, o = addr(where)
         e.uc.hook_add(UC_HOOK_CODE, lambda uc, a, size, n: reached.update([n]), name, s * 16 + o, s * 16 + o)
+    ends, stray, dropped = Counter(), [], 0
+    if flying:
+        def hooked(where, fn):
+            s, o = addr(where)
+            e.uc.hook_add(UC_HOOK_CODE, lambda uc, a, size, ud: fn(uc), None, s * 16 + o, s * 16 + o)
+
+        def stacked(uc, i):
+            sp = uc.reg_read(UC_X86_REG_SS) * 16 + uc.reg_read(UC_X86_REG_SP)
+            return struct.unpack('<H', uc.mem_read(sp + 4 + 2 * i, 2))[0]
+        hooked('0b6b:032f', lambda uc: ends.update(['launch type %d by %s' % (stacked(uc, 0), 'nobody' if stacked(uc, 7) == 0xffff else 'monster' if stacked(uc, 7) & 0x8000 else 'member')]))
+        hooked('0b6b:0272', lambda uc: ends.update(['ends by %d' % stacked(uc, 4)]))
+        hooked('07bc:047f', lambda uc: ends.update(['item told of flight']) if stacked(uc, 2) == 0x8000 else None)
+        # the sum of the eight harms for nobody reads stray memory, which the port cannot reproduce: no verdict
+        hooked('070c:0793', lambda uc: stray.append(1) if stacked(uc, 0) == 0xffff else None)
     s, o = addr('0d6c:0b0e')          # the special effect's jump: the kind's number less one is in BX
     e.uc.hook_add(UC_HOOK_CODE, lambda uc, a, size, ud: effects.update([uc.reg_read(UC_X86_REG_BX) + 1]), None,
                   s * 16 + o, s * 16 + o)
@@ -175,11 +199,14 @@ def main():
         rec[0x3c] = rnd.choice([0, 0, 1, 1, 2, 3])
         bits = sum(b for b, p in ((1, .25), (2, .3), (8, .08), (0x10, .3), (0x40, .25), (0x80, .5), (0x100, .4),
                                   (0x400, .08), (0x1000, .2)) if rnd.random() < p)
+        if flying and rnd.random() < 0.5:       # one that stays where it is and shoots
+            bits |= 0x400
         struct.pack_into('<H', rec, 0x3e, bits)
         struct.pack_into('<H', rec, 0x44, rnd.randrange(1, 4))
         for j in range(5):
-            struct.pack_into('<H', rec, 0x46 + 2 * j, rnd.choice([0x8005, 0x4007, 0x2001, 1, 4, 7] if fights
-                                                              else [0x8005, 0x4007, 0x2001, 1, 3, 4, 7]))
+            struct.pack_into('<H', rec, 0x46 + 2 * j, rnd.choice(
+                [0x8005, 0x8006, 0x4007, 0x4008, 0xc009, 0x800a, 0x400b, 0x2001, 1, 3, 4] if flying else
+                [0x8005, 0x4007, 0x2001, 1, 4, 7] if fights else [0x8005, 0x4007, 0x2001, 1, 3, 4, 7]))
         rec[0x50] = rnd.choice([0, 5, 9])
         rec[0x51] = rnd.randrange(1, 100)
         if fights:
@@ -199,6 +226,12 @@ def main():
         e.poke('fs', at, rec)
 
     def party():
+        if flying:          # every item record free but those given out below
+            e.poke('fs', ITEMS, (bytes(15) + b'\x80') * 400)
+            for i in range(30):
+                it = e.w(SEGS['fs'] * 16 + MONSTERS + 0x2e * i + 0x28)
+                if 0 < it < 400:
+                    e.poke('fs', ITEMS + 16 * it, bytes(16))
         threshold = lambda level: struct.unpack('<i', bytes(e.uc.mem_read(SEGS['fs'] * 16 + 4 * level, 4)))[0]
         for k in range(4):
             cls = bytearray(0x24)
@@ -253,6 +286,9 @@ def main():
             if own:
                 u = own['kinds'][k] if k < len(own['kinds']) else [0xff, 0]
                 kinds[13 * k + 7], kinds[13 * k + 10] = (u[0] if u[0] in own['fits'] else 0xff), u[1]
+        if flying:          # what a kind does in the air: 0x1000 its own pictures, 0x4000 it reaches everyone
+            for k in range(256):
+                struct.pack_into('<H', kinds, 13 * k + 3, rnd.choice([0, 0, 0x1000, 0x1000, 0x4000, 0x5000, 0x180a, 0x40, 8]))
         e.poke('buf', 0x4000, kinds)
         e.poke('ds', 0x7fb2, struct.pack('<HH', 0x4000, BUF))
         # the items' scripts, loaded as the program holds them (the structure at fs:35fd)
@@ -262,7 +298,7 @@ def main():
                 order.append(0xffff)
                 continue
             order.append(len(code))
-            code += weapon(len(code))
+            code += weapon(len(code), flying and fn == 1)
         e.poke('buf', 0x1000, struct.pack(f'>{len(code)}H', *code))
         e.poke('buf', 0x3000, struct.pack('<4H', *order))
         e.poke('fs', 0x35fd + 4, struct.pack('<HHHH', 0x1000, BUF, 0x3000, BUF))
@@ -278,21 +314,25 @@ def main():
             seg, off = native_addr(k)
             struct.pack_into('<HH', natives, 4 * k, off, seg)
         e.uc.mem_write(BUF * 16 + 0x600, bytes(natives))
-        return dict(kinds=[[kinds[13 * k + 7], kinds[13 * k + 10]] for k in range(256)], code=struct.pack(f'>{len(code)}H', *code).hex(),
+        extra = dict(flags=[struct.unpack_from('<H', kinds, 13 * k + 3)[0] for k in range(256)]) if flying else {}
+        return dict(**extra, kinds=[[kinds[13 * k + 7], kinds[13 * k + 10]] for k in range(256)], code=struct.pack(f'>{len(code)}H', *code).hex(),
                     order=order)
 
-    def weapon(start):
+    def weapon(start, plain=False):
         """a made-up script of a weapon: its event word, a roll to hit, some harm and the hurt"""
         push = lambda v: [0x2300, v]
         var = lambda i: [0x4500 | i]
         call = lambda n, args: [0x4e00 | n, 0x4c00 | args]
         ret, store = [0x4200], lambda i: [0x4900 | i]
         skill, kind = rnd.randrange(3), rnd.choice([0, 1, 2, 2, 3, 3, 4, 0x80, 0x83, 0x84, 0x87])
-        out = [rnd.choice([0x400] * 9 + [0x80])]
+        out = [rnd.choice([0x8400] * 8 + [0x400, 0x8000] if flying else [0x400] * 9 + [0x80])]
         out += push(skill) + var(3) + var(1) + call(64, 3) + ret + store(10) + var(10)
         jump = len(out)
         out += [0x2f00, 0]
-        how = rnd.randrange(5)
+        # `plain`: no sum of the eight harms, which for nobody's attacker reads stray memory
+        how = rnd.randrange(2, 5) if plain else rnd.randrange(5)
+        # in flight the target can be a member, whose number a monster's field would take for an empty slot
+        how = 4 if flying and how == 3 else how
         if how <= 1:                                        # as the game's scripts have it
             out += var(10) + var(3) + var(1) + call(108, 3) + ret + call(109, 1) + ret + store(11)
         elif how == 2:
@@ -346,7 +386,7 @@ def main():
         cache = b''.join(struct.pack('<HH', rnd.randrange(0, 12), rnd.randrange(8, 23)) if rnd.random() < 0.15 else b'\xff\xff\0\0'
                          for _ in range(18))
         e.poke('ds', 0x4a9c, cache)
-        odds = rnd.choice([0, 0, 0.03, 0.1, 0.2])
+        odds = rnd.choice([0, 0, 0, 0, 0.03, 0.15] if flying else [0, 0, 0.03, 0.1, 0.2])
         area = [(py + r) * 32 + px + c for r in range(-3, 4) for c in range(-3, 4)]
         for b in area:
             if rnd.random() < 0.6:
@@ -365,7 +405,9 @@ def main():
         items = rnd.sample(range(1, 40), 10)
         for i in chosen:
             bx, by = px + rnd.randrange(-3, 4), py + rnd.randrange(-3, 4)
-            if rnd.random() < (0.7 if fights else 0.35):
+            if flying and rnd.random() < 0.5:                     # down a line from the party, out of reach of a blow
+                bx, by = rnd.choice([(px, py + rnd.choice([-3, -2, 2, 3])), (px + rnd.choice([-3, -2, 2, 3]), py)])
+            elif rnd.random() < (0.7 if fights else 0.35):
                 bx, by = px + rnd.choice([0, 0, 1, -1]), py + rnd.choice([1, -1, 0, 0])
                 if rnd.random() < 0.7 and bx != px and by != py:
                     by = py
@@ -381,6 +423,9 @@ def main():
                 x = (x & 0xff00) | rnd.choice([0x80, 0x80, 0xc0 if bx < px else 0x40])
                 y = (y & 0xff00) | rnd.choice([0x80, 0x80, 0xc0 if by < py else 0x40])
             struct.pack_into('<HHH', rec, 5, b, x, y)
+            line = None
+            if flying and (b % 32 == px or b // 32 == py):
+                line = {(0, 1): 0, (-1, 0): 2, (0, -1): 4, (1, 0): 6}[((bx > px) - (bx < px), (by > py) - (by < py))]
             struct.pack_into('<HH', rec, 0x0c, *(point(bx, by) if rnd.random() < 0.5 else point(bx + rnd.randrange(-2, 3), by + rnd.randrange(-2, 3))))
             if rnd.random() < 0.3:
                 struct.pack_into('<HH', rec, 0x0c, x, y)
@@ -400,12 +445,14 @@ def main():
             if near and rnd.random() < (0.9 if fights else 0.6):
                 rec[0x17] = face
                 rec[0x18] = face >> 1
+            if line is not None and rnd.random() < 0.8:       # it looks along the line to the party
+                rec[0x14], rec[0x17], rec[0x18] = 7, line, line >> 1
             struct.pack_into('<H', rec, 0x19, rnd.choice([0, 0, 0, 0, 2, 8, 0x10, 0x20, 0x23]))
             struct.pack_into('<H', rec, 0x1b, rnd.choice([0, 0, 0, 0, 5, 0x8005]))
             struct.pack_into('<H', rec, 0x1d, rnd.choice([1, 5, 50, 900]))
             rec[0x1f] = rnd.randrange(3)
             struct.pack_into('<HH', rec, 0x21, KINDS + 0x53 * rnd.randrange(3), 0x2803 + X.load)
-            rec[0x25] = rnd.choice([0, 0, 0, 0, 1, 2, 3, 0xff])
+            rec[0x25] = rnd.choice([0, 2, 5, 0xff, 0xff] if flying else [0, 0, 0, 0, 1, 2, 3, 0xff])
             rec[0x26] = rnd.randrange(3)
             rec[0x27] = rnd.choice([0, 0, 1, 2])
             if rnd.random() < 0.3 and items:
@@ -470,7 +517,7 @@ def main():
             e.uc.mem_write(BUF * 16 + 0x5000, struct.pack('<6H', 0, 7, 0, 0, 32, 32))
             start = [p for p in e.inputs if p[0] != 'buf']
         steps, first, waiting, walled = [], rnd.randrange(2), False, None
-        for t in range(int(os.environ.get("STEPS", 420)) if start_file else 48 if fights else 24):
+        for t in range(int(os.environ.get("STEPS", 420)) if start_file else 96 if flying else 48 if fights else 24):
             e.inputs, e.drawn = [], []
             if t and not start_file and rnd.random() < 0.2:
                 dx, dy = rnd.choice([(1, 0), (-1, 0), (0, 1), (0, -1)])
@@ -482,13 +529,15 @@ def main():
             arg = (first + t) & 1
             if fights and t % 5 == 4:
                 arg = 2
+            if flying:
+                arg = rnd.choice([first, 1 - first] * 4 + [13] * 14 + [14] * 4 + [4] * 2 + [15] * 2 + [16, 17, 2])
             member = None
             if start_file:      # as the clock has them: the two monster timers every 6 ticks, the members' every 15
                 arg = (0, 1, 0, 1, 2, 0, 1, 0, 1, 0, 1, 2, 4)[t % 13]
             if start_file and t % 13 == 12:
                 arg, member = 4, 0
                 e.poke('buf', 0x238, struct.pack('<H', member))
-            elif fights and not start_file and t % 3 == 1:
+            elif fights and not start_file and (arg == 4 if flying else t % 3 == 1):
                 arg, member = 4, rnd.randrange(made['members'])
                 at = 0x362d + 0x82 * member
                 flags = e.w(SEGS['fs'] * 16 + at)
@@ -528,12 +577,48 @@ def main():
                 lambda: e.run(addr_of('2d8a:0034') if how[0] >= 0 else addr_of('2d8a:002f'), [0x200, BUF], count=3000000)) if arg == 7 else (
                 lambda: e.run('0ca0:0012', [0x200, BUF], count=3000000)) if arg == 4 else (
                 lambda: e.run('0bbc:0143', [], count=3000000)) if arg == 2 else (lambda: e.run('0bbc:000a', [arg], count=3000000))
+            if arg == 13:
+                run = lambda: e.run('0bbc:040b', [], count=3000000)
+            elif arg in (14, 15, 16, 17):
+                run = lambda: special(e, arg, made, px, py, area, how)
+                if arg == 14:       # something in the hand, and somebody shown
+                    item = fresh_item(e)
+                    e.poke('ds', 0x8048, struct.pack('<H', item if rnd.random() < 0.9 else 0))
+                    e.poke('ds', 0x7fe3, [rnd.randrange(made['members'])])
+                    e.poke('ds', DIR, [rnd.randrange(4)])
+                    e.poke('ds', 0x7fd6, [rnd.choice([0] * 9 + [1]), 0])
+                elif arg == 15:
+                    b = rnd.choice(area)
+                    way = rnd.randrange(4)
+                    if rnd.random() < 0.6:      # down a line at the party, from a few squares off
+                        here = e.w(DS * 16 + PARTY)
+                        b = (here - rnd.choice([1, 2, 3]) * struct.unpack('<h', bytes(e.uc.mem_read(DS * 16 + 0x2236 + 2 * way, 2)))[0]) & 0x3ff
+                    who = rnd.choice(['member', 'monster', 0xffff, 0xffff])
+                    how = [rnd.randrange(2), fresh_item(e, who == 0xffff), b, rnd.choice([0x80, 0x40, 0xc0, rnd.randrange(256)]),
+                           rnd.choice([0x80, 0x40, 0xc0, rnd.randrange(256)]), rnd.choice([0, 8, 12, 12]),
+                           way, 0, who]
+                    # an owner that is there: a to-hit roll divides by its figure
+                    if how[8] == 'member':
+                        how[8] = rnd.randrange(made['members'])
+                    elif how[8] == 'monster':
+                        how[8] = 0x8000 | rnd.choice([i for i in range(30) if e.w(SEGS['fs'] * 16 + MONSTERS + 0x2e * i + 0x21)])
+                elif arg == 16:
+                    full = [b for b in area if e.w(DS * 16 + BLOCKS + 10 * b + 4)]
+                    how = [rnd.choice(full or area), rnd.choice(area), rnd.choice([e.uc.mem_read(DS * 16 + LEVEL, 1)[0]] * 3 + [7]),
+                           rnd.randrange(2), rnd.randrange(2), rnd.choice([1, 1, 0])]
+                run = lambda: special(e, arg, made, px, py, area, how)
+            stray.clear()
             if run() is None:
-                if magic:
+                if magic or flying:
                     print('no verdict at', arg, how, hex(e.uc.reg_read(UC_X86_REG_CS) - X.load), hex(e.uc.reg_read(UC_X86_REG_IP)), getattr(e, 'why', None))
                 lost += 1
                 break
+            if stray:
+                dropped += 1
+                break
             parts = DS_PARTS + ([(0x20d1, 0x20d3), (0x7fe3, 0x7fe4)] if fights else [])
+            if flying:
+                parts += [(0x4dcc, 0x4e54), (0x8048, 0x804a), (0x7fb6, 0x7fb8)]
             if magic:
                 parts += [(0x23ba, 0x23bc), (0x4d78, 0x4d84), (0x81f2, 0x81f9)]
                 waiting = arg == 6 and any(c[0] == 'pick' for c in e.drawn)
@@ -619,7 +704,7 @@ def main():
                 e.uc.mem_write(rec, was)
                 w = [c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)]
                 steps.append(dict(a=12, h=[m, flags], i=pokes, w=w, c=e.drawn, lost=0))
-            if fights and not start_file and t % 7 == 3:
+            if fights and not start_file and not flying and t % 7 == 3:
                 # a blow's special effect on its own (`0d6c:0acc`), so that each kind of it has many cases
                 alive = [i for i in range(30) if e.w(SEGS['fs'] * 16 + MONSTERS + 0x2e * i + 0x21)]
                 n, m = rnd.choice(alive), rnd.randrange(made['members'])
@@ -628,7 +713,7 @@ def main():
                 e.uc.mem_write(STACK * 16 + 0xc000, bytes(0x3000))
                 assert e.run('0d6c:0acc', [MONSTERS + 0x2e * n, 0x2803 + X.load, m, how[2]], count=1000000) is not None
                 steps.append(dict(a=5, h=how, i=[p for p in e.inputs if p[0] != 'buf'], w=[c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)], c=e.drawn, lost=0))
-            if fights and not start_file and t % 11 == 7:
+            if fights and not start_file and not flying and t % 11 == 7:
                 # `0a21:06fd` as a script function calls it (a step of its own)
                 how = [rnd.randrange(4), rnd.randrange(2), rnd.choice([0, 1, 5, 30, 0xffff, 0xfff0, 300]), rnd.choice([0, 0, 1, 2])]
                 e.uc.mem_write(STACK * 16 + 0xc000, bytes(0x3000))
@@ -636,6 +721,8 @@ def main():
                 e.drawn = []
                 steps.append(dict(a=3, h=how, i=[], w=[c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)], c=[], lost=0))
         if steps:
+            if flying:
+                made['flying'] = 1
             out.append(dict(i=start, s=steps, **made))
     if start_file:
         (HERE.parents[2] / 'build/lol-remake/r18/play.json.gz').write_bytes(gzip.compress(json.dumps(out).encode(), mtime=0))
@@ -645,7 +732,11 @@ def main():
         print('item fights:', len(out), 'worlds,', sum(len(v['s']) for v in out), 'runs,', lost, 'without verdict;', 'clicks', sum(1 for v in out for s in v['s'] if s['a'] == 4))
         return
     if not start_file:
-        save('magic' if magic else 'fights' if fights else 'turns', out, lost)
+        save('flying' if flying else 'magic' if magic else 'fights' if fights else 'turns', out, lost)
+    if flying:
+        tally(out)
+        print('worlds cut short, nobody\'s sum of harms (no verdict from there on):', dropped)
+        print('flights', sorted(ends.items()))
     if magic:
         casts = [(s, {c[0] for c in s['c']}) for v in out for s in v['s'] if s['a'] in (6, 7, 8)]
         print('strength buttons', sum(1 for s, _ in casts if s['a'] == 6), 'struck', sum(1 for s, k in casts if s['a'] == 6 and 'cry' in k),
@@ -662,6 +753,45 @@ def main():
     print('states at the switch', sorted(states.items()))
     print('routines entered', dict(reached))
     print('calls out', dict(Counter(c[0] for v in out for s in v['s'] for c in s['c'])))
+
+
+def fresh_item(e, nobody=False):
+    """a record given out: a made-up kind, in no place; `nobody`: a kind that may fly with no attacker"""
+    kinds = [k for k in (5, 6, 7, 8, 9, 10, 11, 3) if not nobody or e.uc.mem_read(BUF * 16 + 0x4000 + 13 * k + 7, 1)[0] != 0]
+    for i in rnd.sample(range(150, 300), 40):     # (the made-up classes lie above 300)
+        if e.uc.mem_read(SEGS['fs'] * 16 + ITEMS + 16 * i + 15, 1)[0] & 0x80:
+            rec = bytearray(16)
+            rec[0x0b] = 0xff
+            struct.pack_into('<HH', rec, 0x0c, rnd.choice(kinds), rnd.choice([0, 0x4000]))
+            e.poke('fs', ITEMS + 16 * i, rec)
+            return i
+    raise ValueError('no free record')
+
+
+def special(e, arg, made, px, py, area, how):
+    """the steps that are not a timer: a throw, script functions 114 and 117, and leaving the level"""
+    if arg == 14:
+        return e.run('0ca0:01cf', [0x200, BUF], count=3000000)
+    if arg in (15, 16):
+        emc_args(e, how)
+        return e.run(native_addr(114 if arg == 15 else 117), [0, BUF], count=3000000)
+    # the part of the level change that brings the thrown things down (`2d2c:1e72` to `1eb8`)
+    seg = next(u for u in X.units if u['stub'] == 0x2d2c)['seg']
+    uc = e.uc
+    for reg, v in ((UC_X86_REG_SS, STACK), (UC_X86_REG_SP, 0xe000), (UC_X86_REG_BP, 0xe800), (UC_X86_REG_DS, DS),
+                   (UC_X86_REG_CS, seg), (UC_X86_REG_SI, 0)):
+        uc.reg_write(reg, v)
+    e.written = {}
+    uc.emu_start(seg * 16 + 0x1e72, seg * 16 + 0x1eb8, count=3000000)
+    at = uc.reg_read(UC_X86_REG_CS) * 16 + uc.reg_read(UC_X86_REG_IP)
+    return 0 if at == seg * 16 + 0x1eb8 else None
+
+
+def tally(out):
+    """how often each kind of thing was taken"""
+    steps = [s for v in out for s in v['s']]
+    n = Counter(s['a'] for s in steps)
+    print('monster turns', n[0] + n[1], 'flight steps', n[13], 'throws', n[14], 'script launches', n[15], 'moves', n[16], 'levels left', n[17], 'clicks', n[4])
 
 
 def addr_of(spec):

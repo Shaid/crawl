@@ -9,18 +9,20 @@ import { gunzipSync } from 'node:zlib';
 import { LolRules, loadSegments } from '../rules';
 import { monsterTimer } from '../monster-turn';
 import { changePoints, monsterBlow, partyLost, shockAll, special, timedTick } from '../monster-blow';
-import { attack, attackNative, type AttackHost } from '../attack';
+import { attack, attackNative } from '../attack';
 import { NATIVES } from '../natives';
 import { EmcState } from '../emc';
 import { swingSound } from '../level-natives';
 import { itemProperty, setHand, useOnMember, type HandHost } from '../inventory';
 import { memberField, setMemberField } from '../invpage';
+import { deleteItem } from '../inventory';
+import { flyingTimer, landThrown, launchNative, monsterShot, moveContents, throwHand, type FlyHost } from '../flying';
 import { closeList, itemFunction, learnSpell, magicButton, pickMember, pickNone, spellTable, strengthButton, type MagicHost } from '../magic';
 
 type Out = [string, ...number[]];
 type Poke = [string, number, string];
 interface Step { r?: number; m?: number; h?: number[]; a: number; i: Poke[]; w: Poke[]; c: Out[]; lost?: number }
-interface World { i: Poke[]; s: Step[]; /** fights: each kind of thing's script and type, and the made-up scripts */ kinds?: [number, number][]; code?: string; order?: number[] }
+interface World { i: Poke[]; s: Step[]; /** fights: each kind of thing's script and type, and the made-up scripts */ kinds?: [number, number][]; code?: string; order?: number[]; /** things fly in this one */ flying?: number; flags?: number[] }
 const EXE = join(__dirname, '../../../data/landsoflore/dosvga/MAIN.EXE');
 const read = (name: string) => JSON.parse(gunzipSync(readFileSync(join(__dirname, `../rules_oracle/vectors/${name}.json.gz`))).toString()) as World[];
 const all = read('turns'), fights = read('fights');
@@ -65,15 +67,16 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
     // (87 makes a sound, as the program's does; 74 and 181 show something and give nothing back)
     for (let step = 0; step < 500 && e.step((k, s) => (k === 87 ? (host.cry!(s.arg(0)), 1) : k === 74 ? (host.cry!(swingSound(g, s.arg(0), 0)), 1) : null) ?? itemCall(k, s) ?? NATIVES[k]?.(g, s) ?? attackNative(g, k, s, host) ?? 1); step++) ran++;
   };
-  const host: AttackHost = {
+  const host: FlyHost = {
+    struck: (m, item, target) => tell(m, item, 0x8000, target, 0),
     far: (seg, ofs) => exe[0x3800 + seg * 16 + ofs] ?? 0,
     attackScript: (m, item, target, wait) => tell(m, item, 0x400, target, wait),
     blockBlow: (block, member, item, target, wait) => { calls.push(['blockBlow', block, 0x400, member, item, target, wait & 0xffff]); },
     barrier: () => { calls.push(['barrier']); },
     soundAt: (id, block) => { calls.push(['hitSound', id, block]); },
     levelGained: () => { calls.push(['cry', 0x76]); },
-    kindByte: (kind, at) => world.kinds![kind]![at === 0x0a ? 1 : 0],
-    kind: () => undefined, itemScript: () => {}, taken: () => {},
+    kindByte: (kind, at) => (at === 3 || at === 4 ? (world.flags![kind]! >> (8 * (at - 3))) & 0xff : world.kinds![kind]![at === 0x0a ? 1 : 0]!),
+    kind: k => { const r = new Uint8Array(13); r[3] = world.flags?.[k] ?? 0; r[4] = (world.flags?.[k] ?? 0) >> 8; return r; }, itemScript: () => {}, taken: () => {},
     blockScript: (b, f, i) => { calls.push(['script', b, f, i]); },
     sound: (id, b) => { calls.push(['sound', id, b]); },
     door: b => { calls.push(['door', b]); },
@@ -85,9 +88,18 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
       ? (m, o) => { const p = 0x3800 + (g.f16(0x362d + 0x82 * m + 0x15) - 0x1000) * 16 + g.f16(0x362d + 0x82 * m + 0x13) + o; return exe[p]! | (exe[p + 1]! << 8); }
       : (m, o) => g.f16(g.f16(0x362d + 0x82 * m + 0x13) + o),
     memberItemScript: (m, item, event) => tell(m, item, event, 0, 0),
-    deleteItem: item => { calls.push(['delete', item]); },
+    // where things fly the records are really freed, so that the next launch takes the same one as the program
+    deleteItem: item => { calls.push(['delete', item]); if (world.flying) deleteItem(g, item); },
     timedEnd: () => { calls.push(['timedEnd']); },
-    shot: (_, code) => { calls.push(['shot', code & 0xc000 ? code & 0x3fff : code]); if (fight && code === 1) shockAll(g, host); },
+    shot: (at, code, facing) => {
+      if (world.flying) {
+        // (code 1 and 4 leave a mark in the program's run; the call for help, 3, leaves none here)
+        if (code & 0xc000) monsterShot(g, at, code, facing, host);
+        else if (code === 1) { calls.push(['shot', 1]); shockAll(g, host); } else if (code === 4) calls.push(['shot', 4]);
+        return;
+      }
+      calls.push(['shot', code & 0xc000 ? code & 0x3fff : code]); if (fight && code === 1) shockAll(g, host);
+    },
   };
   const far = (seg: number, ofs: number) => exe[0x3800 + seg * 16 + ofs] ?? 0;
   const magic: MagicHost = Object.assign(host, {
@@ -119,6 +131,11 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
     });
     else if (step.a === 10) { /* the list is put back for the casts that follow */ }
     else if (step.a === 5) special(g, step.h![0]!, step.h![1]!, step.h![2]!, host);
+    else if (step.a === 13) flyingTimer(g, host);
+    else if (step.a === 14) throwHand(g, host);
+    else if (step.a === 15) launchNative(g, step.h!, host);
+    else if (step.a === 16) moveContents(g, step.h![0]!, step.h![1]!, step.h![2]!, step.h![3]!, step.h![4]!, step.h![5]!, far, host);
+    else if (step.a === 17) landThrown(g, host);
     else monsterTimer(g, step.a, far, host);
     if (JSON.stringify(calls) !== JSON.stringify(step.c)) return n;
     if (parts.some(([a, b]) => !Buffer.from(g.ds.subarray(a, b)).equals(Buffer.from(want.ds.subarray(a, b))))) return n;
@@ -237,5 +254,29 @@ describe.skipIf(!existsSync(EXE) || !existsSync(PLAY))('a fight from a state of 
       return Array.from({ length: 30 }, (_, i) => 0x15fa + 0x2e * i + 0x1d).reduce((n, o) => n + Math.max(0, ((before[o]! | (before[o + 1]! << 8)) << 16 >> 16) - Math.max(0, at(w, o) << 16 >> 16)), 0);
     });
     console.log('fights', worlds.length, 'party lost', lost, 'hit points left', hp.join(' '), 'harm to monsters', dealt.join(' '), 'clicks', worlds.reduce((n, w) => n + w.s.filter(x => x.a === 4).length, 0));
+  });
+});
+
+describe.skipIf(!existsSync(EXE))('things in flight', () => {
+  const exe = () => readFileSync(EXE);
+  const worlds = read('flying');
+  const parts: [number, number][] = [...DS_PARTS, [0x4dcc, 0x4e54], [0x8048, 0x804a], [0x7fb6, 0x7fb8]];
+  const differing = (twist?: (g: LolRules) => void) => worlds.map((w, i) => [i, play(exe(), w, twist, true, false, parts)]).filter(([, n]) => n! >= 0);
+
+  it('equals the program run for run: monsters\' shots, throws, script launches, function 117, leaving a level', () => {
+    const steps = worlds.flatMap(w => w.s);
+    for (const a of [13, 14, 15, 16, 17]) expect(steps.filter(s => s.a === a).length).toBeGreaterThan(100);
+    expect(differing().slice(0, 8)).toEqual([]);
+  });
+
+  const flights = (f: (g: LolRules, at: number) => void) => (g: LolRules) => { for (let n = 0; n < 8; n++) if (g.ds[0x4dcc + 17 * n]) f(g, 0x4dcc + 17 * n); };
+  it.each([
+    ['things in flight turned a quarter', flights((g, at) => { g.ds[at + 0x0b] ^= 2; })],
+    ['nothing in flight stopped by walls', flights((g, at) => { g.ds[at + 0x0f] ^= 1; })],
+    ['the party one square off', (g: LolRules) => { g.ds[0x7fd0] ^= 1; g.ds[0x7fd3] ^= 1; }],
+  ] as const)('null control: %s differs', (_, twist) => {
+    const n = differing(twist).length;
+    console.log('control differs in', n, 'of', worlds.length);
+    expect(n).toBeGreaterThan(worlds.length / 3);
   });
 });

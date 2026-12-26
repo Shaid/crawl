@@ -10,12 +10,13 @@ import { EMC, EmcState, loadEmc, type EmcScript } from '../emc.ts';
 import { NATIVES, NATIVE_INFO } from '../natives.ts';
 import type { Decos, LevelFiles } from './level-data.ts';
 import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
-import { campButton, floorButtons, inArea, needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
+import { campButton, floorButtons, throwAreas, inArea, needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
 import { giveItem, levelNative, killInBlock, swingSound, scriptTimers, setParty, useUp, lockParty, lookNative, padAction } from '../level-natives.ts';
 import { campEnd, campPass, campStart, type CampHost, type CampState } from '../camp.ts';
 import { clearAt, clearMonsters, monsterTimer, MONSTER_TIMERS, TURN_STATE } from '../monster-turn.ts';
 import { changePoints, hurt, monsterBlow, partyLost, shockAll, timedTick } from '../monster-blow.ts';
-import { attack, attackNative, type AttackHost } from '../attack.ts';
+import { attack, attackNative } from '../attack.ts';
+import { flyingTimer, landThrown, launchNative, monsterShot, moveContents, throwHand, FLYING, FLY_PERIOD, FLY_SLOT, FLY_SLOTS, type FlyHost } from '../flying.ts';
 import { BLOOD, moveMonster, setState, type MonsterHost } from '../monsters.ts';
 import { deleteItem } from '../inventory.ts';
 import { defineKind, drawMonster, placeMonster, setShapes, FRAMES, KIND, KINDS, MONSTERS, PARTS, SLOT, VARIANTS, type MonsterView } from '../monsters.ts';
@@ -115,9 +116,9 @@ export interface LolState {
   world: LolWorld; level: number; g: LolRules; script: EmcScript; emc: EmcState | null;
   events: LolEvent[]; tick: number; doorsAt: number;
   /** the program's 60 Hz clock as the monster timers see it, and when each of the two is next due */
-  clock: number; due: [number, number]; /** the members' timed effects (record 3, period 15) */ effectsDue: number; /** a rest under way */ camp: CampState | null; missing: Record<number, number>; told: Set<string>;
+  clock: number; due: [number, number]; /** the members' timed effects (record 3, period 15) */ effectsDue: number; /** the flying things (record 4, period 1) */ flyDue: number; /** a rest under way */ camp: CampState | null; missing: Record<number, number>; told: Set<string>;
   /** what a level left behind keeps: its squares and its 16 global words, by level number */
-  kept: Record<number, { blocks: Uint8Array; globals: Uint8Array; monsters?: Uint8Array }>;
+  kept: Record<number, { blocks: Uint8Array; globals: Uint8Array; monsters?: Uint8Array; flying?: Uint8Array }>;
   /** a level change a script asked for; done when the script has ended */
   pending: number | null;
   /** the pictures loaded so far, the loaded decoration set and the program's cache of it */
@@ -421,12 +422,14 @@ function changeLevel(s: LolState): void {
 }
 
 const GLOBALS = 0x8114;
+const FLY_END = FLYING + FLY_SLOT * FLY_SLOTS;
 function keepLevel(s: LolState): void {
   if (!s.level) return;
+  landThrown(s.g, fighting(s));                          // what was thrown comes down; a spell's thing stays in flight
   storeLevel(s.g);                                       // the floor's things are kept with the items, not the squares
   // the monsters stay in their squares' lists, so their records are kept with the squares (ours)
   const monsters = s.g.fs.slice(MONSTERS, KINDS);
-  s.kept[s.level] = { blocks: s.g.ds.slice(L.blocks, L.blocks + 0x2800), globals: s.g.ds.slice(GLOBALS, GLOBALS + 32), monsters };
+  s.kept[s.level] = { blocks: s.g.ds.slice(L.blocks, L.blocks + 0x2800), globals: s.g.ds.slice(GLOBALS, GLOBALS + 32), monsters, flying: s.g.ds.slice(FLYING, FLY_END) };
 }
 
 /** `2d2c:057c` once the file is unpacked: the four walls of each block, and the automap's mark on a kind of wall */
@@ -449,6 +452,7 @@ function loadLevel(s: LolState, n: number): void {
   g.w8(0x7fe5, n);
   s.script = loadEmc(files.inf);
   g.ds.fill(0, L.blocks, L.blocks + 0x2800);
+  g.ds.fill(0, FLYING, FLY_END);
   g.ds.fill(0, L.doors, L.doors + 12);
   g.ds.fill(0, GLOBALS, GLOBALS + 32);
   // the wall tables start empty here (the program clears part of them by script)
@@ -497,6 +501,7 @@ function enter(s: LolState, n: number): void {
   if (kept) { s.g.ds.set(kept.blocks, L.blocks); s.g.ds.set(kept.globals, GLOBALS); }
   placeLevel(s.g);
   if (kept?.monsters) s.g.fs.set(kept.monsters, MONSTERS);
+  if (kept?.flying) s.g.ds.set(kept.flying, FLYING);
   runScript(s, INIT, 0xffff);
 }
 
@@ -509,12 +514,16 @@ function jump(s: LolState, n: number): void {
     const [b, d] = openSquare(s.g);
     s.g.w16(L.party, b); s.g.w16(L.dir, d);
   }
+  // the party's place in map coordinates, which flight and the floor's pictures are measured from (this jump of ours
+  // sets the square without it)
+  const [x, y] = s.g.coords(s.g.u16(L.party), 0x80, 0x80);
+  s.g.w16(0x7fd2, x); s.g.w16(0x7fd4, y);
 }
 
 function makeState(world: LolWorld): LolState {
   const { ds, fs } = loadSegments(world.exe);
   const g = new LolRules({ call: host(() => st) }, ds, fs);
-  const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, clock: 0, due: [...MONSTER_TIMERS.first], effectsDue: 0, camp: null, missing: {}, told: new Set(), kept: {}, pending: null,
+  const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, clock: 0, due: [...MONSTER_TIMERS.first], effectsDue: 0, flyDue: 0, camp: null, missing: {}, told: new Set(), kept: {}, pending: null,
     shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, champion: -1, pick: false, spell: null, caster: 0, tim: emptyTimRun(), compass: newCompass(), compassOps: [], pointer: null, page: -1 };
   return st;
 }
@@ -673,7 +682,7 @@ function useOn(s: LolState, member: number): void {
 }
 
 /** `07bc:047f`: a kind's own script, with an interpreter of its own */
-function itemScript(s: LolState, member: number, item: number, flags: number, target = 0, wait = 0): void {
+export function itemScript(s: LolState, member: number, item: number, flags: number, target = 0, wait = 0): void {
   const file = s.world.itemScript;
   if (!file) return;
   let code = itemCode.get(file);
@@ -773,7 +782,8 @@ function floorView(s: LolState, m: ViewMemory): FloorView {
   return {
     g: s.g, far: m.far, kind: hand(s).kind,
     height: ptr => shapeSize(s, ptr).height,
-    picture: (thrown, n) => addShape(s, thrown ? 'THROWN.SHP' : 'ITEMSHP.SHP', n),
+    picture: (game, n) => addShape(s, game ? 'GAMESHP.SHP' : 'ITEMSHP.SHP', n),
+    flyer: n => addShape(s, 'THROWN.SHP', n),
   };
 }
 
@@ -818,9 +828,9 @@ function monsterNative(k: number, s: LolState, e: EmcState): number | null {
 }
 
 /** what the ported fighting rules (`monster-blow.ts`, `attack.ts`) call out to */
-function fighting(s: LolState): AttackHost {
+function fighting(s: LolState): FlyHost {
   const g = s.g, sound = (id: number) => { s.events.push({ type: 'sound', id }); };
-  const h: AttackHost = {
+  const h: FlyHost = {
     ...floor(s), sound, cry: sound, soundAt: sound, levelGained: (m, skill) => { sound(0x76); note(s, `A level is gained (member ${m + 1}, skill ${skill + 1}).`); },
     far: farByte(s.world.exe),
     door: b => g.doorStart(b, 1),
@@ -829,7 +839,12 @@ function fighting(s: LolState): AttackHost {
     memberItemScript: (m, item, event) => itemScript(s, m, item, event),
     deleteItem: item => deleteItem(g, item),
     blow: at => monsterBlow(g, at, h),
-    shot: (_, code) => { if (code === 1) shockAll(g, h); else note(s, 'A monster uses a ranged attack. This kind is not in yet.'); },
+    struck: (m, item, target) => itemScript(s, m, item, 0x8000, target, 0),
+    shot: (at, code, facing) => {
+      if (code & 0xc000) monsterShot(g, at, code, facing, h);
+      else if (code === 1) shockAll(g, h);
+      else if (code === 4) note(s, 'A monster uses a ranged attack. This kind is not in yet.');
+    },
     attackScript: (m, item, target, wait) => itemScript(s, m, item, 0x400, target, wait),
     blockBlow: (block, member, item, target, wait) => runScript(s, block, 0x400, item, member, target, wait),
     barrier: () => note(s, 'A wall of this kind cannot be struck yet.'),
@@ -870,14 +885,14 @@ const CAMP_LINES: Record<number, string> = {
 
 function campHost(s: LolState, stirred: () => boolean): CampHost {
   const g = s.g, far = farByte(s.world.exe);
-  let host: AttackHost | null = null;
-  const blows = (): AttackHost => host ?? (host = noticing(s));
+  let host: FlyHost | null = null;
+  const blows = (): FlyHost => host ?? (host = noticing(s));
   return {
     // the camp counts the program's tick count, which the remake keeps as one with its timers' clock
     now: () => s.clock,
     turn: half => { if (!partyLost(g)) monsterTimer(g, half, far, blows()); },
     doors: () => g.doorTimer(),
-    portraits: () => {},                              // record 4 draws; nothing the rules read
+    flying: () => flyingTimer(g, blows()),
     stirred,
     poison: m => { hurt(g, m, 1, 0x8000, 1, 0x80, blows()); },
     cry: m => { s.events.push({ type: 'sound', id: g.fs[RECORDS + RECORD * m + 0x12]! }); },
@@ -902,7 +917,7 @@ function campTick(s: LolState, stirred: boolean): void {
 }
 
 /** noticing reads the columns the party's view left open (the program draws as it goes; here: before the turns) */
-function noticing(s: LolState): AttackHost {
+function noticing(s: LolState): FlyHost {
   const view = viewDraw(viewMemory(s));
   view.walls(s.g.u16(L.party), s.g.u16(L.dir));
   view.scene();
@@ -911,8 +926,8 @@ function noticing(s: LolState): AttackHost {
 
 function runTimers(s: LolState): void {
   const g = s.g, far = farByte(s.world.exe);
-  let host: AttackHost | null = null;
-  const blows = (): AttackHost => host ?? (host = noticing(s));
+  let host: FlyHost | null = null;
+  const blows = (): FlyHost => host ?? (host = noticing(s));
   for (let t = 0; t < TIM_TICKS; t++) {
     s.clock++;
     setClock(s);
@@ -920,6 +935,10 @@ function runTimers(s: LolState): void {
       if (s.due[i]! >= s.clock) continue;
       monsterTimer(g, i, far, blows());
       s.due[i] = s.clock + MONSTER_TIMERS.period;
+    }
+    if (s.flyDue < s.clock && !partyLost(g)) {
+      flyingTimer(g, blows());
+      s.flyDue = s.clock + FLY_PERIOD;
     }
     for (const fn of scriptTimers(g, s.clock)) runScript(s, fn, 0xffff);
     if (s.effectsDue < s.clock && !partyLost(g)) {
@@ -951,6 +970,8 @@ function loadMonsterShapes(s: LolState, file: string, slot: number, anim: number
 const SHOW_ONLY = new Set([26, 36, 37, 38, 42, 74, 181, 57, 58, 99, 100, 106, 140, 141, 142, 143, 188]);
 
 function itemNative(k: number, s: LolState, e: EmcState): number | null {
+  if (k === 114) return launchNative(s.g, Array.from({ length: 9 }, (_, i) => e.arg(i)), fighting(s));
+  if (k === 117) return moveContents(s.g, e.arg(0), e.arg(1), e.arg(2), e.arg(3), e.arg(4), e.arg(5), farByte(s.world.exe), fighting(s));
   if (k === 16) {                                        // an item that exists (the offsets are bytes)
     placeInLevel(s.g, e.arg(0), e.arg(1), e.arg(2), e.arg(3) & 0xff, e.arg(4) & 0xff, e.arg(5), floor(s));
     return 1;
@@ -1171,6 +1192,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
             s.pointer = null;
             const q = inView ? areas.quarters.findIndex(k => inArea(k, at!.x, at!.y)) : -1;
             if (!used && q >= 0 && s.g.u16(HAND)) putDown(floorView(s, viewMemory(s)), q, s.g.newBlock(s.g.u16(L.party), s.g.u16(L.dir)), floor(s));
+            else if (!used && at && s.g.u16(HAND) && throwAreas(s.world.exe).some(a => inArea(a, at.x, at.y))) throwHand(s.g, fighting(s));
           }
           else if (c.kind === 'level') {
             if (s.g.fs[SCENE]) scene(s, false);               // the remake's level keys leave a shop too
@@ -1245,19 +1267,19 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 5, pick: s.pick, caster: s.caster, page: s.page, scene: s.g.fs[SCENE], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters)] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
+        v: 5, pick: s.pick, caster: s.caster, page: s.page, scene: s.g.fs[SCENE], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters), ...(k.flying ? [b64(k.flying)] : [])] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, fly: b64(s.g.ds.subarray(FLYING, FLY_END)), flyDue: s.flyDue, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
     restore(world, bytes) {
-      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string, string?]>; monsters?: string; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number]; champion?: number; party?: [string, string]; row?: string; scene?: number; page?: number; clock?: number; due?: [number, number]; effectsDue?: number; turn?: string[]; timers?: string };
+      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string, string?, string?]>; monsters?: string; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number]; champion?: number; party?: [string, string]; row?: string; scene?: number; page?: number; fly?: string; flyDue?: number; clock?: number; due?: [number, number]; effectsDue?: number; turn?: string[]; timers?: string };
       if (j.v !== 5) throw new Error('not a save of this version');
       const s = makeState(world);
       loadLevel(s, j.level);
       SAVED.forEach(([at], i) => { if (j.ds[i] !== undefined) s.g.ds.set(unb64(j.ds[i]!), at); });
       // a save from before magic: a champion knows the first spell
       if (j.ds.length < SAVED.length) { newList(s.g); s.g.w16(0x23ba, 0xffff); }
-      s.kept = Object.fromEntries(Object.entries(j.kept).map(([n, [b, g, m]]) => [n, { blocks: unb64(b), globals: unb64(g), monsters: m ? unb64(m) : undefined }]));
+      s.kept = Object.fromEntries(Object.entries(j.kept).map(([n, [b, g, m, f]]) => [n, { blocks: unb64(b), globals: unb64(g), monsters: m ? unb64(m) : undefined, flying: f ? unb64(f) : undefined }]));
       s.tick = j.tick; s.doorsAt = j.doorsAt; s.missing = j.missing;
       s.shapes = j.shapes; s.cache = unb64(j.cache); [s.datName, s.shpName, s.doorName] = j.names;
       s.g.fs.set(unb64(j.door), 0x58a);
@@ -1270,6 +1292,9 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       s.clock = j.clock ?? 0; s.due = j.due ?? [...MONSTER_TIMERS.first]; s.effectsDue = j.effectsDue ?? s.clock + EFFECTS_PERIOD;
       TURN_STATE.forEach(([a], i) => { if (j.turn) s.g.ds.set(unb64(j.turn[i]!), a); });
       if (j.timers) s.g.ds.set(unb64(j.timers), SCRIPT_TIMERS[0]);
+      s.g.ds.fill(0, FLYING, FLY_END);
+      if (j.fly) s.g.ds.set(unb64(j.fly), FLYING);
+      s.flyDue = j.flyDue ?? s.clock;
       // a save from before the monsters moved has its empty records in state 0
       if (!j.turn) for (const m of [s.g.fs.subarray(MONSTERS, KINDS), ...Object.values(s.kept).map(k => k.monsters)]) if (m) {
         for (let at = 0; at < m.length; at += 0x2e) if (!m[at + 0x14] && !m[at + 0x1d] && !m[at + 0x1e]) m[at + 0x14] = 0x10;
@@ -1297,8 +1322,9 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         { area: 'text and answers', grade: 'harness', note: 'unpacking, the font, line breaking and button places; which window and colour a line takes is read from the code; no speech, speaker names or portraits; answers asked from a timed script (.TIM) are not reached yet' },
         { area: '3D view', grade: 'harness', note: 'walls, decorations and doors as the program\'s draw calls; painted by ports of the drawer, tile blitter and shade tables (harness); things on the floor (the item pass, harness); monsters (their pass, harness)' },
         { area: 'monsters', grade: 'harness', note: 'kinds, placing, the view and their turn (noticing, walking, chasing, waiting before a blow) on the program\'s clock; when they are paused and what a level left keeps of them is ours' },
-        { area: 'monsters\' blows, hit points, falling, the lost party', grade: 'harness', note: 'to hit, damage, special effects, the members\' timed effects; of the ranged attacks only the first special one; what the program shows when the party is lost is not ported' },
-        { area: 'things on the floor, in the hand and in the inventory row', grade: 'harness', note: 'lists, drawing, picking up and putting down; which click area is tried first is read from the code; things still flying are not drawn' },
+        { area: 'monsters\' blows, hit points, falling, the lost party', grade: 'harness', note: 'to hit, damage, special effects, the members\' timed effects; of the ranged attacks one special kind is not ported; what the program shows when the party is lost is not ported' },
+        { area: 'things on the floor, in the hand and in the inventory row', grade: 'harness', note: 'lists, drawing, picking up and putting down; which click area is tried first is read from the code' },
+        { area: 'things in flight (thrown, shot, moved by scripts)', grade: 'harness', note: 'flight, what stops it, landing and who is struck; the click areas that throw are read from the code' },
         { area: 'the party\'s attack, death of monsters, experience', grade: 'harness', note: 'with made-up weapon scripts; the user\'s ITEM.INF is run in play but not compared; the click areas and the mark of a blow are read from the code' },
         { area: 'magic', grade: 'harness', note: 'the panel\'s buttons, costs, the first two spells and the healing\'s choice; the other spells and every spell picture are not ported' },
         { area: 'shops, sound', grade: 'open' },
