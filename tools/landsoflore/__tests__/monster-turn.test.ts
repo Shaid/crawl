@@ -10,7 +10,11 @@ import { LolRules, loadSegments } from '../rules';
 import { monsterTimer } from '../monster-turn';
 import { changePoints, monsterBlow, partyLost, shockAll, special, timedTick } from '../monster-blow';
 import { attack, attackNative, type AttackHost } from '../attack';
+import { NATIVES } from '../natives';
 import { EmcState } from '../emc';
+import { swingSound } from '../level-natives';
+import { itemProperty, setHand, type HandHost } from '../inventory';
+import { memberField, setMemberField } from '../invpage';
 
 type Out = [string, ...number[]];
 type Poke = [string, number, string];
@@ -23,6 +27,9 @@ const hex = (s: string) => Uint8Array.from(Buffer.from(s, 'hex'));
 const DS_PARTS: [number, number][] = [[0x1f3b + 16 * 13, 0x1f3b + 16 * 14], [0x20d3, 0x20d5], [0x247d, 0x2481], [0x3842, 0x3845],
   [0x3e0c, 0x3e10], [0x4004, 0x4060], [0x4a9c, 0x4ae4], [0x4d5e, 0x4d62], [0x4d84, 0x4dcc], [0x8203, 0x8203 + 0x2800]];
 
+/** script instructions run, so that a comparison of the items' scripts is seen to have run them */
+let ran = 0;
+
 /** a world played through; the number of the first run that differs, or -1 */
 function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () => {}, fight = false): number {
   const { ds, fs } = loadSegments(exe);
@@ -34,14 +41,28 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
   const want = { ds: g.ds.slice(), fs: g.fs.slice() };
   let calls: Out[] = [];
   const script = { code: hex(world.code ?? ''), order: world.order ?? [], text: new Uint8Array(0) };
+  // the item natives a user's script may call (the engine's `itemNative`); a kind's other bytes are 0 in these worlds
+  const hand: HandHost = {
+    kind: k => { const r = new Uint8Array(13); [r[7], r[10]] = world.kinds![k] ?? [0, 0]; return r; },
+    itemScript: (m, i) => tell(m, i, 0x400, 0, 0), taken: () => {},
+  };
+  const itemCall = (k: number, s: EmcState): number | null => {
+    // (the record's clearing, `07bc:044c`, is a logged stand-in in these worlds)
+    if (k === 12) { const i = g.u16(0x8048); calls.push(['delete', i]); setHand(g, 0, hand); return i; }
+    if (k === 18) return itemProperty(g, s.arg(0), s.arg(1), hand);
+    if (k === 19) return memberField(g, s.arg(0), s.arg(1), s.arg(2));
+    if (k === 20) { if (!setMemberField(g, s.arg(0), s.arg(1), s.arg(2), s.arg(3))) changePoints(g, s.arg(0), s.arg(1) === 7, s.arg(3), 0); return 0; }
+    return null;
+  };
   // `07bc:047f`: the item's function of the script file, if it asks to hear of this event
   const tell = (member: number, item: number, flags: number, target: number, wait: number) => {
     calls.push(['itemScript', member, item, flags]);
-    const n = item ? world.kinds![g.f16(0x1cfd + 16 * item + 0x0c)]![0] : 3, e = new EmcState(script);
+    const n = item ? world.kinds![g.f16(0x1cfd + 16 * item + 0x0c)]?.[0] ?? 0xff : 3, e = new EmcState(script);
     e.reset();
     if (n === 0xff || !e.start(n) || !(flags & e.mask())) return;
     [flags, member, item, target, wait].forEach((v, i) => e.setVariable(i, v & 0xffff));
-    for (let step = 0; step < 500 && e.step((k, s) => attackNative(g, k, s, host)!); step++);
+    // (87 makes a sound, as the program's does; 74 and 181 show something and give nothing back)
+    for (let step = 0; step < 500 && e.step((k, s) => (k === 87 ? (host.cry!(s.arg(0)), 1) : k === 74 ? (host.cry!(swingSound(g, s.arg(0), 0)), 1) : null) ?? itemCall(k, s) ?? NATIVES[k]?.(g, s) ?? attackNative(g, k, s, host) ?? 1); step++) ran++;
   };
   const host: AttackHost = {
     far: (seg, ofs) => exe[0x3800 + seg * 16 + ofs] ?? 0,
@@ -128,5 +149,23 @@ describe.skipIf(!existsSync(EXE))('the monsters\' blows', () => {
     ['monsters guarded otherwise', (g: LolRules) => { for (let k = 0; k < 3; k++) for (let j = 0; j < 8; j++) g.fs[0x1b5e + 0x53 * k + 0x29 + 2 * j] ^= 0x01; }, 10],
   ] as const)('null control: %s differs', (_, twist, least) => {
     expect(fights.filter(w => play(exe(), w, twist, true) >= 0).length).toBeGreaterThan(least);
+  });
+});
+
+// the user's own item scripts in the same fights: `turns.py items` writes them with what the program did, into build/
+const OWN = join(__dirname, '../../../build/lol-remake/r17/itemfights.json.gz');
+
+describe.skipIf(!existsSync(EXE) || !existsSync(OWN))('the items\' own scripts', () => {
+  const own = () => JSON.parse(gunzipSync(readFileSync(OWN)).toString()) as World[];
+  it('equal the program blow for blow (null control: armour the script does not see differs)', () => {
+    const exe = readFileSync(EXE), worlds = own();
+    ran = 0;
+    expect(worlds.map((w, i) => [i, play(exe, w, undefined, true)]).filter(([, n]) => n! >= 0).slice(0, 8)).toEqual([]);
+    console.log('item scripts: runs', worlds.reduce((n, w) => n + w.s.length, 0), 'instructions', ran);
+    expect(ran).toBeGreaterThan(5000);
+    const twist = (g: LolRules) => { for (let k = 0; k < 30; k++) g.fs[0x1b5e + 0x53 * k + 8] ^= 0x20; };
+    const differ = worlds.filter(w => play(exe, w, twist, true) >= 0).length;
+    console.log('control differs in', differ);
+    expect(differ).toBeGreaterThan(5);
   });
 });

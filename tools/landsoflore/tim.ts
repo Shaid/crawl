@@ -47,6 +47,10 @@ export interface TimHost {
   update(): void;
   /** `13e8:06a1`: the button chosen, or 0 */
   dialogue(): number;
+  /** DS:81ff: speech is switched on */
+  speech?: boolean;
+  /** 154c:0136: is a line still being spoken (left out: never) */
+  speaking?(): boolean;
   /** `154c:000f`, after an answer */
   stopSpeech(): void;
   /** the program's `rand`, 0 to 0x7fff */
@@ -123,11 +127,14 @@ function command(t: TimState, d: TimData, h: TimHost, n: number, op: number): nu
     case 15: h.call('stopMusic', []); return 1;
     case 18: h.call('playMusic', args(1)); return 1;
     case 19: h.call('fadeMusic', []); return 1;
-    case 20: f.loop = f.ip; return 1;
+    case 20:                                             // a loop begins; with the line already over, it is not one
+      if (h.speech && !h.speaking?.()) skipLoop(t, d, h);
+      else f.loop = f.ip;
+      return 1;
     case 21:
       if (f.loop) {
         f.ip = f.loop;
-        if (arg(0)) f.next = (f.next + Math.trunc((h.random() * s16(arg(0))) / 0x8000)) >>> 0;
+        if (arg(0) && !h.speaking?.()) f.next = (f.next + Math.trunc((h.random() * s16(arg(0))) / 0x8000)) >>> 0;
       }
       return AGAIN;
     case 22: { const g = t.funcs[arg(0)]; if (g) g.loop = 0; return 1; }
@@ -162,6 +169,13 @@ export function timPass(t: TimState, d: TimData, h: TimHost): boolean {
     if (!resumed) {
       if (t.procFunc !== -1) dialogue(t, d, h);
       h.update();
+    }
+    // a loop that runs while somebody speaks (with two buttons or more set up) is left once the line is over
+    if (t.procParam > 1 && f.loop && h.speech && !h.speaking?.()) {
+      f.loop = 0;
+      t.answered = n;
+      skipLoop(t, d, h);
+      t.answered = -1;
     }
     if (!f.ip) continue;
     let running = true, done = 0;

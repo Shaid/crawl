@@ -67,7 +67,7 @@ const turn = (g: TurnMemory, at: number, d: number): void => {
 };
 
 /** `0d6c:059d`: is there room there for the monster itself? */
-function clearAt(g: TurnMemory, x: number, y: number, at: number): number {
+export function clearAt(g: TurnMemory, x: number, y: number, at: number): number {
   const state = g.f8(at + 0x14);
   g.fw8(at + 0x14, 0xf);
   const r = room(g, x, y, s8(g.f8(kindAt(g, at) + 1)), 7, flags(g, at) & 0x1000 ? 0x20 : 4);

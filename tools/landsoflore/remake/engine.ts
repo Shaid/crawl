@@ -11,10 +11,11 @@ import { NATIVES, NATIVE_INFO } from '../natives.ts';
 import type { Decos, LevelFiles } from './level-data.ts';
 import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
 import { floorButtons, inArea, needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
-import { clearMonsters, monsterTimer, MONSTER_TIMERS, TURN_STATE } from '../monster-turn.ts';
+import { giveItem, levelNative, swingSound, scriptTimers, setParty } from '../level-natives.ts';
+import { clearAt, clearMonsters, monsterTimer, MONSTER_TIMERS, TURN_STATE } from '../monster-turn.ts';
 import { changePoints, monsterBlow, partyLost, shockAll, timedTick } from '../monster-blow.ts';
 import { attack, attackNative, type AttackHost } from '../attack.ts';
-import { BLOOD } from '../monsters.ts';
+import { BLOOD, moveMonster, setState, type MonsterHost } from '../monsters.ts';
 import { deleteItem } from '../inventory.ts';
 import { defineKind, drawMonster, placeMonster, setShapes, FRAMES, KIND, KINDS, MONSTERS, PARTS, SLOT, VARIANTS, type MonsterView } from '../monsters.ts';
 import { drawItems, pickAt, pickDraws, pickUp, placeInLevel, placeLevel, putDown, storeLevel, type FloorHost, type FloorView } from '../floor.ts';
@@ -171,7 +172,7 @@ function addShape(s: LolState, file: string, index: number): number {
   return at >= 0 ? at + 1 : s.shapes.push({ file, index });
 }
 
-function shapeSize(s: LolState, ptr: number): { width: number; height: number } {
+export function shapeSize(s: LolState, ptr: number): { width: number; height: number } {
   const r = s.shapes[ptr - 1];
   return (r && s.world.decos.shps[r.file]?.[r.index]) || { width: 0, height: 0 };
 }
@@ -217,6 +218,8 @@ function timPorts(s: LolState): TimPorts {
     clearText: () => { s.talk.lines = []; s.talk.x = 0; s.talk.line = 0; },
     buttons: ids => { s.talk.buttons = ids.length ? { labels: ids.map(id => [...text(id)]), selected: 1 } : null; },
     buttonCount: () => s.talk.buttons?.labels.length ?? 0,
+    give: (kind, flags, more) => { giveItem(s.g, kind, flags, more); },
+    party: (what, value) => setParty(s.g, what, value),
     sound: id => s.events.push({ type: 'sound', id }),
     scene: on => scene(s, on),
     random: () => s.g.rand(),
@@ -294,15 +297,28 @@ function runFunction(s: LolState, e: EmcState, what: string, ini = false): void 
         if (native) return native(s.g, state);
         // 2d2c:1613 loads the wall set: the files are chosen at export, its second and third word are the shading
         if (k === 9) { s.shade = [state.arg(1), state.arg(2)]; return 1; }
-        // a sound (ITEM.INF's swing and miss): nothing is read back and nothing sounds yet
-        if (k === 87) return 1;
+        // a sound (ITEM.INF's swing and miss), by its number
+        if (k === 87) { s.events.push({ type: 'sound', id: state.arg(0) }); return 1; }
+        // picture and timing only, nothing read back: 2 redraws the view, 6 waits, 95 runs the screen's upkeep,
+        // 138 and 139 show pictures, 178 sets the speed of one
+        if (k === 2 || k === 6 || k === 95 || k === 138 || k === 139 || k === 178) return 1;
+        if (k === 74) { const kind = state.arg(0); s.events.push({ type: 'sound', id: swingSound(s.g, kind, s.world.kinds?.[kind]?.[9] ?? 0) }); return 1; }
         const strike = attackNative(s.g, k, state, fighting(s));
         if (strike !== null) return strike;
         const beast = monsterNative(k, s, state);
         if (beast !== null) return beast;
+        setClock(s);
+        const host = (): MonsterHost => ({ ...floor(s), sound: id => { s.events.push({ type: 'sound', id }); } });
+        const set = levelNative(s.g, k, state, farByte(s.world.exe), {
+          state: (at, to) => setState(s.g, at, to, farByte(s.world.exe), host()),
+          clear: (x, y, at) => clearAt(s.g, x, y, at),
+          move: (at, x, y) => moveMonster(s.g, at, x, y, host()),
+        });
+        if (set !== null) return set;
         if (LOADING.has(k)) return 0;
         const item = itemNative(k, s, state);
         if (item !== null) return item;
+        if (k === 122) s.tim.said = false;               // a new spoken line
         const timed = timNative(k, s, state, ask);
         if (timed !== null) return timed;
         const text = textNative(k, state, s.g, s.world.text, s.talk, s.level, id => s.events.push({ type: 'sound', id }), [partyName(s)]);
@@ -683,6 +699,14 @@ const EFFECTS_PERIOD = 15;
 /** the two monster timers and the one of the members' timed effects, run on the program's clock (`0c21:000a`: due when
  *  behind the clock, then a period on). The program starts and stops the third as effects come and go; here it always
  *  runs, which changes nothing but its phase (ours) */
+/** records 5 to 7 of the program's timers, set by the level's script */
+const SCRIPT_TIMERS: [number, number] = [0x2298 + 19 * 5, 0x2298 + 19 * 8];
+
+/** the program's clock, which the records of the script's timers point at */
+function setClock(s: LolState): void {
+  s.g.w16(0x3858, s.clock & 0xffff); s.g.w16(0x385a, s.clock >>> 16);
+}
+
 function runTimers(s: LolState): void {
   const g = s.g, far = farByte(s.world.exe);
   let host: AttackHost | null = null;
@@ -696,11 +720,13 @@ function runTimers(s: LolState): void {
   };
   for (let t = 0; t < TIM_TICKS; t++) {
     s.clock++;
+    setClock(s);
     for (let i = 0; i < 2 && !partyLost(g); i++) {
       if (s.due[i]! >= s.clock) continue;
       monsterTimer(g, i, far, blows());
       s.due[i] = s.clock + MONSTER_TIMERS.period;
     }
+    for (const fn of scriptTimers(g, s.clock)) runScript(s, fn, 0xffff);
     if (s.effectsDue < s.clock && !partyLost(g)) {
       timedTick(g, blows());
       s.effectsDue = s.clock + EFFECTS_PERIOD;
@@ -952,13 +978,13 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 4, page: s.page, scene: s.g.fs[SCENE], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters)] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, due: s.due, effectsDue: s.effectsDue, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), missing: s.missing,
+        v: 5, page: s.page, scene: s.g.fs[SCENE], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters)] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, due: s.due, effectsDue: s.effectsDue, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
     restore(world, bytes) {
-      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string, string?]>; monsters?: string; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number]; champion?: number; party?: [string, string]; row?: string; scene?: number; page?: number; clock?: number; due?: [number, number]; effectsDue?: number; turn?: string[] };
-      if (j.v !== 3 && j.v !== 4) throw new Error('not a save of this version');
+      const j = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; level: number; tick: number; doorsAt: number; missing: Record<number, number>; ds: string[]; kept: Record<string, [string, string, string?]>; monsters?: string; shapes: ShapeRef[]; cache: string; names: [string, string, string]; door: string; talk?: Talk; held?: Held | null; tim?: TimRun; shade?: [number, number]; champion?: number; party?: [string, string]; row?: string; scene?: number; page?: number; clock?: number; due?: [number, number]; effectsDue?: number; turn?: string[]; timers?: string };
+      if (j.v !== 5) throw new Error('not a save of this version');
       const s = makeState(world);
       loadLevel(s, j.level);
       SAVED.forEach(([at], i) => s.g.ds.set(unb64(j.ds[i]!), at));
@@ -973,6 +999,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       else clearMonsters(s.g);
       s.clock = j.clock ?? 0; s.due = j.due ?? [...MONSTER_TIMERS.first]; s.effectsDue = j.effectsDue ?? s.clock + EFFECTS_PERIOD;
       TURN_STATE.forEach(([a], i) => { if (j.turn) s.g.ds.set(unb64(j.turn[i]!), a); });
+      if (j.timers) s.g.ds.set(unb64(j.timers), SCRIPT_TIMERS[0]);
       // a save from before the monsters moved has its empty records in state 0
       if (!j.turn) for (const m of [s.g.fs.subarray(MONSTERS, KINDS), ...Object.values(s.kept).map(k => k.monsters)]) if (m) {
         for (let at = 0; at < m.length; at += 0x2e) if (!m[at + 0x14] && !m[at + 0x1d] && !m[at + 0x1e]) m[at + 0x14] = 0x10;

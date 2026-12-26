@@ -432,6 +432,32 @@ results can differ: armour 4 of 300 worlds (armour decides little here), difficu
 monsters' guards 18. (Before round 16 such controls changed only the port's side and could not fail; the figures for
 the turns were measured again: party square 369 of 400, generator 342, doors 56.)
 
+### 4.11 Playing the first levels (2026-12-27)
+
+A bot played with a player's clicks and keys from a new game (champion unmodified, no jump). What stopped it was ours
+in every case found but the last:
+
+- **Decorations were read two bytes early.** A wall set's `.DAT` is a count word and `0x48`-byte records; the loader
+  `2d2c:0130` keeps the records only (**harness**: `rules_oracle/decoset.py`, all 12 sets of the user's by hash; with
+  the count word left in none matches). Wall pictures were wrong and no button on a wall could be clicked.
+- **Talking faces looped for ever.** The timed scripts ask `154c:0136` whether a line is still spoken: command 20 does
+  not start a loop when it is over, command 21 adds its random delay only then, and with two or more buttons set up a
+  running loop is left (**harness**, `tim.py`, 665 scripts). The remake plays no speech: a line counts as spoken until
+  the reader reads on. With one button or none the program's own way out of such a loop is **not known**; the remake
+  leaves it when the reader reads on (ours, **hyp**).
+- Script functions 30, 52, 68, 72, 85, 91, 102, 123, 127, timed-script actions 3 and 4 and the sound of function 74
+  were missing (**harness**, `play.py`, on made-up state; 91 and 127 by the calls they make). 72 sets timer records
+  5 to 7 (DS:2298, 19 bytes each), which run function 0x401 to 0x403 of the level's script when due (the records:
+  harness; the engine's scheduler for them: **code**, not exercised by a test). Whether the program switches them
+  off when a level is left is not read. 2, 6, 95, 138, 139 and 178 only draw or wait: stand-ins.
+- The user's own `ITEM.INF`: the four functions that hear a blow and call only ported natives run in the fights of
+  `turns.py items` as in the program (**harness**, 5,213 runs, 103,110 script instructions, 100 made-up worlds;
+  output holds the script and stays in `build/`; changed monster records differ in 11 worlds). Function 3 (no
+  weapon) is one of them. The other 20 functions that hear a blow call unported natives and were not compared.
+
+Where play ends now: the bot leaves level 1, fights on level 2 and on some runs passes on to another level before the
+champion falls; it has no tactics, and the camp (rest) is not ported.
+
 ## 5. Clocks
 
 The sound library calls 2318:0002 at 60 Hz (2db6:0000, code); it counts 16 words at DS:384c. The program's timers are
@@ -457,7 +483,7 @@ level's script is loaded (2d2c:158e). The interpreter is as `decode-emc.ts` desc
 
 ## 8. The user's levels
 
-`view-census.ts` with every third square and all four directions of the 28 extracted levels: 38,304 views with 68,363 shape calls, all equal; with the program's
+`view-census.ts` with every third square and all four directions of the 28 extracted levels: 38,304 views with 72,303 shape calls, all equal (rerun with the corrected decoration records, 2026-12-27); with the program's
 party turned a quarter first, all 38,304 differ. Retail output stays in the gitignored `build/lol-remake/`.
 
 ## 9. The script functions
@@ -497,13 +523,13 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 49 | `0fbe:0f94` | 111 | 0 | open or shut the door of a block | harness, ported |
 | 15 | `0fbe:0341` | 108 | 2 | make an item | harness, ported |
 | 69 | `0fbe:170f` | 103 | 0 | set up to three answer buttons | code |
-| 6 | `0fbe:0273` | 90 | 2 | wait a number of ticks | code |
+| 6 | `0fbe:0273` | 90 | 2 | wait a number of ticks | stand-in (code) |
 | 78 | `0fbe:1910` | 91 | 0 | load a timed animation script (.TIM) | code |
 | 80 | `0fbe:19e1` | 89 | 0 | release a timed animation script | code |
 | 117 | `0fbe:22fb` | 89 | 0 | - | open |
 | 4 | `0fbe:0168` | 85 | 0 | one of the pad and interface actions (step, turn) by number | code |
 | 34 | `0fbe:0aa2` | 85 | 0 | clear the text window | code |
-| 2 | `0fbe:014b` | 80 | 0 | redraw the view | code |
+| 2 | `0fbe:014b` | 80 | 0 | redraw the view | stand-in (code) |
 | 12 | `0fbe:0322` | 68 | 12 | delete the item in hand | harness, ported |
 | 63 | `2d2c:00a7` | 78 | 1 | define a monster kind | harness, ported |
 | 11 | `2d2c:0093` | 76 | 1 | load a kind's shapes | harness, ported |
@@ -517,33 +543,33 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 65 | `0fbe:155a` | 55 | 11 | - | harness, ported |
 | 57 | `0fbe:11cb` | 58 | 6 | - | open |
 | 122 | `0fbe:24e9` | 60 | 0 | a spoken line with its text | code |
-| 72 | `0fbe:17d9` | 59 | 0 | - | open |
+| 72 | `0fbe:17d9` | 59 | 0 | set one of the three script timers | harness, ported |
 | 96 | `0fbe:1a93` | 57 | 0 | - | open |
 | 114 | `0fbe:2188` | 54 | 3 | - | open |
-| 52 | `0fbe:1063` | 55 | 0 | - | open |
+| 52 | `0fbe:1063` | 55 | 0 | change a square's wall back and forth between two | harness, ported |
 | 41 | `0fbe:0c8a` | 49 | 3 | - | open |
-| 85 | `0fbe:1a27` | 49 | 0 | - | open |
-| 91 | `0fbe:1b20` | 47 | 0 | - | open |
+| 85 | `0fbe:1a27` | 49 | 0 | give a monster a thing to carry | harness, ported |
+| 91 | `0fbe:1b20` | 47 | 0 | do something to a monster (state, hit points, place, facing, flags) | harness, ported |
 | 147 | `2d5f:00c0` | 45 | 0 | - | open |
-| 95 | `0fbe:1cea` | 40 | 2 | - | open |
-| 139 | `2d5f:0098` | 42 | 0 | - | open |
+| 95 | `0fbe:1cea` | 40 | 2 | run the screen's upkeep | stand-in (code) |
+| 139 | `2d5f:0098` | 42 | 0 | show a picture | stand-in (code) |
 | 70 | `0fbe:1784` | 40 | 1 | - | open |
 | 89 | `0fbe:1ad1` | 41 | 0 | let go of a picture buffer | hyp |
-| 138 | `2d5f:0093` | 40 | 0 | - | open |
+| 138 | `2d5f:0093` | 40 | 0 | show a picture | stand-in (code) |
 | 107 | `2d2c:00c5` | 39 | 0 | - | open |
 | 146 | `2d5f:00bb` | 37 | 0 | - | open |
 | 19 | `0fbe:0677` | 9 | 27 | - | open |
 | 29 | `0fbe:319d` | 36 | 0 | - | open |
 | 9 | `2d2c:0089` | 35 | 0 | - | open |
 | 39 | `0fbe:0c5a` | 33 | 0 | - | open |
-| 30 | `2d2c:00de` | 31 | 0 | - | open |
+| 30 | `2d2c:00de` | 31 | 0 | set a word (DS:0cf4) | harness, ported |
 | 10 | `2d2c:008e` | 29 | 0 | - | open |
 | 86 | `2d2c:00ac` | 29 | 0 | - | open |
 | 88 | `0fbe:177a` | 29 | 0 | - | open |
 | 174 | `2d7d:0025` | 28 | 0 | - | open |
-| 102 | `0fbe:1e28` | 27 | 0 | - | open |
+| 102 | `0fbe:1e28` | 27 | 0 | how many things lie on a square | harness, ported |
 | 45 | `0fbe:0db9` | 26 | 0 | read one of the level's 16 global words | harness, ported |
-| 127 | `0fbe:25d1` | 25 | 1 | - | open |
+| 127 | `0fbe:25d1` | 25 | 1 | take a monster off the level | harness, ported |
 | 140 | `2d5f:009d` | 26 | 0 | - | open |
 | 132 | `0fbe:2798` | 25 | 0 | - | open |
 | 92 | `0fbe:1c17` | 18 | 5 | - | harness, ported |
@@ -560,7 +586,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 20 | `0fbe:079e` | 1 | 16 | - | open |
 | 21 | `2d2c:0098` | 17 | 0 | load a set of wall decorations (pictures and records) | harness, ported |
 | 22 | `2d2c:009d` | 17 | 0 | - | open |
-| 68 | `0fbe:162c` | 17 | 0 | - | open |
+| 68 | `0fbe:162c` | 17 | 0 | send a waiting monster to a place | harness, ported |
 | 82 | `2d5f:0115` | 17 | 0 | - | open |
 | 51 | `0fbe:313b` | 15 | 0 | - | open |
 | 81 | `2d5f:0110` | 15 | 0 | - | open |
@@ -584,9 +610,9 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 134 | `0fbe:28b5` | 10 | 0 | - | open |
 | 152 | `0fbe:2aff` | 10 | 0 | - | open |
 | 163 | `0fbe:2e01` | 9 | 0 | - | open |
-| 178 | `2d5f:00ed` | 9 | 0 | - | open |
+| 178 | `2d5f:00ed` | 9 | 0 | set a picture's speed | stand-in (code) |
 | 109 | `0fbe:20c5` | 0 | 8 | - | harness, ported |
-| 123 | `0fbe:254c` | 8 | 0 | - | open |
+| 123 | `0fbe:254c` | 8 | 0 | is the first monster with a tag no longer waiting | harness, ported |
 | 188 | `0fbe:342b` | 8 | 0 | - | open |
 | 75 | `2d74:002a` | 7 | 0 | - | open |
 | 112 | `0fbe:20df` | 4 | 3 | - | open |
@@ -625,7 +651,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 186 | `2d5f:0138` | 2 | 0 | - | open |
 | 13 | `2d50:003e` | 0 | 1 | - | open |
 | 62 | `0fbe:1515` | 0 | 1 | - | open |
-| 74 | `0fbe:308b` | 0 | 1 | - | open |
+| 74 | `0fbe:308b` | 0 | 1 | the sound of a swing with a kind of thing | harness, ported |
 | 84 | `0fbe:3244` | 0 | 1 | - | open |
 | 101 | `0fbe:334b` | 1 | 0 | - | open |
 | 105 | `0fbe:3282` | 1 | 0 | - | open |

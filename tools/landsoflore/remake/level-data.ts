@@ -15,7 +15,8 @@ export const parseLevels = (j: LevelsJson): LevelFiles[] =>
 export interface DecoJson { dats: Record<string, string>; shps: Record<string, { w: number; h: number; /** the picture's colour table */ t?: string; /** the pixel stream */ d: string }[]> }
 export interface Decos { dats: Record<string, Uint8Array>; shps: Record<string, BlitShape[]> }
 export const parseDecos = (j: DecoJson): Decos => ({
-  dats: Object.fromEntries(Object.entries(j.dats).map(([n, d]) => [n, unb64(d)])),
+  // a `.DAT` file is a count word and the records; the program keeps the records only (`2d2c:0130`)
+  dats: Object.fromEntries(Object.entries(j.dats).map(([n, d]) => [n, unb64(d).subarray(2)])),
   shps: Object.fromEntries(Object.entries(j.shps).map(([n, l]) => [n, l.map(s => ({ width: s.w, height: s.h, table: s.t === undefined ? null : unb64(s.t), data: unb64(s.d) }))])),
 });
 

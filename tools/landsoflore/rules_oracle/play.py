@@ -1,0 +1,120 @@
+"""Script functions 30, 68, 72, 85 and 123 against the program, on made-up monsters.
+
+  <python with unicorn> play.py      -> vectors/play.json.gz
+"""
+import random
+import struct
+
+from oracle import DS, SEGS, Emu, X, emc_args, native_addr, save
+
+rnd = random.Random('lol level natives')
+MONSTERS, ITEMS = 0x15fa, 0x1cfd
+
+
+def main():
+    e = Emu()
+    out, lost = [], 0
+    for n in range(1080):
+        e.reset()
+        e.unstub()
+        k = [30, 68, 72, 85, 123, 52, 91, 127, 102][n % 9]
+        for i in range(30):
+            rec = bytearray(0x2e)
+            for o in (0x10, 0x17, 0x18):
+                rec[o] = rnd.randrange(8)
+            struct.pack_into('<HH', rec, 0x0c, rnd.getrandbits(16), rnd.getrandbits(16))
+            struct.pack_into('<HH', rec, 7, rnd.choice([0x1080, 0x2040]), rnd.choice([0x1080, 0x2040]))
+            rec[0x14] = rnd.choice([0, 1, 1, 2, 7])
+            rec[0x20] = rnd.choice([0, 1, 2, 0xff])
+            struct.pack_into('<H', rec, 0x28, rnd.choice([0, 0, 3, 4]))
+            e.poke('fs', MONSTERS + 0x2e * i, rec)
+        for it, nxt in ((3, 0), (4, 3), (9, 7)):
+            e.poke('fs', ITEMS + 16 * it, struct.pack('<H', nxt))
+        e.poke('ds', 0x3858, struct.pack('<I', rnd.randrange(0, 1 << 20)))
+        if k == 52:
+            block, side = rnd.randrange(1024), rnd.choice([0, 1, 2, 3, 0xffff])
+            pair = rnd.sample(range(0, 100), 2)
+            walls = bytearray(rnd.choice(pair + [rnd.randrange(128)]) for _ in range(4))
+            e.poke('ds', 0x8203 + 10 * block, walls)
+            e.poke('ds', 0x8203 + 10 * block + 9, bytes([rnd.getrandbits(8)]))
+            e.poke('ds', 0x7fd0, struct.pack('<H', rnd.choice([block, block + 1])))
+            for v in pair:
+                e.poke('fs', 0x3835 + v, bytes([rnd.choice([0x11, 0, 5])]))
+            e.poke('ds', 0x7fb6, struct.pack('<H', rnd.choice([0, 0, 1])))
+        if k in (91, 127):
+            blocked = rnd.choice([0, 0, 1])
+            e.unstub()
+            e.stub('0d6c:0995', 'state', 3, lambda emu, a: 0)
+            e.stub('0d6c:059d', 'clear', 5, lambda emu, a: blocked)
+            e.stub('0d6c:0742', 'move', 4, lambda emu, a: 0)
+        if k == 102:
+            block, chain = rnd.randrange(1024), rnd.sample(range(1, 30), rnd.randrange(0, 6))
+            ids = [i | rnd.choice([0, 0, 0x8000]) for i in chain]
+            e.poke('ds', 0x8207 + 10 * block, struct.pack('<H', ids[0] if ids else 0))
+            for i, nxt in zip(ids, ids[1:] + [0]):
+                e.poke('fs', (MONSTERS + 0x2e * (i & 0x7fff)) if i & 0x8000 else ITEMS + 16 * i, struct.pack('<H', nxt))
+        args = {102: lambda: [block], 91: lambda: [rnd.choice([rnd.randrange(30), rnd.randrange(30) | 0x8000, 0xffff]), rnd.randrange(8),
+                             rnd.randrange(1024)], 127: lambda: [rnd.randrange(30) | rnd.choice([0, 0x8000])],
+                52: lambda: [block, side, *pair], 30: lambda: [rnd.getrandbits(16)],
+                68: lambda: [rnd.randrange(30), rnd.randrange(1024), rnd.choice([0x80, 0x40]), rnd.choice([0x80, 0xc0]), rnd.randrange(4)],
+                72: lambda: [rnd.randrange(3), rnd.choice([0, 0, 1, 15, 600])],
+                85: lambda: [rnd.choice([rnd.randrange(30), 0xffff]), 9],
+                123: lambda: [rnd.choice([0, 1, 2, 3, 0xffff])]}[k]()
+        # where the monster already stands, for some of the sendings
+        if k == 68 and rnd.random() < 0.3:
+            at = e.uc.mem_read(SEGS['fs'] * 16 + MONSTERS + 0x2e * args[0] + 7, 4)
+            x, y = struct.unpack('<HH', at)
+            args[1:4] = [(y >> 8) * 32 + (x >> 8), x & 0xff, y & 0xff]
+        emc_args(e, args)
+        r = e.run(native_addr(k), [0, 0x8000], count=300000)
+        if r is None:
+            lost += 1
+            continue
+        out.append(dict(k=k, a=args, c=e.calls, x=e.answers, i=[p for p in e.inputs if p[0] != 'buf'], w=[c for c in e.changes() if c[0] != 'buf'], r=r))
+    # actions 3 and 4 of the timed scripts (the program's table of actions, DS:1e48)
+    for n in range(240):
+        e.reset()
+        e.unstub()
+        e.stub('0c59:0377', None, 0)
+        k = 1003 + n % 2
+        off, seg = struct.unpack('<HH', bytes(X.image[DS * 16 + 0x1e48 + 4 * (k - 1000) - X.load * 16:][:4]))
+        if k == 1003:
+            args = [rnd.randrange(1, 200), rnd.getrandbits(13), rnd.choice([0, 0x2000])]
+            full = rnd.random() < 0.15
+            first = rnd.randrange(48)
+            pack = [rnd.randrange(1, 90) if full or rnd.random() < 0.7 else 0 for _ in range(48)]
+            e.poke('ds', 0x7fe6, struct.pack('<48H', *pack))
+            e.poke('ds', 0x8046, struct.pack('<H', first))
+            for i in range(1, 400):
+                e.poke('fs', ITEMS + 16 * i + 0x0e, struct.pack('<H', 0x8000 if i % 7 == 3 else rnd.randrange(0x2000)))
+        else:
+            args = [rnd.randrange(3), rnd.randrange(1024)]
+            e.poke('ds', 0x7fd0, struct.pack('<6H', *[rnd.getrandbits(16) for _ in range(6)]))
+            e.poke('ds', 0x7fdf, bytes([rnd.getrandbits(8), rnd.getrandbits(8)]))
+        e.uc.mem_write(SEGS['buf'] * 16 + 0x100, struct.pack(f'<{len(args)}H', *args))
+        r = e.run(X.resolve(seg, off), [0x100, SEGS['buf']], count=300000)
+        if r is None:
+            lost += 1
+            continue
+        inputs = [p for p in e.inputs if p[0] != 'buf']
+        if k == 1003:      # the 399 words that say which records are free, as one list
+            inputs = [p for p in inputs if p[0] != 'fs']
+        out.append(dict(k=k, a=args, i=inputs, w=[c for c in e.changes() if c[0] != 'buf'], r=r))
+    # function 74: the sound of a swing, by the kind of thing
+    for n in range(120):
+        e.reset()
+        e.unstub()
+        e.stub('067a:0401', 'sound', 2, lambda emu, a: 0)
+        kind, group = rnd.choice([rnd.randrange(0x44, 0x6c), rnd.randrange(256)]), rnd.getrandbits(8)
+        e.poke('buf', 0x4000 + 13 * kind + 9, bytes([group]))
+        e.poke('ds', 0x7fb2, struct.pack('<HH', 0x4000, SEGS['buf']))
+        emc_args(e, [kind])
+        r = e.run(native_addr(74), [0, 0x8000], count=300000)
+        if r is None:
+            lost += 1
+            continue
+        out.append(dict(k=74, a=[kind, group], c=e.calls, i=[], w=[], r=r))
+    save('play', out, lost)
+
+
+main()

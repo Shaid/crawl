@@ -24,6 +24,8 @@ export interface TimRun {
   answered: number; choice: number;
   /** the reader's answer waiting to be taken: a button's number, or 1 for "read on" */
   input: number;
+  /** the reader has read on since the last spoken line began: it counts as over */
+  said?: boolean;
 }
 export const emptyTimRun = (): TimRun => ({ page: null, palette: null, parts: [], label: null, slots: {}, pics: {}, now: 0, answered: -1, choice: 0, input: 0 });
 
@@ -54,6 +56,10 @@ export interface TimPorts {
   random(): number;
   /** something the remake does not do yet */
   skipped(what: string): void;
+  /** action 3: a new item for the pack */
+  give(kind: number, flags: number, more: number): void;
+  /** action 4: the party moved (0: square) or turned (1) */
+  party(what: number, value: number): void;
 }
 
 const parsed = new WeakMap<Uint8Array, TimData>();
@@ -93,12 +99,20 @@ export function timStep(r: TimRun, p: TimPorts, slot: number): { ended: boolean;
   const s = r.slots[slot], d = s && data(p, s.name);
   if (!s || !d) return { ended: true, choice: 0 };
   s.t.answered = r.answered;
+  if (r.input && s.t.procFunc === -1) r.said = true;
+  // a face that talks with no button to press: the program's own way out of its loop is not known for a line that
+  // counts one button or none, so here reading on leaves it (the remake's rule, hyp)
+  if (r.said && s.t.procFunc === -1) for (const f of s.t.funcs) f.loop = 0;
   s.t.choice = r.choice;
   const ended = timPass(s.t, d, {
     now: () => r.now,
     update: () => {},
     dialogue: () => { const v = r.input; r.input = 0; return v; },
     stopSpeech: () => {},
+    // no speech is played: a line counts as being spoken until the reader reads on (ours), and then the program's
+    // own rules for a line that has ended apply (a talking face stops, the script goes on)
+    speech: true,
+    speaking: () => !r.said,
     random: () => p.random(),
     call(name, a) {
       if (name === 'open') openPicture(r, p, a[0]!, `${timName(d, a[1]!).toUpperCase()}.WSA`, a[2]!, a[3]!, a[5]!);
@@ -119,10 +133,12 @@ export function timStep(r: TimRun, p: TimPorts, slot: number): { ended: boolean;
 function exec(r: TimRun, p: TimPorts, a: number[]): void {
   const n = a[0]!;
   if (n === 0 || n === 1) p.scene(n === 0);
+  else if (n === 3) p.give(a[1]!, a[2]!, a[3]!);
+  else if (n === 4) p.party(a[1]!, a[2]!);
   else if (n === 6) copyRegion(r, a.slice(1, 9).map(v => (v << 16) >> 16));
   else if (n === 7) p.say(a[3]!);                        // a character's line, as function 94 prints it
   else if (n === 13) p.say(a[1]!);                  // speech with its text (there is no speech in the remake)
   else if (n === 10) p.clearText();
   else if (n === 11 || n === 12 || n === 14) p.sound(a[1]!);
-  else if (n !== 2 && n !== 9) p.skipped(`Timed-script action ${n} is not ported yet`);
+  else if (n !== 2 && n !== 5 && n !== 9) p.skipped(`Timed-script action ${n} is not ported yet`);
 }

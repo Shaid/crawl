@@ -164,7 +164,7 @@ export function direction(far: (seg: number, ofs: number) => number, x: number, 
 }
 
 /** `0d6c:0073`: turn to face a direction; the facing of the pictures follows the even ones at once */
-function turn(g: MonsterMemory, at: number, d: number): void {
+export function turn(g: MonsterMemory, at: number, d: number): void {
   g.fw8(at + 0x17, d);
   if (!(d & 1) || s8(g.f8(at + 0x17)) - 2 * s8(g.f8(at + 0x18)) >= 2) g.fw8(at + 0x18, s8(g.f8(at + 0x17)) >> 1);
 }

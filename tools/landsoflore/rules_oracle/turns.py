@@ -17,6 +17,8 @@ for a lost party (`2cf4` +0x01ba) after each run. One change to the program: `0a
 for a timer interrupt, is jumped over (the test for a conversation at +0x07b3 is made to succeed always).
 """
 import random
+import gzip
+import json
 import struct
 import sys
 from collections import Counter
@@ -24,7 +26,7 @@ from collections import Counter
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_BP, UC_X86_REG_BX, UC_X86_REG_SP, UC_X86_REG_SS
 
-from oracle import BUF, DS, SEGS, STACK, X, Emu, addr, native_addr, save
+from oracle import HERE, BUF, DS, SEGS, STACK, X, Emu, addr, native_addr, save
 
 rnd = random.Random('lol monster turns')
 BLOCKS, ITEMS, MONSTERS, KINDS = 0x8203, 0x1cfd, 0x15fa, 0x1b5e
@@ -45,8 +47,12 @@ CLASS = 0x3000
 
 
 def main():
-    fights = sys.argv[1:2] == ['fights']
-    args = sys.argv[2 if fights else 1:]
+    # `items`: fights with the user's own item scripts (from build/, the output goes there too: it holds their bytes)
+    own = None
+    if sys.argv[1:2] == ['items']:
+        own = json.loads((HERE.parents[2] / 'build/lol-remake/r17/iteminf.json').read_text())
+    fights = own is not None or sys.argv[1:2] == ['fights']
+    args = sys.argv[2 if sys.argv[1:2] in (['fights'], ['items']) else 1:]
     worlds = int(args[0]) if args else (300 if fights else 400)
     e = Emu()
     reached, states, effects, answers = Counter(), Counter(), Counter(), Counter()
@@ -186,6 +192,8 @@ def main():
                     struct.pack_into('<H', r, 0x50 + 2 * i, it)
                     rec = bytearray(16)
                     struct.pack_into('<H', rec, 0x0c, rnd.choice([1, 7, 30, 0xe1, 0xe5, 0xe6]) if rnd.random() < 0.3 else rnd.randrange(1, 60))
+                    if own and rnd.random() < 0.8:
+                        struct.pack_into('<H', rec, 0x0c, rnd.choice(own['weapons']))
                     e.poke('fs', ITEMS + 16 * it, rec)
             r[0x67] = rnd.choice([0, 2, 5, 9])
             for i in range(3):                  # skills, their additions and the experience towards the next level
@@ -206,6 +214,9 @@ def main():
         for k in range(256):
             kinds[13 * k + 7] = rnd.choice([0, 0, 1, 1, 0xff])
             kinds[13 * k + 10] = rnd.randrange(8) | rnd.choice([0, 0x40])
+            if own:
+                u = own['kinds'][k] if k < len(own['kinds']) else [0xff, 0]
+                kinds[13 * k + 7], kinds[13 * k + 10] = (u[0] if u[0] in own['fits'] else 0xff), u[1]
         e.poke('buf', 0x4000, kinds)
         e.poke('ds', 0x7fb2, struct.pack('<HH', 0x4000, BUF))
         # the items' scripts, loaded as the program holds them (the structure at fs:35fd)
@@ -221,7 +232,13 @@ def main():
         e.poke('fs', 0x35fd + 4, struct.pack('<HHHH', 0x1000, BUF, 0x3000, BUF))
         e.poke('fs', 0x35fd + 0xe, struct.pack('<HH', 0x600, BUF))
         natives = bytearray(4 * 192)
-        for k in (64, 65, 92, 108, 109, 113):
+        if own:
+            code = list(struct.unpack(f'>{len(own["code"]) // 4}H', bytes.fromhex(own['code'])))
+            order = own['order']
+            e.poke('buf', 0x1000, struct.pack(f'>{len(code)}H', *code))
+            e.poke('buf', 0x3000, struct.pack(f'<{len(order)}H', *order))
+            e.poke('fs', 0x35fd + 4, struct.pack('<HHHH', 0x1000, BUF, 0x3000, BUF))
+        for k in (3, 12, 18, 19, 20, 64, 65, 74, 87, 92, 108, 109, 113, 181) if own else (64, 65, 92, 108, 109, 113):
             seg, off = native_addr(k)
             struct.pack_into('<HH', natives, 4 * k, off, seg)
         e.uc.mem_write(BUF * 16 + 0x600, bytes(natives))
@@ -436,6 +453,10 @@ def main():
                 steps.append(dict(a=3, h=how, i=[], w=[c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)], c=[], lost=0))
         if steps:
             out.append(dict(i=start, s=steps, **made))
+    if own:
+        (HERE.parents[2] / 'build/lol-remake/r17/itemfights.json.gz').write_bytes(gzip.compress(json.dumps(out).encode(), mtime=0))
+        print('item fights:', len(out), 'worlds,', sum(len(v['s']) for v in out), 'runs,', lost, 'without verdict;', 'clicks', sum(1 for v in out for s in v['s'] if s['a'] == 4))
+        return
     save('fights' if fights else 'turns', out, lost)
     if fights:
         print('special effects by number', sorted(effects.items()))

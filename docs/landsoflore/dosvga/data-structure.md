@@ -212,6 +212,9 @@ itself, but see below — the format is now confirmed anyway.
 
 ## WLL — Wall-type parameter table (confirmed, byte-exact — closes `lol-wll-format`)
 
+A wall set's decoration file `<SET>.DAT` is a `u16` record count followed by that many `0x48`-byte records; the
+program's loader (`2d2c:0130`) keeps the records without the count (**harness**, game-rules 4.11).
+
 **Confirmed.** Port of `LoLEngine::loadLevelWallData`
 (`engine/scene_lol.cpp:142-179`) — this *is* LOL's analogue of EOB's
 `<WALLSET>.DAT`, as the TODO item suspected. `.WLL` files are **not**

@@ -96,7 +96,8 @@ spell units around `1d03` to `1d9d`, several thousand bytes) is not surveyed.
 3. ~~The monster's attack, damage to members, falling and game over~~: done, round 15 (game-rules 4.9).
 4. ~~The attack click, `ITEM.INF`, damage to monsters, death, drops, experience~~: done, round 16 (game-rules 4.10).
 5. Ranged attacks and timed effects.
-6. A round of playing the first levels through, fixing what stops.
+6. A round of playing the first levels through, fixing what stops: first pass done, round 17 (game-rules 4.11).
+7. The camp (rest), then what a player carries and uses: without them a lone champion falls on level 2.
 
 ## Estimate
 

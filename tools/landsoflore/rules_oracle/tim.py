@@ -112,7 +112,14 @@ def main():
     e.stub('13e8:06a1', None, 0, answer)
     e.stub('154c:000f', None, 1, call('stopSpeech', 1, lambda a: []))
     e.stub('0000:0a6a', None, 0, roll)
-    e.stub('154c:0136', None, 0, lambda emu, a: 0)          # no speech is playing
+    talk = []                               # how many times more the speech routine says a line is playing
+
+    def speaking(emu, a):
+        log.append(['s'])
+        talk[0] -= 1
+        return 2 if talk[0] >= 0 else 0
+
+    e.stub('154c:0136', None, 0, speaking)
     for where, name, n, pick in (('178d:0091', 'loadSound', 1, None), ('178d:015e', 'stopMusic', 0, None),
                                  ('17d6:0006', 'playMusic', 1, None), ('17d6:0123', 'fadeMusic', 0, None)):
         e.stub(where, None, n, call(name, n, pick))
@@ -145,7 +152,9 @@ def main():
         e.uc.mem_write(DS * 16 + 0x384c, struct.pack('<I', start))
         e.uc.mem_write(DS * 16 + 0x4bb2, struct.pack('<HH', 0, 0xffff))
         e.uc.mem_write(DS * 16 + 0x213c, bytes(4))
-        e.uc.mem_write(DS * 16 + 0x81ff, bytes(1))
+        speech = rnd.choice([None, rnd.randrange(0, 60)])     # speech off, or how long the line lasts
+        talk[:] = [speech or 0]
+        e.uc.mem_write(DS * 16 + 0x81ff, bytes([speech is not None]))
         e.uc.mem_write(DS * 16 + 0x1e48, struct.pack('<HH', EXEC[1], EXEC[0]) * 17)
         result = e.run('0638:01e5', [S, BUF, 1], count=2000000)
         if result is None or len(log) > 1500:
@@ -157,7 +166,7 @@ def main():
                 reached.setdefault(code[p + 2], set()).add(k)
                 p += code[p]
         state = bytes(e.uc.mem_read(BUF * 16 + S, CODE))
-        out.append({'code': code, 'start': start, 'answers': given, 'rolls': list(rolls), 'log': list(log), 'result': result,
+        out.append({'code': code, 'start': start, 'answers': given, 'speech': speech, 'rolls': list(rolls), 'log': list(log), 'result': result,
                     'end': clock(), 'proc': list(struct.unpack_from('<2H', state, 2))})
     path = HERE / 'vectors' / 'tim.json.gz'
     path.write_bytes(gzip.compress(json.dumps(out, separators=(',', ':')).encode(), mtime=0))
