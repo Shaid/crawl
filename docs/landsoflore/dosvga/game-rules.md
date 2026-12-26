@@ -256,9 +256,14 @@ protection (`070c:000a`) likewise from +0x37 + +0x4c, class word +4, +0x48; skil
 
 **A kind's own script** (`07bc:047f`): function number = the kind's byte +7 (3 with no item) of `ITEM.INF`; variables
 0 to 4 = event, member, item, two more; it runs while the event is in the mask before the function (**harness**, 200
-cases). Events: 0x80 put on, 0x100 taken off, 0x400 taken into the hand (**code**). Of the functions the item script
-calls, several are not ported (19 and 20, reading and setting a member's fields, among them), so **a thing's effect on
-its wearer does not happen yet**.
+cases). Events: 0x80 put on, 0x100 taken off, 0x400 taken into the hand (**code**). Putting on and taking off call only
+functions 18, 19 and 20 (the three kinds of item whose script has those events). 19 (`0fbe:0677`) reads a member's
+field and 20 (`0fbe:079e`) sets it: fields 0 state word, 1 byte +0x0d, 5 to 9 the words +0x39, +0x3b, +0x3d, +0x3f,
++0x37, 10 a place, 11 a skill's level with its addition, 12 the words from +0x27, 13 the might words (+0x25 with index
+bit 0x80, else +0x17 on), 14 a skill's addition, 15 the word +0x0e (**harness**, 600 cases). Setting 5 or 7 (hit points,
+magic) goes through `0a21:06fd`, not ported: a note says so. A joining member's things are told "put on" (`2d74` +0x28,
+**code**), so starting gear counts from the start. Functions called only when a thing is taken into the hand or used
+are partly not ported.
 
 In the remake (**code**, seen by mouse with a save and reload): the page is the left 208 x 120 of `invent<n>.cps` at
 column 112; how print flags 4 to 6 set text, the click boxes and the face's click area are read, not compared. The

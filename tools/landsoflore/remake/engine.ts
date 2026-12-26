@@ -16,7 +16,7 @@ import { drawItemShape, SCREEN_H, SCREEN_W } from '../blit.ts';
 import { newCompass, swingCompass, type Compass, type CompassOp } from '../compass.ts';
 import { BUTTON as BUTTON_BOX, buttonPlaces, textWidth, type Spacing } from '../text.ts';
 import { addMember, clearItems, drawPanel, makeItem, ITEMS, ITEM, ITEM_COUNT, panelPlaces, partySize, partyTables, record, RECORD, RECORDS, type PanelOp } from '../party.ts';
-import { backdrop, classFromImage, drawPage, drawSlot, PLACES, slotClick, type PageOp } from '../invpage.ts';
+import { backdrop, classFromImage, drawPage, drawSlot, memberField, PLACES, setMemberField, slotClick, type PageOp } from '../invpage.ts';
 import { MONEY, pay, PILES, price, receive, rowFull, swapFromRow } from '../money.ts';
 import { clickPlace, deleteHand, drawRow, HAND, itemIcon, itemProperty, kindOf, makeInHand, ROW, scrollRow, setHand, type HandHost, type RowOp } from '../inventory.ts';
 import { champions, named, emptyTalk, fontOf, getString, say, textNative, windowOf, type BoxLine, type Buttons, type Talk, type TextAssets } from './talk.ts';
@@ -457,7 +457,7 @@ function join(s: LolState, n: number): void {
   addMember(s.g, partyTables(s.world.exe), CHAMPION_IDS[n]!, {
     dice: (times, sides) => s.g.roll(times, sides),
     faces: () => { /* the faces are extracted before play */ },
-    // the event a joining member's things are told of is taken to be "put on" (hyp)
+    // the program tells each of a joining member's things that it has been put on (`2d74` +0x28: code)
     itemScript: (m, item) => itemScript(s, m, item, 0x80),
   });
 }
@@ -616,6 +616,13 @@ function itemNative(k: number, s: LolState, e: EmcState): number | null {
   if (k === 15) return makeItem(s.g, e.arg(0), e.arg(1), e.arg(2));
   if (k === 73) return makeInHand(s.g, e.arg(0), e.arg(1), hand(s));
   if (k === 18) return itemProperty(s.g, e.arg(0), e.arg(1), hand(s));
+  // the level places a monster: none is drawn and none acts yet, which the log says once
+  if (k === 56) { note(s, 'Monsters are not in the remake yet: none is seen and none acts.'); return 0; }
+  if (k === 19) return memberField(s.g, e.arg(0), e.arg(1), e.arg(2));
+  if (k === 20) {
+    if (!setMemberField(s.g, e.arg(0), e.arg(1), e.arg(2), e.arg(3))) note(s, 'A change of hit points or magic is not ported yet.');
+    return 0;
+  }
   if (k === 70) { if (e.sarg(0) < 0) pay(s.g, -e.arg(0)); else receive(s.g, e.arg(0)); return 1; }
   if (k === 189) return price(s.world.exe, e.arg(0));
   if (k === 116) return rowFull(s.g) ? 1 : 0;

@@ -7,7 +7,7 @@ note their arguments.
 import random
 import struct
 
-from oracle import DS, SEGS, Emu, addr, save, vector
+from oracle import DS, SEGS, Emu, addr, emc_args, save, vector
 
 rnd = random.Random('lol invpage')
 UNIT, KINDS, CLASS = 0x57a8 + 0x1000, 0x1000, 0x2000
@@ -56,6 +56,7 @@ def main():
 
     def add(name, where, args, state, ret=True):
         nonlocal lost
+        e.calls = []
         v = vector(e, name, where, args, ret, **state)
         if v is None:
             lost += 1
@@ -181,6 +182,20 @@ def main():
         e.stub('2315:0018', None, 1, lambda emu, a: mask)
         add('script', '07bc:047f', [rnd.randrange(65536), item, flags, rnd.randrange(65536), rnd.randrange(65536)],
             dict(state, mask=mask, steps=steps), ret=False)
+    # script functions 19 and 20: the arguments lie on the script's stack
+    e.stub('0a21:06fd', 'vital', 4)
+    for n in range(600):
+        m, state = world()
+        setting = n >= 300
+        field, i = (n % 17), rnd.randrange(3)
+        if field == 10:
+            i = rnd.randrange(11)
+        if field == 13 and rnd.random() < .3:
+            i = 0x80
+        args = [m, field, i] + ([rnd.randrange(65536)] if setting else [])
+        emc_args(e, args)
+        add('set' if setting else 'get', '0fbe:079e' if setting else '0fbe:0677', [0, SEGS['buf']],
+            dict(state, sa=args), ret=not setting)
     save('invpage', out, lost)
 
 

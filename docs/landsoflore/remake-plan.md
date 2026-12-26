@@ -17,7 +17,7 @@ Started 2026-12-26. Rules from the user's `MAIN.EXE` only (`dosvga/game-rules.md
 1. **Rest of the conversations.** Timed scripts, pictures, the leave button and the frame are in (game-rules 4.3, 4.4); a shop's clicks and money work (game-rules 4.3, Shops); left: how play reaches the selling screen, `.TLC`.
 2. **The screen.** The panels the program draws over the frame (spell list, portraits; money is in).
 3. **Items.** The champion's record, starting items, panel, hand, inventory row and floor items are in (game-rules 4.5). Next:
-   the effects of items' own scripts (the inventory page is in, game-rules 4.6).
+   what items do when used (the inventory page and what worn things count are in, game-rules 4.6).
 4. **Monsters and combat.** Monster records and their timers (56), attacks, damage, death.
 5. **Magic, camp and rest, automap, saving as the game does.**
 6. **Sound and music** (AdLib; `tools/eotb/sound/` may carry over: compare the driver first).
@@ -99,5 +99,5 @@ spell units around `1d03` to `1d9d`, several thousand bytes) is not surveyed.
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size
-(8 from the table above, plus 1 for what items' scripts do); spells for both sides 2 to 3 more. The survey reads outlines only, so a routine that
+(8 from the table above, plus 1 for what using an item does); spells for both sides 2 to 3 more. The survey reads outlines only, so a routine that
 turns out to lean on unported drawing or sound can add a round.

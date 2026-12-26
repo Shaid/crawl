@@ -178,3 +178,47 @@ export function runItemScript(g: PageMemory, member: number, item: number, flags
   const mask = s.mask();
   for (let n = 0; n < 20000 && (flags & mask); n++) if (!s.step()) break;
 }
+
+const s8word = (v: number) => s8(v) & 0xffff;
+const putWord = (f: Uint8Array, a: number, v: number) => { f[a] = v; f[a + 1] = v >> 8; };
+
+/** script function 19 (`0fbe:0677`): one of a member's fields, as worn things' scripts read them */
+export function memberField(g: PageMemory, m: number, field: number, i: number): number {
+  const f = g.fs, r = rec(m), at = (o: number) => word(f, (r + o) & 0xffff);
+  switch (field) {
+    case 0: return at(0);
+    case 1: return s8word(f[r + 0x0d]!);
+    case 5: return at(0x39);
+    case 6: return at(0x3b);
+    case 7: return at(0x3d);
+    case 8: return at(0x3f);
+    case 9: return at(0x37);
+    case 10: return at(0x50 + 2 * i);
+    case 11: return (s8(f[r + 0x66 + i]!) + s8(f[r + 0x69 + i]!)) & 0xffff;
+    case 12: return at(0x27 + 2 * i);
+    case 13: return i & 0x80 ? at(0x25) : at(0x17 + 2 * i);
+    case 14: return s8word(f[r + 0x69 + i]!);
+    case 15: return at(0x0e);
+    default: return 0;
+  }
+}
+
+/** script function 20 (`0fbe:079e`): sets one; false for hit points and magic (fields 5 and 7), which the program
+ * changes with `0a21:06fd` (not ported) */
+export function setMemberField(g: PageMemory, m: number, field: number, i: number, v: number): boolean {
+  const f = g.fs, r = rec(m), put = (o: number) => putWord(f, (r + o) & 0xffff, v);
+  switch (field) {
+    case 0: put(0); break;
+    case 1: f[r + 0x0d] = v; break;
+    case 5: case 7: return false;
+    case 6: put(0x3b); break;
+    case 8: put(0x3f); break;
+    case 9: put(0x37); break;
+    case 10: put(0x50 + 2 * i); break;
+    case 11: f[r + 0x66 + i] = v; break;
+    case 12: put(0x27 + 2 * i); break;
+    case 13: put(i & 0x80 ? 0x25 : 0x17 + 2 * i); break;
+    case 14: f[r + 0x69 + i] = v; break;
+  }
+  return true;
+}

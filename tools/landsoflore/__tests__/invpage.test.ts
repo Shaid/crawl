@@ -4,11 +4,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { LolRules } from '../rules';
-import { drawPage, runItemScript, slotClick, value, type ClassWord } from '../invpage';
+import { drawPage, memberField, runItemScript, setMemberField, slotClick, value, type ClassWord } from '../invpage';
 
 interface Case {
   u: string; a: number[]; i: [string, number, string][]; w: [string, number, string][]; r?: number;
-  d: [string, number[]][]; lay: string; slot?: number; mask?: number; steps?: number;
+  d: [string, number[]][]; lay: string; slot?: number; mask?: number; steps?: number; sa?: number[];
 }
 const all = JSON.parse(gunzipSync(readFileSync(join(__dirname, '../rules_oracle/vectors/invpage.json.gz'))).toString()) as Case[];
 const hex = (s: string) => Uint8Array.from(Buffer.from(s, 'hex'));
@@ -59,6 +59,12 @@ function run(c: Case, twist = 0): { got: unknown; want: unknown } {
     });
     return { got, want: c.d };
   }
+  if (c.u === 'get') return { got: memberField(g, c.sa![0]!, c.sa![1]! + twist, c.sa![2]!), want: c.r };
+  if (c.u === 'set') {
+    const [who, field, i, v] = c.sa!;
+    const done = setMemberField(g, who!, field!, i!, (v! + twist) & 0xffff);
+    return { got: [done, [...g.fs.subarray(0x362d, 0x362d + 0x208)]], want: [field !== 5 && field !== 7, [...want.fs.subarray(0x362d, 0x362d + 0x208)]] };
+  }
   const calls: unknown[] = [], said: number[][] = [];
   const res = slotClick(g, m, m, c.slot! + twist, {
     kind: n => buf.subarray(KINDS + 13 * n, KINDS + 13 * n + 13),
@@ -76,12 +82,13 @@ function run(c: Case, twist = 0): { got: unknown; want: unknown } {
 }
 
 describe('the inventory page, against the program', () => {
-  for (const u of ['value', 'page', 'click', 'script']) {
+  for (const u of ['value', 'page', 'click', 'script', 'get', 'set']) {
     it(u, () => {
       const cases = all.filter(c => c.u === u);
       expect(cases.length).toBeGreaterThan(50);
       for (const c of cases) { const r = run(c); if (JSON.stringify(r.got) !== JSON.stringify(r.want)) expect(JSON.stringify([c.a, r.got])).toBe(JSON.stringify([c.a, r.want])); }
-      expect(cases.filter(c => { const r = run(c, 1); return JSON.stringify(r.got) !== JSON.stringify(r.want); }).length).toBeGreaterThan(cases.length / 3);
+      // of the seventeen fields a few give 0 or change nothing, so the changed run differs less often for these two
+      expect(cases.filter(c => { const r = run(c, 1); return JSON.stringify(r.got) !== JSON.stringify(r.want); }).length).toBeGreaterThan(cases.length / (u === 'get' || u === 'set' ? 5 : 3));
     });
   }
 });
