@@ -13,6 +13,7 @@ import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewM
 import { campButton, floorButtons, throwAreas, inArea, needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
 import { giveItem, levelNative, setWall, killInBlock, swingSound, scriptTimers, setParty, useUp, lockParty, lookNative, padAction } from '../level-natives.ts';
 import { campEnd, campPass, campStart, type CampHost, type CampState } from '../camp.ts';
+import { slotUpkeep, startSlot, stopSlot, SLOTS, SLOT_CLOCK, SLOT_COUNT, SLOT_SIZE } from '../slots.ts';
 import { clearAt, clearMonsters, monsterTimer, MONSTER_TIMERS, TURN_STATE } from '../monster-turn.ts';
 import { changePoints, experience, hurt, monsterBlow, partyLost, shockAll, timedTick } from '../monster-blow.ts';
 import { attack, attackNative } from '../attack.ts';
@@ -360,6 +361,10 @@ function timNative(k: number, s: LolState, e: EmcState, ask: { tim: Held['tim'] 
     return p && p.x >= e.sarg(0) && p.x <= e.sarg(2) && p.y >= e.sarg(1) && p.y <= e.sarg(3) ? 1 : 0;
   }
   // 25 (2d5f:1135) opens an animation (name, slot, x, y, ?, flags); 27 frees it (the picture stays, as above)
+  if (k === 25 && e.arg(1) < SLOT_COUNT) {               // `5eb5:0998`: the slot is stopped, no run has ended
+    const at = SLOTS + SLOT_SIZE * e.arg(1);
+    s.g.w8(at + 0xc, 0); s.g.w8(at + 0x14, 0xff); s.g.w8(at + 0xe, e.arg(4));
+  }
   if (k === 25) { openPicture(s.tim, timPorts(s), e.arg(1), `${scriptText(s, e.arg(0)).toUpperCase()}.WSA`, e.sarg(2), e.sarg(3), e.arg(5)); return 1; }
   if (k === 27) return 1;
   // 98 (2d5f:179b) draws the button that says how to leave
@@ -394,9 +399,14 @@ function runFunction(s: LolState, e: EmcState, what: string, ini = false): void 
         }
         // a sound (ITEM.INF's swing and miss), by its number
         if (k === 87) { s.events.push({ type: 'sound', id: state.arg(0) }); return 1; }
-        // picture and timing only, nothing read back: 2 redraws the view, 6 waits, 95 runs the screen's upkeep,
-        // 138 and 139 show pictures, 178 sets the speed of one
-        if (k === 2 || k === 6 || k === 95 || k === 138 || k === 139 || k === 178) return 1;
+        // picture and timing only, nothing read back: 2 redraws the view, 6 waits, 138 and 139 show pictures, 178 sets
+        // the speed of one
+        if (k === 2 || k === 6 || k === 138 || k === 139 || k === 178) return 1;
+        // the frame runs of the animation slots are rules: 36 starts one, 42 stops it, 95 (the screen's upkeep) steps
+        // them, and a script waits for function 163 to name the run that ended
+        if (k === 36) { if (state.arg(0) < SLOT_COUNT) startSlot(s.g, state.arg(0), state.arg(1)); return 1; }
+        if (k === 42) { if (state.arg(0) < SLOT_COUNT) stopSlot(s.g, state.arg(0)); return 1; }
+        if (k === 95) { slotUpkeep(s.g, id => s.events.push({ type: 'sound', id }), true); return 1; }
         if (k === 74) { const kind = state.arg(0); s.events.push({ type: 'sound', id: swingSound(s.g, kind, s.world.kinds?.[kind]?.[9] ?? 0) }); return 1; }
         const strike = attackNative(s.g, k, state, fighting(s));
         if (strike !== null) return strike;
@@ -633,7 +643,7 @@ const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const PAGE_X = 112;
 
 const SAVED: [number, number][] = [[L.blocks, 0x2800], [0x804c, 0x100], [L.party, 0x20], [L.doors, 12], [L.seed, 4], [0x8048, 2],
-  [GLOBALS, 32], [0x81d8, 0x30], [0x20d7, 2], [0x4ee0, 4 * 0xb5],
+  [GLOBALS, 32], [0x81d8, 0x30], [0x20d7, 2], [SLOTS, SLOT_COUNT * SLOT_SIZE],
   // the wall tables, and the decorations' slots, pictures and counts (a level script may load more)
   [0x531e, 0xf0], [0x5412, 0x640 + 0x48 * 64], [0x4b46, 4], [0x9bc, 6],
   // the cast under way and whose list is open (the list of spells and the line chosen lie in the parts above)
@@ -1040,6 +1050,8 @@ function runTimers(s: LolState): void {
   for (let t = 0; t < TIM_TICKS; t++) {
     s.clock++;
     setClock(s);
+    g.w16(SLOT_CLOCK, s.clock & 0xffff); g.w16(SLOT_CLOCK + 2, s.clock >>> 16);
+    slotUpkeep(g, id => s.events.push({ type: 'sound', id }));
     for (let i = 0; i < 2 && !partyLost(g); i++) {
       if (s.due[i]! >= s.clock) continue;
       monsterTimer(g, i, far, blows());
@@ -1076,7 +1088,7 @@ function loadMonsterShapes(s: LolState, file: string, slot: number, anim: number
 }
 
 /** script functions 12, 15 to 18 and 73; null for any other */
-const SHOW_ONLY = new Set([26, 36, 37, 38, 42, 106, 142, 143, 152, 159, 164, 177, 181, 182, 185, 188]);
+const SHOW_ONLY = new Set([26, 37, 38, 106, 142, 143, 152, 159, 164, 177, 181, 182, 185, 188]);
 
 function itemNative(k: number, s: LolState, e: EmcState): number | null {
   if (k === 114) return launchNative(s.g, Array.from({ length: 9 }, (_, i) => e.arg(i)), fighting(s));
@@ -1146,7 +1158,7 @@ function itemNative(k: number, s: LolState, e: EmcState): number | null {
   // the script asks for a piece of music by its number (100; 99 loads it, which the remake has no need of)
   if (k === 100) { s.events.push({ type: 'music', track: e.arg(0) }); return 1; }
   if (k === 99) { s.events.push({ type: 'load-music', track: e.arg(0) }); return 1; }
-  // pictures the remake does not show: portraits (26, 36, 42), screen pages (37, 38, 159, 185), a scene's buttons
+  // pictures the remake does not show: portraits (26), screen pages (37, 38, 159, 185), a scene's buttons
   // (142, 143), a burst of particles (152), a picture over the view (164), pictures and animations that wait
   // (177, 182), a shake (181); a spoken sum (188) and stopping speech (106). Read from the code: none of them answers
   // or writes anything a script reads

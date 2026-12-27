@@ -271,6 +271,61 @@ What is left to a game that can be finished:
 4. **Pictures not shown** (row 4 above) and the program's shop and lost-party screens: about 2 rounds, not needed to
    finish.
 
+## Round 30: what the scripts need and give, walked (2026-12-27)
+
+`tools/landsoflore/remake/questgraph.ts` walks every level function (`.INF` and `.INI`, per event bit) symbolically
+and writes, per square, which effects it can have and which tests stand before them (code grade; output only in
+`build/lol-remake/`). Item scripts and timed scripts are not walked, expressions and path length are capped (16
+walks of 2,212 were cut short), and a level change asked for by any of these paths had a fixed argument.
+
+`tools/landsoflore/remake/links.ts` then plays one game from a new game with a player's commands and counts a
+*link* (level, function, effect) as working when the engine was seen to make that call. Debug aids, all counted:
+health refilled, monsters removed through their own death path (only after a first pass with them alive), the party
+placed beside a square, and the level key where no known link leads to an unwalked level. So a working link says
+that the script reaches that effect in the port; it does not say a player can get there.
+
+Result: 29 levels, 2,681 links (money and wall effects with an open argument left out). After about 40 minutes of
+one carried-on game (the first 10 before the fix below), 29 levels entered, 59 level changes made by a link:
+**1,168 work, 1,513 are open**; the last visits added almost nothing.
+
+| Effect | Working |
+|---|---|
+| flag set | 524 of 953 |
+| wall changed | 409 of 881 |
+| level change | 122 of 193 |
+| door | 69 of 117 |
+| thing given | 28 of 320 |
+| thing put down | 7 of 186 |
+| global word | 9 of 22 |
+| member joins | 0 of 7 |
+| spell, ending | 0 of 1 each |
+
+| Open, as the walker sorts it | Links |
+|---|---|
+| the function was never seen to make any such call | 661 |
+| it ran; another way through it was taken | 401 |
+| start-up or death function, not set off | 264 |
+| it ran; a flag or thing it tests was not as this way needs (checked at the end of the game only) | 122 |
+| level not walked (dropped from the list of walked levels when time ran out) | 65 |
+
+These groups are the walker's view and are not causes: **which open links are engine faults is not sorted**. What is
+known: nearly all open gifts hang on clicks at the wall ahead with several outcomes (shops or chests by spot or money
+is a guess), the walker gives no money, casts no chosen spell, and does not go back to a level to use a flag set
+later. No script was found waiting forever and no error was logged in the last three runs.
+
+One engine fault came out of it and is fixed: functions 36, 42 and 95 (the animation slots' frame runs) were stepped
+over, so a script waiting for a run to end never did (rules § 4.23; 900 made-up cases equal the program). Monster
+attack codes 3 and 4 now have an engine test (`__tests__/engine-attacks.test.ts`).
+
+### The closing program
+
+`FINALE.EXE` is a separate program of 132,328 bytes (8,704 header, 1,869 relocations, no overlays) with a debug
+symbol file of its own (`FINALE.TDS`), and three archives: shapes (`FINALE.PAK`, 28), animations and pictures
+(`FINALE1.PAK`, 11 `.WSA`, 12 `.CPS`), and voices, 5 timed scripts, a font, a palette and music (`FINALE2.PAK`).
+There are German and French variants. The formats are ones the port already reads; the timed scripts use six
+commands the game's do not (9, 10, 12, 14, 26, 27), and the program's own flow and painting are unread. Sized at 3
+to 4 rounds (hyp).
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size

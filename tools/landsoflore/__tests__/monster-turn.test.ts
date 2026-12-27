@@ -2,7 +2,7 @@
  * The monsters' turn against the program (`rules_oracle/turns.py`): whole timer runs, one after another on the same
  * memory, on made-up blocks, walls, kinds and monsters. The program's constant tables come from the user's executable.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -19,6 +19,9 @@ import { deleteItem } from '../inventory';
 import { flyingTimer, landThrown, launchNative, monsterShot, moveContents, throwHand, type FlyHost } from '../flying';
 import { breakIce, thaw } from '../spells';
 import { closeList, itemFunction, learnSpell, magicButton, pickMember, pickNone, spellTable, strengthButton, type MagicHost } from '../magic';
+
+// these tests hold the thread for over a minute together: a pause after each lets the runner's messages through
+afterEach(() => new Promise<void>(done => { setImmediate(done); }));
 
 type Out = [string, ...number[]];
 type Poke = [string, number, string];

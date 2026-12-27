@@ -170,7 +170,7 @@ not compared). The numbers of a line spoken by function 122 follow its string nu
 (**code**). One purchase has been made by mouse from a prepared state (the shop screen declared open); no way to
 that screen by walking has been found, and only two level functions both test and take money. No general sale was
 found in the scripts (one function takes the held thing and moves money; not tried). Portraits and page
-effects of a shop (26, 36, 42, 142, 143, 188) are not shown (**code**; the others named here before are ported, § 4.22). Leaving a shop
+effects of a shop (26, 142, 143, 188) are not shown (**code**; the others named here before are ported, § 4.22). Leaving a shop
 by walking: § 4.14.
 
 ### 4.4 The play screen (2026-12-27)
@@ -455,7 +455,8 @@ in every case found but the last:
   were missing (**harness**, `play.py`, on made-up state; 91 and 127 by the calls they make). 72 sets timer records
   5 to 7 (DS:2298, 19 bytes each), which run function 0x401 to 0x403 of the level's script when due (the records:
   harness; the engine's scheduler for them: **code**, not exercised by a test). Whether the program switches them
-  off when a level is left is not read. 2, 6, 95, 138, 139 and 178 only draw or wait: stand-ins.
+  off when a level is left is not read. 2, 6, 138, 139 and 178 only draw or wait: stand-ins (95 also steps
+  the animation slots, § 4.23).
 - The user's own `ITEM.INF`: the four functions that hear a blow and call only ported natives run in the fights of
   `turns.py items` as in the program (**harness**, 5,213 runs, 103,110 script instructions, 100 made-up worlds;
   output holds the script and stays in `build/`; changed monster records differ in 11 worlds). Function 3 (no
@@ -811,10 +812,10 @@ running counter is present and hurts the member of another.
   **code 4** (`2da0:002a`, levels 19 and 21) hurts each member it reaches by the level's number plus 10.
 - **Timed scripts:** the user's 139 use commands 1, 2, 3, 6, 7, 20, 21, 23, 24, 25 and 29, all ported. Of the actions
   of command 25, 5 (a colour fade: only DS:20d5 is kept), 8, 9, 15 and 16 only show something, 2 does nothing (**code**).
-- **Stepped over** (nothing a script reads is answered or written, **code**): 2, 6, 26, 27, 31, 32, 36 to 38, 42, 89,
-  93, 95, 106 (the remake stops its speech), 138, 139, 142, 143, 152, 159, 164, 177, 178, 181, 182, 185, 188; 10, 22,
+- **Stepped over** (nothing a script reads is answered or written, **code**): 2, 6, 26, 27, 31, 32, 37, 38, 89,
+  93, 106 (the remake stops its speech), 138, 139, 142, 143, 152, 159, 164, 177, 178, 181, 182, 185, 188; 10, 22,
   86 and 148 load files the export has taken out. Not shown in consequence: fades, the shake, a burst of particles, a
-  picture laid over the view (164), full pictures (138, 139, 182), portraits and two animations. 152 draws from the
+  picture laid over the view (164), full pictures (138, 139, 182) and the frames of animations. 152 draws from the
   die in the program and not here. 129 answers at once (ours), 187 that no line is playing (ours).
 
 **Run over every level** (remake only, `build/lol-remake/r29/wander.ts`): each level loaded through its set-up
@@ -824,6 +825,25 @@ the same bytes and the same next step (10 per level and run). The longest wait w
 commands that ends. This finds faults of ours that stop the engine, not wrong behaviour. The 15 level changes written
 with constant arguments arrive at their square (`links.ts`); 55 more call sites of function 60 take variables and
 were not asked for.
+
+### 4.23 Animation slots' frame runs (2026-12-27, round 30; `tools/landsoflore/slots.ts`)
+
+**Correction.** Functions 36 and 42 were read as portrait animations and stepped over, and 95 as drawing only. They are
+rules: a script sets a slot's entries (function 35), starts one (36) and then loops over 95 until 163 names the entry
+that ran out. With the three stepped over the loop never ended in the remake and the script was cut off with an error.
+
+The six records of 0xb5 bytes from DS:4ee0 hold the run: +8 the tick of the next frame, +0xc running, +0xd asked to
+stop, +0xe ticks a frame, +0xf the entry, +0x10 the frame, +0x11 the times run, +0x14 the entry that ran out last
+(0xff: none), +0x15 sixteen entries of eight words (first frame, last frame, times again, next entry or 0xffff, ticks
+before it, whether a stop still lets it go on, sound or 0xffff, the sound's frame). Start `130a:0c28`, stop
+`130a:0cf6`, step `130a:012a`, upkeep `130a:028a` (run by 95; it does nothing while DS:7fd6 bit 8 is set).
+
+- Start, stop and the upkeep on made-up slots: 900 cases equal, 0 without verdict (**harness**; drawing stood in;
+  `rules_oracle/slots.py`, `__tests__/slots.test.ts`, whose control moves every frame on by one).
+- Opening an animation (function 25, `5eb5:0998`) stops the slot, sets +0x14 to 0xff and +0xe from the fifth argument
+  (**code**).
+- The engine steps a run on its ticks and once on every call of 95, so that a script's own wait ends (ours: in the
+  program the clock moves while the script loops). Function 178 (speed) is still a stand-in.
 
 ## 5. Clocks
 
@@ -885,7 +905,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 18 | `0fbe:04a8` | 199 | 60 | a property of an item | harness, ported |
 | 17 | `0fbe:03fc` | 228 | 0 | make an item and put it into the level | harness, ported |
 | 83 | `0fbe:1a1d` | 211 | 0 | the item in hand | harness, ported |
-| 26 | `0fbe:08cb` | 209 | 0 | run a portrait animation | code, stepped over (picture or sound only) |
+| 26 | `0fbe:08cb` | 209 | 0 | play an animation slot's frames from one to another; the program waits for it | code, stepped over (drawing only) |
 | 73 | `0fbe:181b` | 204 | 3 | make an item and put it in the empty hand | harness, ported |
 | 55 | `0fbe:1126` | 200 | 3 | copy a rectangle of the screen | code |
 | 148 | `2d2c:00b6` | 199 | 4 | load a named file (067a:084d) | hyp |
@@ -894,7 +914,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 35 | `0fbe:0b0f` | 173 | 0 | set the eight words of one of a character's entries (16 bytes each, from +0x15) | harness, ported |
 | 111 | `0fbe:1fa0` | 131 | 8 | print a message | code |
 | 99 | `0fbe:1df1` | 134 | 0 | sound or music call | hyp |
-| 36 | `0fbe:0c11` | 133 | 0 | start a portrait animation | code, stepped over (picture or sound only) |
+| 36 | `0fbe:0c11` | 133 | 0 | start the frame run of a slot's entry (§ 4.23; not a portrait) | harness, ported |
 | 27 | `2d5f:00de` | 121 | 0 | free a loaded animation | code |
 | 100 | `0fbe:1e0e` | 121 | 0 | sound or music call | hyp |
 | 49 | `0fbe:0f94` | 111 | 0 | open or shut the door of a block | harness, ported |
@@ -914,7 +934,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 47 | `0fbe:0dd3` | 69 | 6 | read one of the game's variables by number | harness, ported |
 | 106 | `0fbe:1f39` | 73 | 0 | stop speech and the speaker's window | code, ported (the sound stops) |
 | 60 | `2d2c:00ca` | 71 | 0 | change level: the new level, the square and the direction | harness, ported |
-| 42 | `0fbe:0d17` | 69 | 0 | end a portrait animation | code, stepped over (picture or sound only) |
+| 42 | `0fbe:0d17` | 69 | 0 | stop a slot's frame run | harness, ported |
 | 58 | `0fbe:11db` | 64 | 3 | the colours fade in (DS:20d5 = 0) | harness, ported (not shown) |
 | 103 | `0fbe:1e6c` | 67 | 0 | the member who manages a skill, against a die, or -1 | harness, ported |
 | 65 | `0fbe:155a` | 55 | 11 | - | harness, ported |
@@ -928,7 +948,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 85 | `0fbe:1a27` | 49 | 0 | give a monster a thing to carry | harness, ported |
 | 91 | `0fbe:1b20` | 47 | 0 | do something to a monster (state, hit points, place, facing, flags) | harness, ported |
 | 147 | `2d5f:00c0` | 45 | 0 | a shop's screen ends | code, ported |
-| 95 | `0fbe:1cea` | 40 | 2 | the screen's upkeep | code, stepped over (picture or sound only) |
+| 95 | `0fbe:1cea` | 40 | 2 | the screen's upkeep: among other things it steps the slots' frame runs (§ 4.23) | slots: harness, ported; the rest code |
 | 139 | `2d5f:0098` | 42 | 0 | show a picture | code, stepped over (picture or sound only) |
 | 70 | `0fbe:1784` | 40 | 1 | money received or paid | harness, ported |
 | 89 | `0fbe:1ad1` | 41 | 0 | let go of a picture buffer | code, stepped over (picture or sound only) |
@@ -986,7 +1006,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 59 | `0fbe:122c` | 6 | 4 | the play screen comes back after a full picture | code, ported |
 | 134 | `0fbe:28b5` | 10 | 0 | set DS:4be0 (the timed script a click runs) | harness, ported |
 | 152 | `0fbe:2aff` | 10 | 0 | a burst of particles (draws from the die) | code, stepped over (picture or sound only) |
-| 163 | `0fbe:2e01` | 9 | 0 | read a byte of an animation's slot and clear it | harness, ported |
+| 163 | `0fbe:2e01` | 9 | 0 | which entry of a slot ran out last (taken once): a script may wait for it in a loop | harness, ported |
 | 178 | `2d5f:00ed` | 9 | 0 | set a picture's speed | stand-in (code) |
 | 109 | `0fbe:20c5` | 0 | 8 | - | harness, ported |
 | 123 | `0fbe:254c` | 8 | 0 | is the first monster with a tag no longer waiting | harness, ported |

@@ -86,4 +86,21 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine: 
     expect(engine.view(s).wallSet).toBe(other);
     expect((engine.restore(world, engine.save(s)) as LolState).wallSet).toBe(other);
   });
+
+  it('a script that waits in a loop for an animation run gets to its end, and not without the upkeep', async () => {
+    for (const upkeep of [true, false]) {
+      const { engine, s } = await setup();
+      s.held = null; s.talk.pages = []; s.g.fs[0x44] = 0; s.g.w16(0x7fd6, 0);
+      // slot 0, entry 0: frames 0 to 3 once, no next entry, no sound; then `while (163(0) === -1) 95()`
+      const head = [...call(35, 0, 0, 0, 3, 0, -1, 0, 1, -1, 0), ...call(36, 0, 0)];
+      // the function starts at word 0, its mask: the first instruction is word 1
+      const loop = 1 + head.length, test = [...call(163, 0), 0x4200, 0x43ff, 0x5102];
+      const body = upkeep ? call(95) : call(2);
+      const end = loop + test.length + 2 + body.length + 1;
+      s.script = made({ [s.g.u16(0x7fd0)]: [0x4000, [...head, ...test, 0x2f00, end, ...body, 0x8000 | loop, ...call(7, 902, 1)]] });
+      const events = engine.step(s, [{ kind: 'turn', dir: 'left' }]) as { type: string }[];
+      expect(flag(s, 902)).toBe(upkeep ? 1 : 0);
+      expect(events.some(e => e.type === 'error')).toBe(!upkeep);
+    }
+  });
 });
