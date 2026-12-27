@@ -12,6 +12,7 @@ import { decodeKyraBitmap } from '../kyra-bitmap.ts';
 import { decodeIniWallSet } from '../decode-ini.ts';
 import { decodeVcn } from '../decode-vcn.ts';
 import { decodeShp } from './shp.ts';
+import { exportFinale } from './extract-finale.ts';
 import type { DecoJson, LevelJson } from './level-data.ts';
 
 const iso = resolve(process.argv[2] ?? 'data/landsoflore/dosvga', 'GAME.DAT');
@@ -114,3 +115,4 @@ writeFileSync(join(out, 'frame.json'), JSON.stringify({
 }));
 writeFileSync(join(out, 'levels.json'), JSON.stringify({ levels: levels.filter(l => done.has(l.wallSet)) }));
 console.log(`${levels.filter(l => done.has(l.wallSet)).length} levels, ${done.size} wall sets -> ${out}`);
+exportFinale(iso, CACHE_DIR, out);

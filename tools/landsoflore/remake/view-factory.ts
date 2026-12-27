@@ -4,6 +4,7 @@
  * shade tables (`../blit.ts`). The program's frame and panels are not drawn yet.
  */
 import { loadSounds, type LolMixer } from './sound';
+import { FinalePlayer, type FinaleJson } from './finale-view';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { blitTiles, drawItemShape, drawShape, SCREEN_H, SCREEN_W, shadeTables, type BlitShape, type Window } from '../blit';
 import { padAt } from '../frame';
@@ -415,20 +416,48 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
     stream = ctx.audio!.stream(m, { tag: 'lol sound', leadMs: 60, chunk: 1024 });
     (globalThis as { __lolSound?: LolMixer }).__lolSound = m;         // the browser check looks here
   });
+  // the closing program takes the whole picture and every key until it is left; it does not touch the game's state.
+  // Afterwards the game is shown again (the program would have ended here; the remake has no start screen to go to)
+  let film: FinalePlayer | null = null, filming = false, filmed = false;
+  const filmImage = pc.createImageData(320, 200);
+  const startFinale = (e: Extract<LolEvent, { type: 'finale' }>) => {
+    if (filming || filmed) return;                // the program ends at the first such call
+    filming = filmed = true;
+    mixer?.music(0); mixer?.hush();
+    void get<FinaleJson>('finale.json').then(j => { if (!gone) film = new FinalePlayer(j, e); },
+      err => { filming = false; ctx.setStatus(String(err)); });
+  };
+  const filmFrame = (dtMs: number) => {
+    if (!film) return;
+    film.step(dtMs);
+    if (film.done) { film = null; filming = false; ctx.setStatus('The game is finished. New game starts again.'); return; }
+    film.paint(filmImage.data);
+    pc.putImageData(filmImage, 0, 0);
+    const k = ctx.canvas.width / 320;
+    c.imageSmoothingEnabled = false;
+    c.drawImage(panel, 0, 0, 320 * k, 200 * k);
+  };
   return {
     render(view, frameInfo) {
       for (const e of (frameInfo?.events ?? []) as LolEvent[]) {
-        if (e.type === 'sound' || e.type === 'music' || e.type === 'load-music' || e.type === 'speech' || e.type === 'hush') mixer?.event(e);
+        if (e.type === 'sound' || e.type === 'music' || e.type === 'load-music' || e.type === 'speech' || e.type === 'hush') { if (!filming) mixer?.event(e); }
+        if (e.type === 'finale') startFinale(e);
       }
-      draw(view);
+      if (filming) filmFrame(frameInfo?.dtMs ?? 0);
+      else draw(view);
     },
     pointer(e) {
+      if (filming) { if (e.type === 'down') film?.key(13); return; }
       const k = ctx.canvas.width / 320, x = Math.floor(e.x / k), y = Math.floor(e.y / k);
       mouse.x = x; mouse.y = y;
       if (e.type === 'down' && (reading || choosing || padAt(pad, x, y) || y >= 143 || paged || (out && x >= out.x && x < out.x + out.w && y >= out.y && y < out.y + out.h) || (x >= AT.x && y >= AT.y && x < AT.x + W && y < AT.y + H))) ctx.command({ kind: 'click', at: { x, y }, ...(e.button === 'right' ? { alt: true } : {}) });
     },
     // the remake's own switch: recorded lines on or off (kept in the shell's store for this title)
     key(e) {
+      if (filming) {
+        if (e.type === 'down' && !e.repeat) film?.key(e.code === 'Escape' ? 0x1b : 13);
+        return true;
+      }
       if (e.type !== 'down' || e.code !== 'KeyV' || e.ctrl || e.meta || e.alt) return false;
       if (e.repeat) return true;
       const on = ctx.store?.get('voices') === 'off';

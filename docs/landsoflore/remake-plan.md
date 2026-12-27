@@ -493,6 +493,16 @@ read by nothing in the port). Both are kept now (`__tests__/engine-looks.test.ts
 **Guard.** The recorded stretch of `__tests__/play.test.ts` is now this game (16 goals; the view is drawn before each
 click at a place). With round 32's two faults put back one at a time it fails on both. About 16 seconds.
 
+## Round 36: the closing program (2026-12-27)
+
+`FINALE.EXE` is mapped, its driver is ported as a list of requests and compared with the program (60 made-up cases and 4
+settings on the user's files, all equal), and the shell draws it after the ending call, silently
+(`dosvga/game-rules.md` § 4.25). `npm run lol:extract` must be rerun.
+
+Left, in order: its sound (score, effects, speech lines; which player its `.ADL` needs is not looked at); the cross fade,
+palette steps and fades as the program has them (the routines it shares with `MAIN.EXE` should get their vectors run on
+it first); a look at it beside the running program; a way back to a start screen.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size

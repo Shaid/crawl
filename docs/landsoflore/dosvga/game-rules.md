@@ -858,6 +858,46 @@ does nothing; 147 clears the bits it set and no others.
 > party back. "Moving while a scene is up" above holds for the byte alone (functions 154 and 155), not for these two.
 > Engine test with a control: `__tests__/engine-scene.test.ts`.
 
+### 4.25 The closing program (2026-12-27, round 36; `tools/landsoflore/finale.ts`, `remake/finale-view.ts`)
+
+`FINALE.EXE` is a plain large-model program (not packed, no overlays), with three archives of its own. Its `.TDS` symbol
+file is from another build: names match, offsets drift. Offsets below are in its load image.
+
+**What the game gives it** (code). Script function 105 (`MAIN.EXE` `0fbe:3282`) waits for speech and runs it with four
+arguments: the leading champion (from the first member's flags word, fs:363b), a fixed word, the difficulty setting
+(`(ds:7fda & 0x30) >> 4`) and a path. Nothing comes back: the game's process is replaced. The engine emits this as the
+event `finale`.
+
+**Flow** (`4a9f`; harness). Set-up (font, a data file, buffers), then a loop: (1) a timed script (`.TIM`) until its
+first function ends, which no key skips; (2) a scrolling text with a figure beside it, left by any key, then a wait of
+120 ticks or a key; (3) the champion's picture, with one more line at difficulty 2, then a wait for a key. Esc there
+leaves; any other key starts the loop again.
+
+**The timed scripts** are run by this program's own engine (`80ef`, 31 commands at DS:e80, 15 functions of its own at
+DS:efc), not `MAIN.EXE`'s. Two results that reading alone had wrong: the score-fading function (`5504`) tests its
+argument and jumps to the next instruction, so it always fades; opening an animation whose file is missing leaves the
+slot's handle as it was. Its first frame is drawn at opening only with flag 4.
+
+**Routines shared with `MAIN.EXE`** (code; equal by masked machine-code search): the animation open / frame / close,
+palette fade and bump, data loading, shape drawing, text printing and width, string unpacking, page copy. Their vectors
+were **not** run on this program.
+
+**Comparison** (`rules_oracle/finale.py`, `__tests__/finale.test.ts`). The program's own code from `4a9f` under Unicorn
+with every library call recorded as a request. 60 made-up cases (names, tables, script, text invented): 60 equal as
+request lists, 252,864 requests (a case that runs past 6,000 requests is compared that far; one seed gave no verdict, the
+harness's heap ran out). On the user's files: 4 champion / difficulty / sound settings, about 290,000 requests each,
+equal by digest. Controls: a wrong champion differs in 51 of 60, the subtitle switch in 52, an extra clock step in 60,
+and a changed expected argument fails at that request. Not compared: what the stubbed calls do (pixels, palettes,
+sound), real clock rate, the answers (widths, sizes, palette-step rate) which the harness chooses.
+
+**In the remake** (code and our own reading). `lol:extract` copies the program's files, window table and text colours
+to the gitignored `finale.json`. The shell plays the requests over the whole picture; Esc leaves at any time (the
+remake's own), other keys and clicks act as the program's keys, and the game is shown again afterwards (the program
+would have ended; there is no title screen to return to, and the engine's game goes on behind). Ours: page pairs, fade
+and palette-bump steps, colour 0 of an animation as see-through, scaling; the cross fade is not done; **no sound, music
+or speech**, so it runs as with digital sound off (subtitles printed). Looked at from node frames; in the browser only
+the first scene and leaving, from a view built by hand, not by finishing a game. Not compared with the running program.
+
 ## 5. Clocks
 
 The sound library calls 2318:0002 at 60 Hz (2db6:0000, code); it counts 16 words at DS:384c. The program's timers are

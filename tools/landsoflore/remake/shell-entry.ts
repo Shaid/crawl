@@ -22,7 +22,7 @@ export const LOL_KEYMAP: Record<string, { cmd: LolCmd; repeat: boolean }> = {
 };
 
 export const describeEvent = (e: LolEvent): string | null =>
-  e.type === 'sound' || e.type === 'music' || e.type === 'load-music' || e.type === 'speech' || e.type === 'hush' ? null : e.type === 'blocked' ? 'You can\'t go that way.' : e.type === 'note' ? e.text : `error: ${e.text}`;
+  e.type === 'sound' || e.type === 'music' || e.type === 'load-music' || e.type === 'speech' || e.type === 'hush' ? null : e.type === 'blocked' ? 'You can\'t go that way.' : e.type === 'finale' ? 'The game is finished.' : e.type === 'note' ? e.text : `error: ${e.text}`;
 
 export const lolEntry: EngineEntry = {
   id: 'lol',

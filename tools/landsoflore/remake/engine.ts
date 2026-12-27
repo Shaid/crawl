@@ -68,7 +68,9 @@ export type LolCmd =
 /** `sound`: an effect by its number, with the loudness of one heard from a square (0 to 240; none: full). `music` plays
  *  a number from 250 on (0 stops), `load-music` only loads its file (the FM effects are played from it). `speech`: a
  *  recorded line by level, string number and speaker's letter; `hush`: the reader has read on (the remake's rule) */
-export type LolEvent = { type: 'blocked' } | { type: 'sound'; id: number; volume?: number } | { type: 'music'; track: number } | { type: 'load-music'; track: number } | { type: 'speech'; level: number; id: number; ch: number } | { type: 'hush' } | { type: 'note'; text: string } | { type: 'error'; text: string };
+export type LolEvent = { type: 'blocked' } | { type: 'sound'; id: number; volume?: number } | { type: 'music'; track: number } | { type: 'load-music'; track: number } | { type: 'speech'; level: number; id: number; ch: number } | { type: 'hush' } | { type: 'note'; text: string } | { type: 'error'; text: string }
+  /** the game is finished: the closing program starts, with what the game passes it */
+  | { type: 'finale'; champion: number; difficulty: number };
 
 export interface LolView {
   level: number; wallSet: string; block: number; x: number; y: number; facing: number;
@@ -218,7 +220,12 @@ function scriptHost(s: LolState): ScriptHost {
     kindByte: (kind, at) => s.world.kinds?.[kind]?.[at] ?? 0,
     message: (id, args) => { const m = named(getString(s.g, s.world.text, s.level, id), args, [partyName(s)]); say(s.g, s.world.text, s.talk, m.line, m.args); },
     turn: dir => s.g.turn(dir, BUTTON),
-    finale: () => note(s, 'The game is finished here: the program starts its closing program, which the remake does not play.'),
+    // function 105 (`0fbe:3282`, code): the champion who leads, told by the first member's flags word, and the
+    // difficulty setting go to the closing program
+    finale: () => {
+      const flags = s.g.f16(0x363b), champion = flags === 0xfff7 ? 1 : flags === 0xfffb ? 3 : flags === 0xffff ? 2 : 0;
+      s.events.push({ type: 'finale', champion, difficulty: (s.g.u16(0x7fda) & 0x30) >> 4 });
+    },
   };
 }
 
