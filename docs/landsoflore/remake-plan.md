@@ -393,6 +393,39 @@ does not either, so these numbers are computed where they are used. What compute
 
 **Not done:** `FINALE.EXE`.
 
+## Round 33: why play seemed to stop, and a guard (2026-12-27)
+
+**The bot, not the engine or the assets.** Round 23's bot, run today on the engine as round 23 committed it, with
+today's exported assets, gives the round 23 run command for command (3,326 of 3,326; harness in the sense of a replay,
+not against the program). Round 32 had reported otherwise; that was wrong. The two engines part where round 31 made a
+person's screen hold the movement pad (`dosvga/game-rules.md` § 4.24): the old engine let the party walk out from under
+such a screen, and the bot relied on it. A bot that leaves by the screen's own button, and whose money aid covers every
+member of the party instead of one, walks the route again (3 of 4 seeds to its ninth goal, the fourth stopped early
+and was not examined). No engine or asset fault was found here.
+
+**The seven places where round 32's chain put the party beside a square.** With the repaired bot:
+
+| Places (levels) | Verdict |
+|---|---|
+| four, levels 3, 4 and 2 | settled: walked from a new game by commands; no placement needed |
+| one, level 6 to 7 | open: from where the chain stands, the level file's walls, the scripts that open walls and the moves inside the level give no way (read and traced, not run in the program). The square the chain was put beside belongs to a small separate part of the level |
+| two, level 7 | open: the goals are in parts of the level not connected to where the chain stands. The chain's order comes from a graph of level numbers, which does not know that a level has separate parts, so the bot's route may be at fault (hyp); neither is shown |
+
+So the next thing to build is a graph of parts of levels (squares connected on foot), with level changes, moves inside a
+level and wall changes as its edges, searched from a new game. It would say whether the way exists, or name the wall
+whose opening is missing.
+
+**Guard.** `__tests__/play.test.ts` (about 12 seconds): a part with no route (400 random commands, a save and load after
+each, the party can move at the end) and the replay of a recorded stretch from a new game (9,103 steps with saves and
+loads; the route is gitignored and that part skips without it). Each load is compared with the memory it was saved
+from, except for a named list of places that are not kept today. With round 32's two faults put back one at a time, the
+route part fails on both; the random part fails on neither.
+
+**Carried on.** The chained game again reaches its fourteenth goal and stops before the fifteenth, with fewer aids:
+health refilled, 11 monsters removed (35 before), 3 placements (7 before), no money top-up after the ninth goal. Of
+the 73 links listed for the way to the ending, 6 were matched by level changes and the flag it set, and most of those
+only after a placement.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size
