@@ -1,12 +1,12 @@
-# Might and Magic III, AGA version, round 1: test sheet
+# Might and Magic III, AGA version, round 2: test sheet
 
-This first version opens a 256-colour AGA screen and shows the **same Amiga pictures** as before. It should look
-exactly like the original. The test is whether it starts, looks right, is fast enough and fits in memory.
+This version opens a 256-colour AGA screen and shows the **DOS version's pictures** inside the Amiga program. Text,
+window borders, the title, the intro, the ending, water and a few other pictures are still the Amiga ones. The test is
+whether it starts, looks right, is fast enough and fits in memory.
 
-First short runs in Amiberry (A1200, 2 MB chip, 2026-12-27): it starts and shows the title, the town, an inn and a fight
-like the original; at least 866,136 bytes of chip memory stayed free. It redraws at about two thirds of the original's
-rate (in 4 seconds standing still 8 picture changes against 12, in a fight 12 against 17). Not tried: sound, saving and
-loading, spells, outdoors, long play, a real A1200.
+In Amiberry (A1200, 2 MB chip, 2026-12-27) it starts and shows the title, a town, an inn, a fight and the outdoors;
+saving, loading and quitting work; at least 572,176 bytes of chip memory stayed free; it redraws about as fast as the
+original. Not tried: sound by ear, most shops, dungeons, the ending, long play, a real A1200.
 
 **Quick way on this computer:** `bash scripts/mm3_aga/play.sh aga` or `bash scripts/mm3_aga/play.sh orig` opens that
 version in an Amiberry window on a fresh copy, with the settings below; sections 1 to 3 are then done for you. Close
@@ -14,9 +14,13 @@ the window to end. The memory report is printed. A game saved there stays in tha
 
 ## 1. Build the two folders
 
-In the project folder:
+In the project folder (the DOS pictures need your DOS copy, extracted once):
 
+    npm run mm3:extract
+    npm run mm3:extract:vga
     python3 scripts/mm3_aga/install.py
+
+With `--amiga` the last command keeps the Amiga pictures and needs neither extraction.
 
 It makes, from your own game files (which it does not change):
 
@@ -63,13 +67,14 @@ Run **compare-original first**, then **install**, doing the same things in both.
 1. Does it start and reach the title and the menu? Do the fades look the same?
 2. Start a new game. Walk a few steps, turn around several times.
 3. **Timing:** in one spot, turn right 20 times as fast as the game accepts it and time it with a stopwatch.
-4. Look for: wrong colours, black dots or black patches, stripes, pieces of an old picture left behind, a picture
+4. Look for: a gap or a smear along the frame under and over the view; water and floor traps (still Amiga);
+   wrong colours, black dots or black patches, stripes, pieces of an old picture left behind, a picture
    shifted sideways, a flickering or strange mouse pointer.
 5. Open and close some windows (a character, the item screen, a spell list). Does what was behind come back whole?
 6. Go into a shop or building, then walk outdoors, and get into a fight if you can.
 7. Save, load, and quit the game from its menu if you can.
 
-Small dark or odd pixels on very small, far-away figures may also occur in the original: compare before reporting.
+The original garbles some very small, far-away figures; this version mends that, so a difference there is expected.
 
 Keep one saved-game folder per version: saved games made by either should work in the other (they hold no pictures),
 but that has not been tried.

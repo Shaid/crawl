@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""AGA version, round 1: make ready-to-run folders from the user's own Amiga files.
+"""AGA version: make ready-to-run folders from the user's own Amiga files (and, for the pictures, DOS files).
 
-    python3 scripts/mm3_aga/install.py
+    python3 scripts/mm3_aga/install.py            # with the DOS version's 256-colour pictures
+    python3 scripts/mm3_aga/install.py --amiga    # the Amiga pictures, as in round 1
 
   build/mm3-aga/install/            patched program, converted archives, everything else copied
   build/mm3-aga/compare-original/   an untouched copy, to run the original in the same set-up
 Both get a start script, 'start-mm3'.  The originals in data/mm3/amiga are only read.  Files the game has written into
 those folders (saved games, mm3.cur) are left alone when this is run again.  See docs/mm3/amiga/aga-test.md."""
-import os, shutil, sys
+import argparse, os, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import convert_cc                                                  # noqa: E402
+import dos_pictures                                                # noqa: E402
 import patch_game                                                  # noqa: E402
 
 SOURCE = convert_cc.AMIGA
@@ -40,10 +42,24 @@ def copy_game(target):
         f.write(START)
 
 
+def dos_art():
+    """the DOS pictures laid into the Amiga cells and their palette (needs npm run mm3:extract and mm3:extract:vga)"""
+    repo = convert_cc.REPO
+    os.makedirs(os.path.join(BUILD, 'dos'), exist_ok=True)
+    cells = os.path.join('build', 'mm3-aga', 'dos', 'cells.json')
+    subprocess.run(['npx', 'tsx', 'tools/mm3/dos/aga_cells.ts', cells], cwd=repo, check=True)
+    p = dos_pictures.load(os.path.join(repo, cells), repo)
+    print('DOS colours: %d in use, in %d of the 224 entries; the furthest moved by %d of 255' % (p.used, p.entries, p.moved))
+    return p
+
+
 def main():
-    program, facts = patch_game.build()                            # stops here on an unknown executable
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--amiga', action='store_true', help='keep the Amiga pictures')
+    pictures = None if ap.parse_args().amiga else dos_art()
+    program, facts = patch_game.build(pictures.table if pictures else None)     # stops here on an unknown executable
     staging = os.path.join(BUILD, 'cc')
-    convert_cc.convert_all(staging)                                # reads every archive back before we go on
+    convert_cc.convert_all(staging, pictures)                      # reads every archive back before we go on
     # the program goes in last: a folder that stopped half way still holds only the original program
     copy_game(INSTALL)
     for name in convert_cc.ARCHIVES:

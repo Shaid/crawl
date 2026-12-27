@@ -6,7 +6,8 @@
 FOLDER  build/mm3-aga/install or compare-original; it is copied to OUT/game, only the copy is written to.
 SCRIPT  steps separated by commas: a number waits that many seconds, `k:TEXT` types (\\n Return, \\e Esc, \\t Tab,
         \\u \\d \\l \\r the arrows), `m:DX:DY` moves the mouse, `c` clicks, `h:KEY:SECONDS` holds a key and
-        counts how often the picture changes, `w::SECONDS` only watches, `s:NAME` takes a screenshot.
+        counts how often the picture changes, `w::SECONDS` only watches, `s:NAME` takes a screenshot,
+        `p:NAME` prints the totals of a profiling copy (timing.py) and keeps them in NAME.json.
 --window opens it for a person to play instead, until the window is closed.
 
 Only what the user approved to be run: short runs. The emulator gets its own home folder and socket and is stopped by
@@ -106,6 +107,24 @@ class Machine:
             time.sleep(0.05)
         raise RuntimeError('no screenshot')
 
+    def read32(self, address):
+        return int(self.ask('READ_MEM', '0x%x' % address, 4).split('\t')[1], 0)
+
+    def profile(self, name):
+        import json
+        import timing as P
+        block = self.read32(P.POINTER)
+        if self.read32(block) != P.MAGIC:
+            raise RuntimeError('no profiling block (not a profiling copy, or no picture shown yet)')
+        self.ask('WRITE_MEM', '0x%x' % (block + 4), 4, 1)          # hold the snapshot still while it is read
+        now = self.read32(block + 8)
+        v = [self.read32(block + 12 + 4 * i) for i in range(P.SLOTS)]
+        self.ask('WRITE_MEM', '0x%x' % (block + 4), 4, 0)
+        got = {'time': now, 'wall': time.monotonic() - self.began,
+               **{r[0]: [v[2 * i], v[2 * i + 1]] for i, r in enumerate(P.ROUTINES)}}
+        (self.out / (name + '.json')).write_text(json.dumps(got))
+        return got
+
     def stop(self):
         if self.p.poll() is None and self.sock.exists():
             try:
@@ -159,6 +178,8 @@ def main():
                 m.ask('SEND_MOUSE', *rest.split(':'), 0)
             elif kind == 'c':
                 m.ask('SEND_MOUSE', 0, 0, 1); time.sleep(0.12); m.ask('SEND_MOUSE', 0, 0, 0)
+            elif kind == 'p':
+                print(rest, m.profile(rest), flush=True)
             elif kind == 's':
                 m.shot(rest)
                 print('%6.1f s  %s' % (time.monotonic() - m.began, rest), flush=True)

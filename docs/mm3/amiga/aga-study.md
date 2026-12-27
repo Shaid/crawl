@@ -3,7 +3,7 @@
 The idea: patch the user's own Amiga program so that it opens a 256-colour AGA screen and shows the DOS version's
 pictures. Target: a stock A1200 (68EC020, 2 MB chip, no fast memory); 68020 code allowed; other machines are refused.
 Nothing here has been run on an Amiga or in an emulator of one.
-Round 1 is built (section "Round 1" below; test sheet `aga-test.md`).
+Rounds 1 and 2 are built (sections "Round 1" and "Round 2" below; test sheet `aga-test.md`).
 
 Grades: **harness** = checked under Unicorn, **code** = read in the listings, **hyp** = estimate or assumption.
 `R+x` = offset in the first code hunk, `OVn+x` = offset in overlay n, `DATA+x` = offset in the data hunk.
@@ -131,8 +131,8 @@ either design. Recommendation: planar blitter; reconsider only if fast memory be
   sheet with the **Amiga's** frame numbering, taking DOS frames through a frame map and placing them where the Amiga
   pixels would lie (the rule of `tools/mm3/dos/compose.ts`). See `../dosvga/remake-art.md` when it exists.
 - Palette split: entries 0-31 stay the Amiga game palette (text, fills, pointer, anything not converted), 32-255 take
-  the DOS colours. The DOS pictures use 254 distinct colours; folding them into 224 moves a colour by at most 3 steps
-  of 63.
+  the DOS colours. The DOS pictures use 254 distinct colours. (Built in round 2: they take entries 32-255, and
+  folding moves a colour component by at most 28 of 255, not the "3 steps of 63" first estimated here.)
 
 ## 6. How the code is changed
 
@@ -183,9 +183,10 @@ to the first hunk (about 5 KB, 8 relocations) and the 8 overlay offsets in the o
 tile sheet `scroll.dat` gets 48 zero bytes before each mask; the 11 screens grow to 64,000 bytes. 437 sheets, 11
 screens and the tile sheet converted, 89 entries kept byte for byte, recompressed with our own LZ77 writer.
 
-**The program's 3/4 shrinker spills** (harness): for a cell 16 pixels wide or less it puts bits of one plane into
-the next, in the original too. On 8 planes the spill of the fifth plane lands in the sixth instead of being lost,
-hence colours 32-63 = 0-31. With 256-colour art a spill would give wrong colours: round 2 has to mend the shrinker.
+**The program's 3/4 shrinker** (harness): for a cell 16 pixels wide or less it never clears the high byte of its
+table index, so from the second row on it reads past the table and garbles the cell, on the original's 5 planes too.
+Round 1 described this as bits spilling from one plane into the next, which was wrong. Round 1 gave colours 32-63 the
+values of 0-31 to hide it; round 2 replaced the routine.
 
 | Checked (all under Unicorn, `verify_game.py`) | Result |
 |---|---|
@@ -209,10 +210,90 @@ it and no pointer to it was found; whether anything reaches it is not establishe
 program misbehaves late or refuses to go on where the original does not, that is to be reported, not worked around.
 The copy-protection overlay was not read or changed.
 
-**In the way of the DOS pictures (round 2):** (1) a converter from the DOS files into the Amiga sheet forms, using
-the frame map of `tools/mm3/dos/` (`../dosvga/remake-art.md`); (2) the colour table: 192 entries are free (64-255),
-or 224 once the shrinker no longer spills, then filled into the program's table; (3) the 3/4 shrinker; (4) memory to
-be measured from the round 1 report before choosing forms. Sizes, the fade and the unpack buffer are ready.
+## Round 2 (built 2026-12-27): faster drawing, then the DOS pictures
+
+Everything below ran in Amiberry (A1200, 2 MB chip, 68EC020, no fast memory, cycle-exact). An emulator is not a real
+A1200.
+
+### Where the time went, and what changed
+
+`scripts/mm3_aga/timing.py` makes a timing copy (under `build/` only) that counts time in chosen routines with the
+system's E clock; `emu.py` reads the counters. Changes to the program (`patch_game.py`):
+
+| Change | Why |
+|---|---|
+| page copy: blitter for one half, processor `movem` for the other, at once | `BltBitMap` over 8 planes was slow |
+| page flip: `ChangeVPBitMap` and its safe message instead of `MakeScreen` + `RethinkDisplay` | the rebuild of the copper list took about 40 ms |
+| run-length unpacker: long words, 68020; the buffer is not cleared by the blitter first | one pass instead of two |
+| the three shrinkers rewritten to pack four source bytes in registers | the largest processor cost of a redraw |
+
+Two traps met with `ChangeVPBitMap`: the program has already put the new `BitMap` into `RasInfo`, so the call saw no
+change (it now gets the old one back for the call); and without waiting for the safe message the next picture was
+drawn into the page still on screen (a monster flickered in 7 of 60 screenshots; 0 of 60 after).
+
+Mean time per call in milliseconds (E clock, one scripted place; the view painting differs with the scene):
+
+| | original | round 1 | round 2, DOS pictures |
+|---|---|---|---|
+| page flip, standing | 29.9 | 38.8 | 9.5 |
+| page copy, standing | 26.8 | 46.9 | 21.4 |
+| view painting: standing / turning / walking | 68.6 / 45.9 / 37.9 | 107.2 / 73.4 / 88.0 | 77.9 / 54.3 / 51.8 |
+| sum of the three: standing / turning / walking | 125 / 105 / 96 | 193 / 159 / 174 | 109 / 87 / 82 |
+| whole redraw: standing / turning / walking | 254 / 227 / 209 | - | 222 / 193 / 180 |
+
+So a redraw is now quicker than the original's, although the view painting alone is still 14-37 % slower; the flip and
+the copy more than make up for it. Picture changes in a fight, counted from screenshots (coarse): 17-18 in 4 s against
+17 for the original (round 1: 12).
+
+### The DOS pictures
+
+`tools/mm3/dos/aga_cells.ts` lays each DOS frame into the Amiga cell it stands for (same position, size and storage
+form, so the program's draw lists stay right); `dos_pictures.py` makes the palette and writes the cells;
+`convert_cc.py` puts them into the archives. `install.py --amiga` keeps the Amiga pictures.
+
+| DOS art now | Still Amiga |
+|---|---|
+| walls, floors, sky, outdoor ground and scenery, objects, monsters, portraits, buttons and icons, town-service pictures, the play screen's backdrop: 2,027 frames of 290 sheets | title, intro, ending film, lost party's scene, the other full screens, water, three floor traps (`flrbeam`, `flrelec`, `flrsper`), 2 frames, window borders, fonts, text, pointer |
+
+Things the comparison turned up:
+
+- **Frame ornaments.** The Amiga scenery cells that reach under the view carry a copy of the ornament of the frame
+  (or are cut round it); the DOS cells do not, because the DOS game draws its frame over the view afterwards. So the
+  converter takes the composer's own places of each cell and puts the DOS backdrop's pixel where the cell carries the
+  ornament. The browser remake's VGA switch paints DOS cells without this and should show the same fault (not checked
+  there).
+- **Cell forms.** Some run-length cells have exactly a raw cell's packed size; `amigaForm` in
+  `tools/mm3/dos/bitmaps.ts` takes them for raw. The converter tries the run lengths first. The frame map was made
+  with `amigaForm`, so it is worth remaking with the same order.
+- **Frame map.** `water.vga` and two trap files are different pictures in the DOS game and stay Amiga. Every other
+  frame whose outline agrees badly was looked at on a contact sheet: the same object drawn differently.
+
+### Memory
+
+| Measured (`mm3aga.txt`), town, fight, outdoors | bytes |
+|---|---|
+| free chip before the screen opened | 1,742,632 |
+| lowest free chip seen (inn visit) | 572,176 |
+| smallest largest block seen | 450,936 |
+
+Estimate from the files: the map with the largest set of pictures needs 553 KB of them (round 1: 388, original: 289),
+69 KB more than the starting town, so about 500 KB should stay free in the worst case. Loading time was not measured;
+the installed folder is about 8 MB.
+
+### Checked
+
+| `verify_game.py` / `verify_painter.py` (Unicorn, our blitter model) | Result |
+|---|---|
+| `program`: loader, machine check, set-up, palette and fades over all 256 colours, save-under, report, page copy, flip, closing | all pass, with controls |
+| `shrink`: the three new shrinkers against the original painter (3/4 narrow cells against the original with its table index cleared) | 0 different |
+| `pictures`: Amiga-converted frames and tiles, the program's unpacker on every staged entry | 0 different, 0 wrong |
+| `dos`: every DOS frame drawn plain and mirrored against the field it was built from | 3,961 of 3,961 equal; control one pixel aside: none equal |
+| `verify_painter.py` | 0 of 420 different |
+
+In Amiberry: title, new game, town, inn, fight, a walk outdoors, an arrow in flight, the casting screen and spell
+list, save, load, quit. Not tried: a spell's picture, sound by ear, shops other than the inn, dungeons, the ending, long
+play, loading times, a real A1200. Screenshots were looked at for the places above; most converted frames have only
+been checked by the harness, not by eye.
 
 ## Design recommended, and alternatives
 

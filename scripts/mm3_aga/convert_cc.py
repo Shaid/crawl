@@ -97,16 +97,58 @@ def convert_tiles(p):
     return b''.join(p[i:i + 80] + bytes(48) + p[i + 80:i + 96] for i in range(0, len(p), 96))
 
 
-def convert(key, payload, kind):
-    """-> (new payload, what) or None to keep the entry as it is"""
+def dos_sheet(p, cells, frames, pictures):
+    """like convert_sheet, but the frames that have a DOS picture are built from it.  A frame's two cells (a picture and
+    what is written over it) become one; position, size and storage form stay the program's."""
+    n = struct.unpack_from('>H', p, 0)[0]
+    out = bytearray(p[:2 + 8 * n])
+    forms = {o: form for o, form, _ in cells}
+    ends = {o: end for o, _, end in cells}
+    placed = {}
+
+    def place(cell):
+        if cell not in placed:
+            placed[cell] = len(out)
+            out.extend(cell)
+            if len(out) & 1:
+                out.append(0)
+        return placed[cell]
+
+    def amiga(o):
+        one = convert_sheet(struct.pack('>HII', 1, 10, 0) + p[o:ends[o]], [(10, forms[o], 10 + ends[o] - o)])
+        return place(one[10:])
+
+    for f in range(n):
+        o1, o2 = struct.unpack_from('>II', p, 2 + 8 * f)
+        frame = frames[f]
+        if frame is None:
+            new = (amiga(o1) if o1 else 0, amiga(o2) if o2 else 0)
+        else:
+            header = struct.unpack_from('>4H', p, o1)
+            new = (place(pictures.cell(frame, header, forms[o1])), 0)
+        struct.pack_into('>II', out, 2 + 8 * f, *new)
+    return bytes(out)
+
+
+def convert(key, payload, kind, pictures=None):
+    """-> (new payload, what) or None to keep the entry as it is.  `pictures`: dos_pictures.Pictures, or None for the
+    Amiga pictures."""
     if kind != 'lz':
         return None
     if key == amiga_hash(TILE_SHEET):
         return convert_tiles(payload), 'tiles'
+    if pictures:
+        for name in pictures.screens:
+            if key == amiga_hash(name) and len(payload) == 5 * 8000:
+                return pictures.screen(name), 'DOS screen'
     if len(payload) == 5 * 8000:
         return payload + bytes(3 * 8000), 'screen'
     cells = parse_sheet(payload)
     if cells:
+        if pictures:
+            for name, (sheet, frames) in pictures.files.items():
+                if key == amiga_hash(name) and payload == sheet:
+                    return dos_sheet(payload, cells, frames, pictures), 'DOS sheet'
         return convert_sheet(payload, cells), 'sheet'
     return None
 
@@ -166,14 +208,14 @@ def compress(data):
     return struct.pack('>II', len(out), n) + bytes(out)
 
 
-def rebuild(data):
+def rebuild(data, pictures=None):
     """-> (new archive, [(entry, new payload or None, what)])"""
     entries = read_directory(data)
     blocks, what = {}, []
     for e in entries:
         payload, kind = extract_entry(data, e)
         assert payload is not None
-        new = convert(e.key, payload, kind)
+        new = convert(e.key, payload, kind, pictures)
         if new is None:
             blocks[e.index] = data[e.offset:e.offset + e.size]
             what.append((e, None, 'kept'))
@@ -208,12 +250,12 @@ def check_read_back(old, new, what):
             assert kind == 'lz' and got == payload, 'entry %04X reads back differently' % y.key
 
 
-def convert_all(out_dir):
+def convert_all(out_dir, pictures=None):
     os.makedirs(out_dir, exist_ok=True)
     totals = {}
     for name in ARCHIVES:
         data = open(os.path.join(AMIGA, name), 'rb').read()
-        new, what = rebuild(data)
+        new, what = rebuild(data, pictures)
         check_read_back(data, new, what)
         open(os.path.join(out_dir, name), 'wb').write(new)
         count = {}

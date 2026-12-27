@@ -90,12 +90,13 @@ def check_loader(old, new, facts):
 
     painter = [(0x14da, 0x15f6), (0x2232, 0x238a), (0x2ede, 0x2fe4), (0x3374, 0x347a), (0x14d4, 0x14d6),
                (0x1446, 0x1448), (0x2036, 0x2070), (0x2586, 0x25c0)] + \
-              [(a, a + 16) for a in (0x2654, 0x2c58)] + [(a, a + 2) for a in (0x27e2, 0x29fc, 0x2b06)]
+              [(a, a + 16) for a in (0x2654, 0x2c58)] + [(a, a + 2) for a in (0x27e2, 0x29fc, 0x2b06)] + \
+              [(G.R_CLEAR, G.R_CLEAR + 6), (G.R_UNPACK, G.R_SHRINKERS)]
     allowed = [(s, e - s) for s, e in painter] + facts['changed']['root']
     code0, code1 = r0[0][0], r1[0][0]
     check(len(code1) == len(code0) + facts['new_len'] and not differing(code0, code1[:len(code0)], allowed),
           'loader: first hunk differs only in the listed places (+%d new bytes)' % facts['new_len'])
-    added = {(0, o) for o in facts['new_relocs']}
+    added = {(0, o) for o in facts['new_relocs']} | {(1, o) for o in facts['data_relocs']}
 
     def in_painter(entries):
         return all(any(s - 3 <= o < e for s, e in painter) for _, o in entries)
@@ -157,7 +158,7 @@ def make_machine(path):
         def library(self, uc, addr, size, name):
             lvo = addr - self.bases[name]
             sp = self.reg('A7')
-            regs = {r: self.reg(r) for r in ('D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'A0', 'A1')}
+            regs = {r: self.reg(r) for r in ('D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'A0', 'A1', 'A2')}
             self.calls.append((name, lvo, regs))
             f = self.answers.get((name, lvo))
             r = f(regs) if callable(f) else f
@@ -321,14 +322,16 @@ def fade_run(path, script, words, screen=0x641000):
     return seen
 
 
-def same_show(old, new):
+def same_show(old, new, upper=None):
+    """the original shows 32 colours; the new program 256: its first 32 the same, then `upper(a)` for them"""
+    upper = upper or (lambda a: [a[j % 32] for j in range(224)])
     if len(old) != len(new):
         return False
     for a, b in zip(old, new):
         if a[0] != b[0]:
             return False
         if a[0] == 'load':
-            if len(a[1]) != 32 or len(b[1]) != 256 or b[1][:32] != a[1] or b[1][32:64] != a[1] or any(map(any, b[1][64:])):
+            if len(a[1]) != 32 or len(b[1]) != 256 or b[1][:32] != a[1] or b[1][32:] != upper(a[1]):
                 return False
         elif a != b:
             return False
@@ -338,19 +341,27 @@ def same_show(old, new):
 def check_fades(new_path, old_path):
     rnd = random.Random(7)
     loads = 0
-    ok = True
+    ok = plain_ok = True
     for trial in range(6):
         words = [rnd.randrange(4096) for _ in range(32)]
+        # the upper table holds the same 32 colours seven times over: they must do what the original's colours do
+        table = bytes(((words[j % 32] >> s) & 15) * 17 for j in range(224) for s in (8, 4, 0))
+        copies = new_path + '.colours'
+        open(copies, 'wb').write(G.build(table)[0])
         script = [('load',)] + [('fade', rnd.choice([0, 0, 1, 1, 2]), rnd.choice([0, 4, 10, 19, 20, 45, 400]))
                                 for _ in range(6)] + [('fade', 1, 4), ('fade', 0, 4), ('load',)]
-        a, b = fade_run(old_path, script, words), fade_run(new_path, script, words)
+        a, b = fade_run(old_path, script, words), fade_run(copies, script, words)
         ok &= same_show(a, b)
         loads += sum(x[0] == 'load' for x in a)
-    check(ok, 'fades: 6 made-up palettes, %d palette loads: colours 0-31, delays and flag as the original, '
-              '32-63 the same again, 64-255 black' % loads)
+        any8 = bytes(rnd.randrange(256) for _ in range(672))
+        open(copies, 'wb').write(G.build(any8)[0])
+        first = fade_run(copies, [('load',)], words)[0][1]
+        plain_ok &= bytes(v for c in first[32:] for v in c) == any8
+    check(ok, 'fades: 6 made-up palettes, %d palette loads: colours 0-31, delays and flag as the original; 32-255 '
+              '(the same colours seven times over) fade exactly with them' % loads)
+    check(plain_ok, 'palette load: colours 32-255 are the built-in table, byte for byte (6 made-up tables)')
     w2 = [w ^ 0x111 for w in words]
-    check(not same_show(fade_run(old_path, script, words), fade_run(new_path, script, w2)),
-          'control: another palette does not compare equal')
+    check(not same_show(a, fade_run(copies, script, w2)), 'control: another palette does not compare equal')
 
 
 # ── 5. window save-under ────────────────────────────────────────────────────
@@ -443,6 +454,7 @@ def flips(path, frees, fmode, patched):
     e.w32(e.g(-0x1b74), 0x648000)
     e.w16(e.g(-0x1b5e), 1)
     e.w16(e.g(-0x42f2), 0)
+    m.answers.update({('gfx', -966): 0x64c000, ('exec', -666): 0x64d000, ('exec', -372): 0x64c008})
     e.w32(m.bases['gfx'] + 0x22, view)
     e.w32(view + 4, cpr)
     e.w32(cpr + 4, copper)
@@ -470,7 +482,20 @@ def check_report(new_path, old_path):
               (399000, 310000, True), (860000, 200000, False), (100000, 90000, True), (850000, 600000, False)]
     a, ac, aw = flips(old_path, script, 3, False)
     b, bc, bw = flips(new_path, script, 3, True)
-    check(a == b and ac == bc, 'report: page flip and free do what they did (8 made-up calls)')
+    # round 2: the display is not rebuilt after a flip; ChangeVPBitMap and WaitTOF stand where MakeScreen and
+    # RethinkDisplay stood, after one AllocDBufInfo
+    want = []
+    for c in ac:
+        if c == ('intuition', -378):
+            if ('gfx', -966) not in want:
+                want += [('exec', -666), ('gfx', -966)]
+            want.append(('gfx', -942))
+        elif c == ('intuition', -390):
+            want += [('exec', -384), ('exec', -372)]
+        else:
+            want.append(c)
+    check(a == b and bc == want and bc != ac, 'report: page flip and free do what they did (8 made-up calls; '
+          'ChangeVPBitMap and the safe message for the display rebuild)')
     check(len(bw) == 3 and not aw, 'report: written 3 times (second picture, then each drop of 16 KB or more)')
     if bw:
         last = dict(line.decode().rsplit(None, 1) for line in bw[-1].splitlines()[1:])
@@ -482,6 +507,95 @@ def check_report(new_path, old_path):
     for fmode, width in ((0, b'16'), (1, b'32')):
         _, _, w = flips(new_path, script[:2], fmode, True)
         check(w and w[0].splitlines()[1].split()[-1] == width, 'report: FMODE %d reads as %s bits' % (fmode, int(width)))
+
+
+# ── 6b. round 2: page copy, page flip, screen closing ───────────────────────
+def check_speed(new_path, old_path):
+    from verify_painter import Aga
+    rnd = random.Random(5)
+    bm = (0x645000, 0x645100)
+    pages = (0x660000, 0x680000)
+
+    def copy(path, index, seed):
+        m = make_machine(path)
+        e = m.e
+        Aga(m.uc)
+        e.w32(e.g(G.GFX), m.bases['gfx'])
+        for k in (0, 1):
+            e.w32(e.g(G.BITMAPS) + 4 * k, bm[k])
+            m.uc.mem_write(bm[k], struct.pack('>HHBBH', 40, 200, 0, 8, 0) +
+                           b''.join(struct.pack('>I', pages[k] + 8000 * i) for i in range(8)))
+        e.w16(e.g(G.PAGE_INDEX), index)
+        r = random.Random(seed)
+        images = [r.randbytes(64000), r.randbytes(64000)]
+        for k in (0, 1):
+            m.uc.mem_write(pages[k] - 0x100, b'\x5a' * (64000 + 0x200))
+            m.uc.mem_write(pages[k], images[k])
+        kept = {x: 0x1000 + i for i, x in enumerate(('D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'A2', 'A3', 'A5', 'A6'))}
+        m.call(m.emu.CODE_BASE + G.R_COPY, regs=kept)
+        lost = [x for x, v in kept.items() if m.reg(x) != v]
+        ok = not lost
+        if lost:
+            print('     lost', lost, [hex(m.reg(x)) for x in lost])
+        got = [bytes(m.uc.mem_read(pages[k] - 0x100, 64000 + 0x200)) for k in (0, 1)]
+        want = [b'\x5a' * 0x100 + images[1 - index] + b'\x5a' * 0x100 for k in (0, 1)]
+        return ok, got == want, [(n, lvo) for n, lvo, _ in m.calls]
+
+    results = [copy(new_path, k & 1, 100 + k) for k in range(6)]
+    if not all(a and b for a, b, _ in results):
+        print('     (registers, bytes):', [(a, b) for a, b, _ in results])
+    check(all(ok and same for ok, same, _ in results), 'page copy: both page numbers, all 64,000 bytes, nothing '
+          'around them, registers kept (6 made-up pairs)')
+    check(results[0][2] == [('gfx', -456), ('gfx', -228), ('gfx', -228), ('gfx', -462)],
+          'page copy: OwnBlitter, WaitBlit, WaitBlit, DisownBlitter')
+    check(not copy(old_path, 0, 100)[1], 'control: the original only calls BltBitMap (nothing copied by the stub)')
+
+    def show(path, have):
+        m = make_machine(path)
+        e = m.e
+        window, screen, rasinfo = 0x641000, 0x642000, 0x643000
+        m.answers.update({('gfx', -966): 0x64c000 if have else 0, ('exec', -666): 0x64d000})
+        at_call = []
+        m.answers[('gfx', -942)] = lambda r: at_call.append(m.e.r32(rasinfo + 4)) or 0
+        replies = [0, 0x64c008, 0x64c008]                  # the first look at the port finds nothing yet
+        m.answers[('exec', -372)] = lambda r: replies.pop(0) if replies else 0x64c008
+        e.w32(e.g(G.GFX), m.bases['gfx'])
+        e.w32(e.g(G.INTUITION), m.bases['intuition'])
+        e.w32(e.g(G.DOS), m.bases['dos'])                   # the report may be written
+        e.w32(e.g(-0x1cc8), window)
+        e.w32(window + 0x2e, screen)
+        e.w32(screen + 0x50, rasinfo)
+        for k in (0, 1):
+            e.w32(e.g(G.BITMAPS) + 4 * k, 0x645000 + 0x100 * k)
+        e.w16(e.g(G.PAGE_INDEX), 0)
+        for _ in range(2):
+            m.call(m.emu.CODE_BASE + G.R_FLIP)
+        names = [(n, lvo) for n, lvo, _ in m.calls if n != 'dos' and lvo not in (-228, -216)]
+        flips_ = [(r['A0'], r['A1'], r['A2']) for n, lvo, r in m.calls if (n, lvo) == ('gfx', -942)]
+        flips_ += [('RasInfo at the call', x) for x in at_call] + [('after', m.e.r32(rasinfo + 4))]
+        # then the screen's closing
+        e.w32(e.g(G.SCREEN), screen)
+        m.calls.clear()
+        e.call(m.emu.CODE_BASE + facts_close, (), max_insn=10000)
+        port = m.e.r32(0x64c000 + 22)
+        return (names, flips_, [(n, lvo, r['A0'], r['A1']) for n, lvo, r in m.calls]), port
+
+    facts_close = G.build()[1]['labels']['close_screen']
+    (names, flips_, closing), port = show(new_path, True)
+    check(port == 0x64d000 and names.count(('exec', -384)) == 3 and names.count(('exec', -372)) == 3
+          and names.count(('exec', -666)) == 1,
+          'page flip: one reply port, put into the DBufInfo; waits until the safe message is there')
+    check(flips_ == [(0x64202c, 0x645000, 0x64c000), (0x64202c, 0x645100, 0x64c000),
+                     ('RasInfo at the call', 0x645100), ('RasInfo at the call', 0x645000), ('after', 0x645100)],
+          'page flip: ChangeVPBitMap(screen ViewPort, the new BitMap, DBufInfo), one AllocDBufInfo')
+    check([x[:2] for x in closing] == [('gfx', -972), ('exec', -672), ('intuition', -66)] and closing[0][3] == 0x64c000
+          and closing[1][2] == 0x64d000 and closing[2][2] == 0x642000,
+          'closing: FreeDBufInfo, DeleteMsgPort, then CloseScreen of the screen')
+    (names, flips_, closing), _ = show(new_path, False)
+    check(not [f for f in flips_ if f[0] != 'after'] and names.count(('exec', -666)) == 1
+          and names.count(('intuition', -378)) == 2 and names.count(('intuition', -390)) == 2
+          and [x[:2] for x in closing] == [('exec', -672), ('intuition', -66)],
+          'page flip without a DBufInfo: MakeScreen and RethinkDisplay as before; closing only CloseScreen')
 
 
 def program():
@@ -497,6 +611,7 @@ def program():
         check_fades(new_path, old_path)
         check_save_under(new_path, old_path)
         check_report(new_path, old_path)
+        check_speed(new_path, old_path)
 
 
 # ── 7. every converted picture through the program's painter and unpacker ────
@@ -508,6 +623,8 @@ def guarded(V):
     and the bitmap record must stay as it was"""
     class Guarded(V.Machine):
         def screen(self, background):
+            if self.depth == 8:                             # the unpack buffer full of rubbish: the new unpacker
+                self.e.uc.mem_write(V.TEMP, b'\xa7' * 0x30000)     # has to write the skipped words itself
             self.e.uc.mem_write(V.SCREEN - 0x10000, bytes(0x10000))
             self.e.uc.mem_write(V.SCREEN, bytes(V.TEMP - V.SCREEN))
             self.e.uc.mem_write(V.SCREEN, background)
@@ -534,7 +651,7 @@ class OriginalFails(Exception):
 def draw_three(original, patched, frame, x, y, flags, sheet, converted, tile=False):
     """-> None (same), or a reason.  The original draws on a blank and on an all-ones 5-plane screen; the patched
     painter on 8-plane screens.  On the all-ones one it must give the original's picture in planes 0-4, and empty
-    exactly the drawn pixels in planes 5-7 ('spill': planes 6-7 right, plane 5 not).  OriginalFails means: the original cannot draw at this position."""
+    exactly the drawn pixels in planes 5-7 ('spill': planes 6-7 right, plane 5 not: must not happen).  OriginalFails means: the original cannot draw at this position."""
     results = []
     try:
         for background in (bytes(40000), b'\xff' * 40000):
@@ -581,10 +698,16 @@ def pictures(shard, shards, limit):
         Machine = guarded(V)
 
         def machines():
-            return Machine(old_path, 5), Machine(new_path, 8), Machine(old_path, 8)
+            return mend_original(V, Machine(old_path, 5)), Machine(new_path, 8), Machine(old_path, 8)
         original, patched, unpatched = machines()
         unpacker = V.Machine(new_path, 8)
-        number, unpacked, unpack_bad, spills = 0, 0, 0, 0
+        number, unpacked, unpack_bad, spills, strange, from_dos = 0, 0, 0, 0, 0, 0
+        # the staged archives hold the DOS pictures unless install.py ran with --amiga
+        cells = os.path.join(REPO, 'build', 'mm3-aga', 'dos', 'cells.json')
+        dos_art = None
+        if os.path.exists(cells):
+            import dos_pictures
+            dos_art = dos_pictures.load(cells, REPO)
         frame_number = 0
         for name in C.ARCHIVES:
             a = open(os.path.join(C.AMIGA, name), 'rb').read()
@@ -600,13 +723,18 @@ def pictures(shard, shards, limit):
                 after, what = made
                 # the program's own unpacker on the entry as it stands in the converted archive
                 packed = b[y.offset:y.offset + y.size]
+                staged = extract_entry(b, y)[0]
+                if staged != after:
+                    other = C.convert(x.key, before, kind, dos_art) if dos_art else None
+                    strange += not other or staged != other[0]
+                    from_dos += 1
                 e = unpacker.e
                 src, dst = 0x660000, 0x6a0000
                 e.uc.mem_write(src, packed)
-                e.uc.mem_write(dst, b'\xa5' * (len(after) + 64))
+                e.uc.mem_write(dst, b'\xa5' * (len(staged) + 64))
                 e.call(patch_painter_base() + 0x55c4, ((src, 4), (dst, 4)), max_insn=60_000_000)
                 unpacked += 1
-                unpack_bad += bytes(e.uc.mem_read(dst, len(after) + 64)) != after + b'\xa5' * 64
+                unpack_bad += bytes(e.uc.mem_read(dst, len(staged) + 64)) != staged + b'\xa5' * 64
                 if what == 'screen':
                     continue
                 if what == 'tiles':
@@ -649,11 +777,7 @@ def pictures(shard, shards, limit):
                         t[2] += 1
                         continue
                     t[0] += 1
-                    if r == 'spill':
-                        # allowed only for the 3/4 shrink of a cell 16 pixels wide or less, and only as extra bits
-                        if flags & 0x300 == 0x100 and wd <= 16:
-                            spills += 1
-                            r = None
+                    spills += flags & 0x300 == 0x100 and wd <= 16
                     t[1] += r is not None
                     if r and t[1] <= 3:
                         print('     different: %s entry %04X frame %d flags %X: %s' % (name, x.key, f, flags, r))
@@ -672,15 +796,107 @@ def pictures(shard, shards, limit):
                             if bad:
                                 original, patched, unpatched = machines()
     print('shard %d/%d' % (shard, shards))
+    check(not strange, 'staged archives: %d entries, %d of them DOS pictures, %d that are neither conversion' %
+          (unpacked, from_dos, strange))
     check(unpack_bad == 0, 'unpacker (the program\'s, R+55C4): %d converted entries, %d wrong' % (unpacked, unpack_bad))
     for form, t in sorted(tally.items()):
         n, bad, none, plain = (t + [0])[:4]
         check(bad == 0, 'painter, %-4s: %d frames, %d different; %d the original cannot draw at any tried position '
               '(no verdict); %d fell back to the plain form' % (form, n, bad, none, plain))
-    print('     frames with the narrow 3/4 spill in plane 5 (colours 32-63, same as 0-31): %d' % spills)
+    print('     frames of the narrow 3/4 kind (compared with the original as mended): %d' % spills)
     for label, (n, bad) in controls.items():
         if n:                                       # a shard may hold no case for a control
             check(bad > 0, 'control: %s: %d of %d different' % (label, bad, n))
+
+
+# ── 7b. round 2: the register shrinkers, against the program's own on made-up pictures ──
+def mend_original(V, machine):
+    """the program's 3/4 shrinker leaves the high byte of its table index set for cells 16 pixels wide or less: clear
+    it where the 2-byte rest of a row begins, so the original draws what it was meant to"""
+    import unicorn.m68k_const as K
+
+    def mend(uc, addr, size, ud):
+        uc.reg_write(K.UC_M68K_REG_D0, uc.reg_read(K.UC_M68K_REG_D0) & 0xff)
+    for at in (0x2838, 0x28ac, 0x291e):
+        machine.e.uc.hook_add(4, mend, begin=V.emu.CODE_BASE + at, end=V.emu.CODE_BASE + at + 1)
+    return machine
+
+
+def shrink(n, seed):
+    """the reference is the game's painter run twice (planes 0-4 and 5-7), with one thing put right by a hook: its 3/4
+    routine leaves the high byte of the table index set for cells 16 pixels wide or less"""
+    import verify_painter as V
+    import patch_painter
+    new, _ = G.build()
+    old = open(G.EXE, 'rb').read()
+    rnd = random.Random(seed)
+    with tempfile.TemporaryDirectory(dir=os.path.join(REPO, 'build', 'mm3-aga')) as tmp:
+        paths = [os.path.join(tmp, x) for x in ('old', 'new')]
+        for path, data in zip(paths, (old, new)):
+            open(path, 'wb').write(data)
+        mended, plain, patched = V.Machine(paths[0], 5), V.Machine(paths[0], 5), V.Machine(paths[1], 8)
+
+        mend_original(V, mended)
+        tally = {}
+        for k in range(n):
+            level = 1 + k % 3
+            h = rnd.randrange(4, 141) if k % 4 else rnd.randrange(4, 24)
+            narrow = k // 3 % 3 == 0
+            w = rnd.randrange(1, 17) if narrow else rnd.randrange(17, 225)
+            frames = []
+            for _ in range(2):
+                def one():
+                    mask, planes = V.planes_of(rnd, h, w, False)
+                    return ((0, 0, h, w), mask, planes, rnd.getrandbits(32))
+                first = one()
+                frames.append((first, one() if rnd.random() < .3 else None))
+            flags = level << 8 | (rnd.random() < .5) | 2            # clipped to the view, so any place is safe
+            x, y, frame = rnd.randrange(40, 150), rnd.randrange(0, V.ROWS - h), rnd.randrange(2)
+            if flags & 1:
+                # a mirrored shrunk picture pushed past the view's right edge makes the game blit from outside its
+                # buffer (whatever is there): the same rule as verify_painter's case()
+                drawn = w // 4
+                x = min(x, max(8, 190 - (w - drawn)))
+            sheets = [V.sheet(frames, 'rle'), V.sheet([V.split(f, True) for f in frames], 'rle'),
+                      V.sheet([V.split(f, False) for f in frames], 'rle')]
+            background = rnd.randbytes(64000)
+            backs = (background[:40000], background[40000:] + bytes(16000))
+
+            def reference(machine):
+                got = []
+                for data, bg in zip(sheets[1:], backs):
+                    machine.load(data)
+                    machine.screen(bg)
+                    machine.sprite(frame, x, y, flags)
+                    got.append(machine.planes(5))
+                return got[0] + got[1][:24000]
+            expected = reference(mended)
+            patched.load(sheets[0])
+            patched.e.uc.mem_write(V.TEMP, b'\xa7' * 0x30000)
+            patched.screen(background)
+            patched.sprite(frame, x, y, flags)
+            got = patched.planes(8)
+            name = '%s, %s' % (('3/4', '1/2', '1/4')[level - 1], 'narrow (1-16)' if narrow else 'wide')
+            t = tally.setdefault(name, [0, 0, 0, 0])
+            t[0] += 1
+            t[1] += got != expected
+            if got != expected and t[1] <= 2:
+                print('     different: %s h %d w %d flags %X at %d,%d, planes %s' % (name, h, w, flags, x, y,
+                      [p for p in range(8) if got[8000 * p:8000 * p + 8000] != expected[8000 * p:8000 * p + 8000]]))
+            t[2] += expected != background
+            if k % 3 == 0:
+                t[3] += reference(plain) != expected
+        return tally
+
+
+def shrink_report(n, seed):
+    tally = shrink(n, seed)
+    for name, (cases, bad, changed, faulty) in sorted(tally.items()):
+        check(bad == 0, 'shrink %-20s %4d cases (%d change the screen), %d different' % (name, cases, changed, bad))
+    narrow34 = tally.get('3/4, narrow (1-16)', [0] * 4)[3]
+    others = sum(t[3] for k, t in tally.items() if k != '3/4, narrow (1-16)')
+    check(narrow34 > 0 and others == 0, 'control: without the hook the original differs on narrow 3/4 cells (%d) and '
+          'nowhere else (%d)' % (narrow34, others))
 
 
 def patch_painter_base():
@@ -772,14 +988,119 @@ def memory():
     print('%-62s %7.0f KB %7.0f KB' % ('total', sum(r[1] for r in rows) / 1024, sum(r[2] for r in rows) / 1024))
 
 
+# ── 9. the DOS pictures (needs the files install.py's run leaves in build/mm3-aga/dos) ─────────────────────────
+def dos(shard, shards, shift=0):
+    """every frame that was rebuilt from a DOS picture, converted, then unpacked and drawn by the patched painter,
+    against the DOS field it was made from, pixel by pixel (worked out here, not by the converter's own helpers).
+    `shift`: draw this many pixels aside, the control"""
+    import convert_cc as C
+    import dos_pictures
+    import verify_painter as V
+    p = dos_pictures.load(os.path.join(REPO, 'build', 'mm3-aga', 'dos', 'cells.json'), REPO)
+    new, _ = G.build(p.table)
+    forms = {'raw': 0x8000, 'row': 0x4000, 'rle': 0}
+    tally = {}
+    number = 0
+    with tempfile.TemporaryDirectory(dir=os.path.join(REPO, 'build', 'mm3-aga')) as tmp:
+        path = os.path.join(tmp, 'new')
+        open(path, 'wb').write(new)
+        machine = V.Machine(path, 8)
+        for name in sorted(p.files):
+            sheet, frames = p.files[name]
+            cells = C.parse_sheet(sheet)
+            converted = None
+            offset_form = {o: form for o, form, _ in cells}
+            for f, frame in enumerate(frames):
+                if frame is None:
+                    continue
+                number += 1
+                if number % shards != shard:
+                    continue
+                converted = converted or C.dos_sheet(sheet, cells, frames, p)
+                o1 = struct.unpack_from('>I', sheet, 2 + 8 * f)[0]
+                ox, oy, h, width = struct.unpack_from('>hhHH', sheet, o1)
+                form = offset_form[o1]
+                w, row = frame['width'], 2 * ((width + 15) // 16)
+                for mirrored in ((False, True) if form != 'row' else (False,)):
+                    under = (f * 7 + 3) & 255
+                    screen = bytearray([under]) * 64000
+                    top = 0
+                    if h > 200 or w > 320:
+                        continue
+                    drawn = 8 * row if mirrored else w
+                    left = 0
+                    if drawn > 320:
+                        continue
+                    for y in range(h):
+                        for x in range(w):
+                            v = frame['pixels'][y * w + x]
+                            if v >= 0:
+                                xx = 8 * row - 1 - x if mirrored else x
+                                # the mirror bit is one of the clip bits: columns outside the view (8..223) are left out
+                                if mirrored and not 8 <= left + xx < 224:
+                                    continue
+                                screen[320 * (top + y) + left + xx] = p.colour(v)
+                    # the mirrored picture is moved left by the padding of its width
+                    x = left - ox + ((8 * row - width) if mirrored else 0) + shift
+                    start = b''.join(bytes([0xff if under >> b & 1 else 0]) * 8000 for b in range(8))
+                    flags = forms[form] | (1 if mirrored else 0)
+                    try:
+                        machine.load(converted)
+                        machine.screen(start)
+                        machine.sprite(f, x, top - oy, flags)
+                        got = machine.planes(8)
+                        same = got == chunky_to_planes(screen)
+                        kind = 'same' if same else 'different'
+                        if not same and os.environ.get('DOSDBG'):
+                            exp = chunky_to_planes(screen)
+                            bad = [i for i in range(64000) if got[i] != exp[i]]
+                            print(name, f, form, mirrored, (ox, oy, h, width), 'w', w, 'bad bytes', len(bad), 'planes',
+                                  sorted({i // 8000 for i in bad}), 'cols', sorted({i % 40 for i in bad})[:6],
+                                  'rows', sorted({i % 8000 // 40 for i in bad})[:4])
+                    except Exception as error:
+                        kind = 'failed: %s' % str(error)[:60]
+                    key = (form + (' mirrored' if mirrored else ''), kind)
+                    tally[key] = tally.get(key, 0) + 1
+    return tally
+
+
+def chunky_to_planes(screen):
+    planes = [bytearray(8000) for _ in range(8)]
+    for i, v in enumerate(screen):
+        at, bit = i >> 3, 0x80 >> (i & 7)
+        for b in range(8):
+            if v >> b & 1:
+                planes[b][at] |= bit
+    return b''.join(bytes(q) for q in planes)
+
+
+def dos_report(shard, shards, limit):
+    tally = dos(shard, shards)
+    for key in sorted({k for k, _ in tally}):
+        total = sum(n for (k, _), n in tally.items() if k == key)
+        check(tally.get((key, 'same'), 0) == total, 'DOS picture, %-14s %4d drawn, %d equal to the DOS field%s' %
+              (key, total, tally.get((key, 'same'), 0),
+               ''.join('; %d %s' % (n, how) for (k, how), n in tally.items() if k == key and how != 'same')))
+    if shard == 0:
+        control = dos(0, shards * 8, shift=1)
+        check(not any(how == 'same' for _, how in control),
+              'control: drawn one pixel aside, none of %d compares equal' % sum(control.values()))
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('what', choices=['program', 'pictures', 'memory'])
+    ap.add_argument('what', choices=['program', 'pictures', 'shrink', 'dos', 'memory'])
     ap.add_argument('--shard', default='0/1')
+    ap.add_argument('--n', type=int, default=600)
     ap.add_argument('--frames', type=int, default=0, help='at most this many frames of each sheet (0: all)')
     a = ap.parse_args()
     if a.what == 'program':
         program()
+    elif a.what == 'shrink':
+        shrink_report(a.n, 1 + int(a.shard.split('/')[0]))
+    elif a.what == 'dos':
+        k, n = map(int, a.shard.split('/'))
+        dos_report(k, n, a.frames)
     elif a.what == 'pictures':
         k, n = map(int, a.shard.split('/'))
         pictures(k, n, a.frames)
