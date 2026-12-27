@@ -14,8 +14,11 @@ describe.skipIf(!existsSync(EXE) || !existsSync('public/assets/landsoflore/dosvg
     // made-up values where a later script would have put its own
     for (const [at, n] of PLACES) for (let i = 0; i < n; i += 7) s.g.fw8(at + i, (i * 5 + 3) & 0x7f);
     s.g.fs[0x47] = 1; s.g.fs[0x48] = 2;                 // the held controls and a small screen's kind
+    s.clock = 70000;                                     // past one word of the program's clock
+    s.g.w16(0x20d1, 0x1234);                             // why the last member fell
     const want = PLACES.map(([at, n]) => Array.from(s.g.fs.slice(at, at + n)));
     const back = engine.restore(world, engine.save(s)) as LolState;
+    expect([back.g.u16(0x3858), back.g.u16(0x385a), back.g.u16(0x20d1)], 'the clock and the fall').toEqual([70000 - 0x10000, 1, 0x1234]);
     PLACES.forEach(([at, n], i) => expect(Array.from(back.g.fs.slice(at, at + n)), `place ${i}`).toEqual(want[i]));
   });
 });

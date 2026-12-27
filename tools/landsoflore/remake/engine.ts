@@ -1417,7 +1417,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 5, pick: s.pick, caster: s.caster, page: s.page, set: s.wallSet, scene: s.g.fs[SCENE], layout: [s.g.fs[0x45], s.g.fs[0x46], s.g.fs[0x47], s.g.fs[0x48]], words: [s.g.u16(0x20d5), s.g.u16(0x2794), s.g.u16(0x2796)], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), looks: LOOKS.map(([a, n]) => b64(s.g.fs.slice(a, a + n))), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters), ...(k.flying ? [b64(k.flying)] : [])] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, fly: b64(s.g.ds.subarray(FLYING, FLY_END)), flyDue: s.flyDue, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
+        v: 5, pick: s.pick, caster: s.caster, page: s.page, set: s.wallSet, scene: s.g.fs[SCENE], layout: [s.g.fs[0x45], s.g.fs[0x46], s.g.fs[0x47], s.g.fs[0x48]], words: [s.g.u16(0x20d5), s.g.u16(0x2794), s.g.u16(0x2796), s.g.u16(0x20d1)], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), looks: LOOKS.map(([a, n]) => b64(s.g.fs.slice(a, a + n))), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters), ...(k.flying ? [b64(k.flying)] : [])] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, fly: b64(s.g.ds.subarray(FLYING, FLY_END)), flyDue: s.flyDue, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
@@ -1442,6 +1442,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       LOOKS.forEach(([a], i) => { if (looks?.[i]) s.g.fs.set(unb64(looks[i]!), a); });
       s.camp = (j as { camp?: CampState | null }).camp ?? null;
       s.clock = j.clock ?? 0; s.due = j.due ?? [...MONSTER_TIMERS.first]; s.effectsDue = j.effectsDue ?? s.clock + EFFECTS_PERIOD;
+      setClock(s);                                        // the program's copy of the clock, both words
       TURN_STATE.forEach(([a], i) => { if (j.turn) s.g.ds.set(unb64(j.turn[i]!), a); });
       if (j.timers) s.g.ds.set(unb64(j.timers), SCRIPT_TIMERS[0]);
       s.g.ds.fill(0, FLYING, FLY_END);
@@ -1459,7 +1460,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       // the scene's panel layout, the fade word and the cursors of functions 136 and 157
       const extra = j as { layout?: number[]; words?: number[] };
       extra.layout?.forEach((v, i) => { s.g.fs[0x45 + i] = v; });
-      extra.words?.forEach((v, i) => s.g.w16([0x20d5, 0x2794, 0x2796][i]!, v));
+      extra.words?.forEach((v, i) => s.g.w16([0x20d5, 0x2794, 0x2796, 0x20d1][i]!, v));
       const set = (j as { set?: string }).set;
       if (set && world.vmps[set]) s.wallSet = set;
       s.page = j.page ?? -1;

@@ -3,13 +3,16 @@
  * The recorded commands are the user's game, so the route stays in the gitignored `build/` and that part skips
  * without it; a part that needs no route plays random commands with a save and load after each.
  *
- * The route is `{ seed, champion, route }`, where an entry is a command, 0 (a tick without one), `['purse', n]` or
- * `['goal', n, level, square, members]`. It was recorded with two aids, applied here as then: health and magic are
- * refilled before every step, and the purse is written where an entry says so. So it shows that the way exists and
- * that the engine carries a game along it, not that a party survives it. It is recorded again with
- * `ROUTE=build/lol-remake/guard-route.json AID=2 PURSE=1 SMART=1 REST=1 npx tsx build/lol-remake/r33/record.ts 4 1 200000`
- * (the player bot, gitignored like the route). A change of the engine that changes what a command does makes this
- * fail: find out which is right before recording again.
+ * The route is `{ seed, route }`. An entry is a command; a number (that many ticks without one, 0 counting as
+ * one); `['purse', n]`; `['goal', n, level, square, members]`; `['load']` (a save and a load here, as the recording
+ * did); or `['reap']`. The view is drawn before each click at a place, as the shell has drawn it: a thing on the floor
+ * is taken by the picture last drawn (drawing before every step costs three times as long). It was recorded with three aids, applied here as then: health and magic are
+ * refilled before every step, the purse is written where an entry says so, and at a `reap` the level's monsters
+ * die by their own death state (those that only stand are left). So it shows that the way exists and that the engine
+ * carries a game along it, not that a party survives it. It is recorded with the goal follower
+ * (`build/lol-remake/r35/follow.ts`, then `replay.ts RUN build/lol-remake/guard-route.json`; gitignored like the
+ * route). A change of the engine that changes what a command does makes this fail: find out which is right before
+ * recording again.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -21,7 +24,7 @@ const EXE = 'data/landsoflore/dosvga/MAIN.EXE';
 const ROUTE = 'build/lol-remake/guard-route.json';
 const HAVE = existsSync(EXE) && existsSync('public/assets/landsoflore/dosvga/engine/levels.json');
 
-type Entry = LolCmd | 0 | ['purse', number] | ['goal', number, number, number, number];
+type Entry = LolCmd | number | ['purse', number] | ['goal', number, number, number, number] | ['load'] | ['reap'];
 type Engine = ReturnType<typeof makeLolEngine>;
 
 let engine: Engine;
@@ -52,6 +55,15 @@ function reload(s: LolState): LolState {
   return back;
 }
 const place = (s: LolState) => `${s.level}:${s.g.u16(0x7fd0)}:${s.g.u16(0x7fdf)}`;
+/** the recorded aid: the level's monsters die by their own death state; those that only stand are left */
+function reap(s: LolState): void {
+  for (let i = 0; i < 30; i++) {
+    const m = 0x15fa + 0x2e * i, mode = s.g.f8(m + 0x14);
+    if (!s.g.f16(m + 0x1d) || mode >= 13 || mode === 1) continue;
+    s.g.fw8(m + 0x14, s.g.f16(m + 0x19) & 0x20 ? 12 : 13);
+    s.g.fw8(m + 0x15, 0);
+  }
+}
 /** what waits is read; a person's or a shop's screen that holds the movement pad is left by its own button */
 function free(s: LolState): void {
   for (let n = 0; n < 200; n++) {
@@ -113,19 +125,25 @@ describe.skipIf(!HAVE)('play goes on', () => {
     for (const entry of route) {
       if (Array.isArray(entry)) {
         if (entry[0] === 'purse') s.g.w16(0x81e0, entry[1]);
+        else if (entry[0] === 'load') s = reload(s);
+        else if (entry[0] === 'reap') reap(s);
         else { goals++; expect([entry[1], s.level, s.g.u16(0x7fd0), partySize(s.g)], `goal ${entry[1]} after ${steps} steps`).toEqual(entry.slice(1)); }
         continue;
       }
-      // the aid: health and magic full, nobody down
-      for (let m = 0; m < partySize(s.g); m++) {
-        const at = 0x362d + 0x82 * m;
-        s.g.fw8(at, s.g.f8(at) & ~8);
-        for (const [to, from] of [[0x39, 0x3b], [0x3d, 0x3f]] as const) { s.g.fw8(at + to, s.g.f8(at + from)); s.g.fw8(at + to + 1, s.g.f8(at + from + 1)); }
+      for (let n = typeof entry === 'number' ? Math.max(entry, 1) : 1; n > 0; n--) {
+        // the aid: health and magic full, nobody down
+        for (let m = 0; m < partySize(s.g); m++) {
+          const at = 0x362d + 0x82 * m;
+          s.g.fw8(at, s.g.f8(at) & ~8);
+          for (const [to, from] of [[0x39, 0x3b], [0x3d, 0x3f]] as const) { s.g.fw8(at + to, s.g.f8(at + from)); s.g.fw8(at + to + 1, s.g.f8(at + from + 1)); }
+        }
+        if (typeof entry !== 'number' && entry.kind === 'click' && entry.at) engine.view!(s);
+        step(s, typeof entry === 'number' ? undefined : entry);
+        // a load every so often on top of the recorded ones: seldom, as most entries are waits
+        if (++steps % 2000 === 0) s = reload(s);
       }
-      step(s, entry || undefined);
-      if (++steps % 37 === 0) s = reload(s);
     }
-    expect(goals).toBeGreaterThanOrEqual(10);
+    expect(goals).toBeGreaterThanOrEqual(16);
     expect(movable(s), 'the party can still move at the end').toBe(true);
     expect(errors).toEqual([]);
   }, 60_000);

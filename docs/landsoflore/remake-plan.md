@@ -461,6 +461,38 @@ numbers 5 to 7) call a routine that runs function 1025, 1026 or 1027 of the leve
 sets the timers (read in the listing and the records, not run). The port does the same
 (`scriptTimers`, `runTimers`). Round 33 was right.
 
+## Round 35: one unbroken game (2026-12-27)
+
+**Follower.** A goal follower (in `build/lol-remake/r35/`) takes the parts graph's facts as goals and plays them
+with the engine's commands from a new game: routing across levels as the walls stand, conversations and shop screens
+worked through, a fresh save and load at every goal (recorded), a flag asked for by a square that would not move the
+party turned into a goal of its own, exploring the level's script places when stuck, and a search over movement keys
+(with strafing and backing) as a last resort.
+
+**Result.** One game from a new start reaches 16 goals, in level 7 with a party of three, past where the earlier
+chain ended. It is replayed from the recorded commands with every goal's level, square and party size equal
+(260,508 ticks). Aids, all counted: health and magic refilled before every step, monsters removed through their own
+death state 4 times (33 of them; those that only stand are left), the purse written when under 100 (twice), no
+placement, no flag, thing or wall set by hand. The goals are facts of the graph, not all of them needed for the
+ending, and level 5's were passed over.
+
+**Where it stops, and whose fault.** The party stands in a closed part of level 7 and the follower finds no way to
+the remaining goals. The way on is not walked in one game. Probes (not part of the game) show that the port has at
+least a way out of that part, so the stop is the follower's (it routes as the walls stand and its search runs out);
+it is not shown that the remaining goals can be had from there, and nothing of this was run in `MAIN.EXE`. What the
+probes did stays in `build/`.
+
+**Faults of the graph and the follower met on the way.** People who only stand block ways the graph thinks open, and
+killing them can shut a way for good; the graph's order goes through ways that cannot be taken back; a needed flag
+that another route would set is left out of the order.
+
+**Engine.** No fault of behaviour was found. Two gaps of a save, both found by the longer guard: the high word of the
+program's copy of the clock (lost after 65,536 ticks until next written) and the word noting why a member fell (ds:20d1,
+read by nothing in the port). Both are kept now (`__tests__/engine-looks.test.ts`).
+
+**Guard.** The recorded stretch of `__tests__/play.test.ts` is now this game (16 goals; the view is drawn before each
+click at a place). With round 32's two faults put back one at a time it fails on both. About 16 seconds.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size
