@@ -86,7 +86,11 @@ describe.skipIf(!present)('mm3 remake: windows of the program', () => {
     expect(engine.view(again).shown.boxes).toEqual(shown().boxes);
     press(1);
     expect(shown().boxes?.length).toBe(2);
+    // key 4 leaves the item screen: the member's page, which is the program's window too, with its 24 click places
     press(4);
+    expect(st.sub?.kind).toBe('page');
+    expect([shown().boxes?.length, shown().areas?.length]).toEqual([1, 24]);
+    press(27);
     expect(shown().full).toBeUndefined();
   });
 });

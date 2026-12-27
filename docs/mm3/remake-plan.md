@@ -270,6 +270,10 @@ The item screen's notices and yes / no questions, its row prompt, the not-enough
 
 The item screen is the program's in every mode: the list and button panel, icons, arrows, click places, and the window of what an identified item does (game-rules 45.6). Still our pages: the member page with its boxes and pickers and exchanging places (next), the guild and its spell list, information, finds, traps, casting, the fight panel.
 
+## Round 30 (2026-12-27): the member page
+
+The member page, its twenty stat boxes, the question of exchanging places, the cursor and the mark on the strip are the program's (game-rules 45.7). Still our pages: the guild and its spell list (next: `rules29.py` already runs the guild's screens; the menu format and the list `OV4+0xF5B6` need composing), information, finds, traps, casting, the fight panel, quick reference.
+
 ## Order of work to a finished game
 
 Found by going through the ports' host calls and the event commands of the user's maps (106 maze records), not by

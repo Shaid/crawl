@@ -38,6 +38,7 @@ import { runSquare, type AskKind, type SquareIo } from './squares.ts';
 import { overlayString, readList, type Box } from './boxes.ts';
 import type { TownShown } from './town-windows.ts';
 import { itemScreenPicture, type ItemShown } from './item-boxes.ts';
+import { memberShown } from './member-boxes.ts';
 
 export const EXE_NAME = 'Might&MagicIII';
 /** `world.json` of `npm run mm3:extract` */
@@ -413,7 +414,8 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
     emit();
     // described before the memory goes back: the screen shows what the keys so far have done
     const s = e.screen;
-    const shown = s.screen === 'items' && page ? { boxes: (page as ItemShown).boxes, areas: (page as ItemShown).areas, boxed: true, full: true } : null;
+    const windows = s.screen === 'items' ? (page as ItemShown | null) : memberShown(m, st.world.stat, s);
+    const shown = windows ? { boxes: windows.boxes, areas: windows.areas, boxed: true, full: true } : null;
     // ours, for a host without the program's windows (and what a bot reads): the list of things stays under a notice
     const lines = subLines(st, s.screen === 'items' && (s.wait.want === 'message' || s.wait.want === 'confirm') ? { ...s, wait: { want: 'command', member: s.wait.member, page: s.wait.page, selected: -1, mark: -1 } } : s);
     m.bytes.set(before);
@@ -1046,14 +1048,14 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'quick reference', grade: 'open', note: 'ours stands in' },
   { area: 'monsters\' shots and their volley', grade: 'code', note: 'routines harnessed on their own; missiles drawn as the composer lists them, how long a step shows is ours' },
   { area: 'spells that open a display of their own (two)', grade: 'harness', note: 'what they list; the windows are ours' },
-  { area: 'member page: the twenty stat boxes', grade: 'harness', note: 'the text calls, printed with the program\'s own strings; layout ours' },
+  { area: 'member page: the page, its twenty stat boxes and the question of exchanging places', grade: 'harness', note: 'windows and words at every key wait against the program on made-up strings; icons, cursor, mark and click places are code grade; nothing compared with the running game' },
   { area: 'hirelings\' pay at dawn, leaving, and the save at sign-in', grade: 'harness', note: 'the save\'s files and map state are not ported' },
   { area: 'the guarded halls\' next wave', grade: 'harness', note: 'the monsters; the reload of their pictures is code grade' },
   { area: 'the inn\'s roster screen and character creation: what each key does', grade: 'harness', note: 'whole screens with scripted keys; the pages are ours. Signing in writing the party into the roster is code grade' },
   { area: 'the windows of the map squares, the signs and the title', grade: 'harness', note: 'window open, frame and printer against the program on made-up text; not compared with the running game' },
   { area: 'the windows of the town services (not the guild or the item screens)', grade: 'harness', note: 'words and windows at every key wait against the program on made-up strings; pictures and click areas are code grade' },
   { area: 'the item screen: its page in every mode, the notices and questions over it, what an identified item does', grade: 'harness', note: 'words, windows, icons and click places against the program on made-up strings and tables; which wait shows what is code grade, and nothing is compared with the running game' },
-  { area: 'menus and page layouts of the guild, member and casting screens', grade: 'open' },
+  { area: 'menus and page layouts of the guild and casting screens', grade: 'open' },
   { area: 'music and effects: the player, the effect switch, the maps\' songs', grade: 'harness', note: 'audio.device requests and the player\'s memory; the four channels as we play them are code grade, not compared with a machine, and nobody has listened' },
   { area: 'when songs change (services, party death), which fight and shop sounds reach the player', grade: 'code' },
   { area: 'copy protection', grade: 'open', note: 'not run' },

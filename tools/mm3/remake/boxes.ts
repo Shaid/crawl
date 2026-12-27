@@ -49,11 +49,11 @@ export function format(text: string, args: readonly (string | number)[]): string
  * A draw list of the data segment as items: `0xFFFF` and a sheet, then items of x, y, flags, frame. The sheet longs are
  * addresses the program writes; `sheets` names them in the order they stand, `at` overrides an item's place.
  */
-export function readList(m: Mem, list: number, sheets: readonly string[], place: (item: number) => Partial<ListItem> = () => ({})): ListItem[] {
+export function readList(m: Mem, list: number, sheets: readonly string[], place: (item: number) => Partial<ListItem> = () => ({}), most = 16): ListItem[] {
   const out: ListItem[] = [];
   const word = (o: number) => m.r16(g(list) + o);
   let o = 0, header = 0, sheet = '';
-  while (out.length < 16) {
+  while (out.length < most) {
     if (word(o) === 0xffff) {
       if (word(o + 2) === 0 && word(o + 4) === 0 && header >= sheets.length) break;
       sheet = sheets[header++] ?? '';

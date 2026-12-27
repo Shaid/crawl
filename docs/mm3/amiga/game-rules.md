@@ -959,7 +959,7 @@ saves, loads and gets on. Two things it met were taken back to the program:
 | Fight panel, quick fight options | root `0x115E8`, `0x123F2` | E7,1,59,48; E2,0,5D,92 | keys | ours |
 | Quick reference | `R+0xA698` | 0,0,140,92 | key | ours |
 | Item screen | `OV7+0x0F1C` | 0,0,140,6C and 0,65,140,2D | keys, buttons, rows | in (45.6) |
-| Member page, stat boxes, pickers | `OV7` | 0,0,140,92 and others | keys | ours |
+| Member page, stat boxes, exchange of places | `OV7+0x0A96`, `+0x2F42`, `+0x2660` | 0,0,140,92; 8F wide boxes; 32,70,D8,24 | keys, places | in (45.7) |
 | Information page, character page box | `OV4+0xBE26`, `+0xB90C` | 58,1C,A0,D0; 50,1C,B0,78 | key | ours |
 | Casting screen and the spells' own windows | `OV8` (about 10 calls) | E2,0,5D,92 and others | keys | ours |
 | Roster, creation, inn sign-in | `OV3`, `OV6`, `OV4+0x14B04` | several | keys | ours (pages drawn by earlier ports, frames not these) |
@@ -1000,3 +1000,14 @@ saves, loads and gets on. Two things it met were taken back to the program:
 - Vectors: `rules_oracle/rules31.py`, `vectors/item-page.json.gz` (made-up strings, names and price tables): 1,497 pages at key waits of 160 whole screens, 300 identified items, 400 click points, 0 different. Null controls (every string changed, another member, icons moved by one, another slot, the point moved) fail. Port: `tools/mm3/item-page.ts`, `item-windows.ts`, `remake/item-boxes.ts`.
 - Seen in the browser (member page, then I): the page, a chosen row, the throw-away question, the row prompt, the DOS pictures. The shelves, deals and the identified window were not seen on screen.
 
+### 45.7 The member page (round 30)
+
+- The page: window (0,0,0x140,0x92; pen 1, 0x96, style -1) holding one format of the overlay with the draw list `A4-0x2E50` (24 icons of `view.icn`) and the page's text (`+0x1DF2`). Values go in as words without their sign, hit points and spell points with it; the colour of a value is `+0x09AA` (under 1, above the usual, at it, at least a quarter, less). The fourth column shows the party's gold for a roster place under 20, else level squared times 20. **harness**.
+- The page is printed again after the item screen, the quick reference, the awards and a change of member (the change prints the page's text alone, over the standing window). It is not printed again after a stat box, a key that means nothing or an exchange of places. **harness**.
+- Stat boxes: style 4, 0x8F wide, at the places of `A4-0x3D09` (x) and `-0x3CF5` (y). Heights by box: 52 (seven attributes), 53, 53, 42, 42, 42, 80, skills and condition 9 a line plus 26 (moved up half the lines, kept above 199), 43 four times. The awards take a window of the page's size (style -3). An award that needs two of three quest flags and has not got them leaves its line empty (`+0x2DC4`). The condition box counts the sixteen conditions, the four protections and the "all well" line. **harness**.
+- Exchange: window (0x32,0x70,0xD8,0x24), style 4, with `esc.icn`; its click place (0xEB,0x78). **harness** for the window, **code** for the button and place.
+- Cursor: the box at `A4-0x1049`, frame 49 of `view.icn` at `A4-0x3C87[box / 5]`, `-0x3C83[box % 5]`; the key reader (`R+0x76CE`) moves it with 240 / 241 (a column) and 242 / 243 (a box) and answers Enter with it. The mark on the strip is `global.icn` frame 2 at (38 n + 10, 0x94). Click places of the page are tables `A4-0x30EE` and on, 24 areas whose number is the key. **code**.
+- Quirk kept: in a fight the exchange takes a place for a record number, and the page's roster place is asked for the record at that place.
+- Vectors: `rules_oracle/rules32.py`, `vectors/member-page.json.gz` (made-up strings and names): 60 whole runs, 949 key waits, 307 stat boxes, 88 exchange waits, 0 different; the 160-run set in `generated/`: 2,444 key waits, 815 stat boxes, 201 exchange waits, 0 different. Null controls (every string changed, another member) fail. Port: `tools/mm3/member-windows.ts`, `cformat.ts`, `member.ts`, `remake/member-boxes.ts`.
+- Looked at (shell view without a browser, both picture sets): the page, stat boxes, the awards, the exchange question, another member. The item screen was also looked at inside a fight and making room with full packs.
+- Not ported: the quick reference (the key does nothing here). Not compared with the running game.

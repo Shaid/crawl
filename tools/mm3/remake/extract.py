@@ -187,7 +187,8 @@ def main():
     for n in ('train.out', 'weapon.out', 'temple.out', 'tavern.out', 'inn.out', 'guild.out', 'bank.out', 'esc.icn', 'train.icn', 'bank.icn', 'bank2.icn'):
         add(n, quiet=True)
     # the item screen: the icons of its rows, and the buttons of each of its modes
-    for n in ('equip.icn', 'items.icn', 'buy.icn', 'sell.icn', 'duplicat.icn', 'detect.icn'):
+    # the member page's boxes and cursor are `view.icn`
+    for n in ('equip.icn', 'items.icn', 'buy.icn', 'sell.icn', 'duplicat.icn', 'detect.icn', 'view.icn'):
         add(n)
     back = named.get('back.raw') or keyed.get(amiga_hash('back.raw'))
     assert back and len(back) == 40000

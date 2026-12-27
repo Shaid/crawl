@@ -1,5 +1,6 @@
 /** What a key means while a screen of the program's is up, a fight is on, or the party stands still: a player's keys only. */
 import type { Mm3Cmd } from './engine';
+import { PAGE_ENTER } from '../member.ts';
 import { MOVE } from '../walk.ts';
 
 /** the program's dispatcher codes behind the letters of a fight */
@@ -20,7 +21,11 @@ function screenKey(kind: string, code: string): number | null {
   if (kind === 'stat' || kind === 'identify' || kind === 'detect') return enter || code === 'Space' ? 13 : null;
   // the page's twenty stat boxes by letter
   if (kind === 'page' && STAT_KEYS.includes(code)) return STAT_KEYS.indexOf(code);
-  if (kind === 'page') return member ? 200 + Number(member) : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : code === 'KeyI' ? 73 : code === 'KeyE' ? 69 : null;
+  if (kind === 'page') {
+    // the boxes' cursor: left and right step a column, up and down a box; Enter opens the box it stands on
+    const keys: Record<string, number> = { KeyI: 73, KeyE: 69, ArrowLeft: 240, ArrowRight: 241, ArrowUp: 242, ArrowDown: 243 };
+    return member ? 200 + Number(member) : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : enter ? PAGE_ENTER : keys[code] ?? null;
+  }
   if (kind === 'exchange') return member ? 200 + Number(member) : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : null;
   if (kind === 'number') return digit !== undefined ? 48 + Number(digit) : enter ? 13 : null;
   if (kind === 'message') return enter || code === 'Space' ? 13 : null;

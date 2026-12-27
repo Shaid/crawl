@@ -1,20 +1,25 @@
 /**
  * A member's page `OV7+0x0A96(n)`: its keys (I or the fourth button the item screen `OV7+0x0F1C(member, 0)`, 1-8
- * another member, Esc out). The stat boxes (keys 0..19) are `rules7.ts` `statBox`; the page's layout and the quick reference are not ported.
+ * another member, Esc out). The stat boxes (keys 0..19) are `rules7.ts` `statBox`; what stands on screen is `member-windows.ts`. The quick reference is not ported.
  */
 import { g, type Mem } from './rules-mem';
 import { CHAR0, CHAR_SIZE } from './rules';
 import { itemScreen, type ItemHost } from './items';
 
 export interface MemberHost extends ItemHost {
-  page(member: number): number;
+  /** `place`: where the member stands in the strip (the program marks it); `index`: the record the program takes that place
+   * for when it asks for the roster place (after an exchange in a fight the two differ from `member`) */
+  page(member: number, place?: number, index?: number): number;
   /** the key wait of the exchange of places; absent = the page's own */
-  exchange?(member: number): number;
+  exchange?(member: number, place?: number): number;
   /** the harness comparison stands in for the item screen */
   items?(ch: number): { used: boolean; member: number };
   /** a stat box (`OV7+0x2F42`, keys 0..19); it waits for a key */
-  stat?(member: number, box: number): void;
+  stat?(member: number, box: number, place?: number): void;
 }
+
+/** Enter on the page: the box the cursor stands on. The program's key reader answers it itself (`R+0x76CE`); 13 is box 13 here */
+export const PAGE_ENTER = 0x10d;
 
 export function memberPage(m: Mem, who: number, host: MemberHost): void {
   const mode = m.r8(g(-0x104a));
@@ -23,17 +28,37 @@ export function memberPage(m: Mem, who: number, host: MemberHost): void {
   let c = at(who);
   // the place the shown member was chosen by; the item screen's own switching leaves it (`8(a5)`)
   let place = who;
+  // the stat boxes' cursor (`-0x1049`): the program's key reader moves it with the arrows and answers Enter with its box
+  m.w8(g(-0x1049), 0);
+  // what the page was last printed for: a box, an exchange or a key that means nothing leaves the print standing
+  let printed = c, index = at(who);
+  const print = () => { printed = c; index = at(place); };
   for (;;) {
-    const k = host.page(c);
+    let k = host.page(printed, place, index);
+    const cursor = m.r8(g(-0x1049));
+    // columns of five: left and right arrows (240, 241) step a column, up and down (242, 243) a box
+    if (k >= 240 && k <= 243) {
+      const to = cursor + [-5, 5, -1, 1][k - 240]!;
+      if (to >= 0 && to < 20) m.w8(g(-0x1049), to);
+      continue;
+    }
+    if (k === PAGE_ENTER) k = cursor;
+    else if (k >= 0 && k < 20) m.w8(g(-0x1049), k);
     if (k === 27 || k === 23) break;
-    if (k >= 201 && k <= 208) { if (k - 201 < m.r8(g(mode === 2 ? 0x1f74 : -0x1672))) { place = k - 201; c = at(place); } continue; }
+    if (k >= 201 && k <= 208) { if (k - 201 < m.r8(g(mode === 2 ? 0x1f74 : -0x1672))) { place = k - 201; c = at(place); print(); } continue; }
     if (k === 69 || k === 22) {
       m.w8(g(-0x104a), mode);
-      [place, c] = exchange(m, place, () => (host.exchange ?? host.page)(c));
+      const was = place;
+      [place, c] = exchange(m, place, () => (host.exchange ?? host.page)(printed, was, index));
+      // the two records have changed places under the standing print: it follows its member
+      if (place !== was) { const moved = (n: number) => (n === was ? place : n === place ? was : n); printed = moved(printed); index = moved(index); }
       m.w8(g(-0x104a), 10);
       continue;
     }
-    if (k >= 0 && k < 20) { host.stat?.(c, k); continue; }
+    // the awards take the page's place, which is printed again after them
+    if (k >= 0 && k < 20) { host.stat?.(c, k, place); if (k === 14) print(); continue; }
+    // the quick reference (ours is not the program's): the page is printed again after it
+    if (k === 81 || k === 21) { print(); continue; }
     if (k !== 73 && k !== 20) continue;
     m.w8(g(-0x104a), mode);
     // using from the page is barred in a fight
@@ -42,6 +67,7 @@ export function memberPage(m: Mem, who: number, host: MemberHost): void {
     if (r.used) { m.w8(g(-0x32e1), 1); break; }
     m.w8(g(-0x104a), 10);
     c = r.member;
+    print();
   }
   m.w8(g(-0x33a5), 0);
   m.w8(g(-0x104a), mode);

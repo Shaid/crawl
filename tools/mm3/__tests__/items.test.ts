@@ -71,6 +71,8 @@ describe.skipIf(!existsSync(EXE))('mm3 member page keys against the program (OV7
     for (const v of vectors) {
       const init: Record<string, number> = {};
       for (const [d, x] of Object.entries(v.own)) init[A4V + Number(d)] = x;
+      // the boxes' cursor: written by the page and by the program's key reader, which these vectors stand in for and filter out
+      init[g(-0x1049)] = 0;
       const m = new StrictMem(init, {}), calls: P['calls'] = [], back = [...v.back];
       let used = 0;
       const none = () => { throw new Error('the item screen is stood in for'); };
@@ -83,7 +85,7 @@ describe.skipIf(!existsSync(EXE))('mm3 member page keys against the program (OV7
           return { used: x < 0, member: x };
         },
       });
-      const fin = Object.entries(m.changes() as Record<string, number>).map(([a, x]) => [Number(a) - A4V, x] as [number, number]).sort((a, b) => a[0] - b[0]);
+      const fin = Object.entries(m.changes() as Record<string, number>).map(([a, x]) => [Number(a) - A4V, x] as [number, number]).filter(([d]) => d !== -0x1049).sort((a, b) => a[0] - b[0]);
       expect({ used, calls, fin }).toEqual({ used: v.used, calls: v.calls, fin: v.fin });
     }
   });
