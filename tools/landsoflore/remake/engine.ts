@@ -24,7 +24,7 @@ import { drawItems, drop, placeOf, pickAt, pickDraws, pickUp, placeInLevel, plac
 import { drawItemShape, SCREEN_H, SCREEN_W } from '../blit.ts';
 import { newCompass, swingCompass, type Compass, type CompassOp } from '../compass.ts';
 import { chosenSpell, closeList, itemFunction, learnSpell, magicButton, newList, pickMember, pickNone, spellTable, strengthButton, within, type MagicHost, type Spell } from '../magic.ts';
-import { breakIce, thaw } from '../spells.ts';
+import { breakIce, thaw, SINE_AT } from '../spells.ts';
 import { healTables, healTint, wsaHead, type PicCall } from '../spell-picture.ts';
 import { BUTTON as BUTTON_BOX, buttonPlaces, textWidth, type Spacing } from '../text.ts';
 import { addMember, removeMember, startGoods, clearItems, drawPanel, makeItem, ITEMS, ITEM, ITEM_COUNT, panelPlaces, partySize, partyTables, record, RECORD, RECORDS, type PanelOp } from '../party.ts';
@@ -61,7 +61,7 @@ export type LolCmd =
   | { kind: 'attack'; member: number }
   | { kind: 'rowScroll'; step: -1 | 1 }
   | { kind: 'select'; step: 1 | -1 };
-export type LolEvent = { type: 'blocked' } | { type: 'sound'; id: number } | { type: 'note'; text: string } | { type: 'error'; text: string };
+export type LolEvent = { type: 'blocked' } | { type: 'sound'; id: number } | { type: 'music'; track: number } | { type: 'note'; text: string } | { type: 'error'; text: string };
 
 export interface LolView {
   level: number; wallSet: string; block: number; x: number; y: number; facing: number;
@@ -584,6 +584,9 @@ function magic(s: LolState): MagicHost {
   return {
     picture: { out, heads: heads[0] && heads[1] ? [wsaHead(heads[0]), wsaHead(heads[1])] : null, tables: healTables(exe) },
     ...h, cry: h.cry!, spells: spellsOf(s.world.exe),
+    sine: angle => { const p = SINE_AT + 2 * (angle & 0xff); return (((exe[p]! | (exe[p + 1]! << 8)) << 16) >> 16); },
+    shapeHead: i => s.world.decos.shps['FIREBALL.SHP']?.[i] ?? { width: 1, height: 1 },
+    magicOn: (block, member, what) => { const outer = s.emc; s.emc = null; runScript(s, block, 0x20, what, member); s.emc = outer; },
     frames: name => { const file = s.world.tims?.[name.toUpperCase()]; return file ? wsaHead(file).count : 0; },
     message: id => magicLine(s, id, id === 0x4043 ? s.caster : -1),
     chosen: () => {}, levels: () => {}, restore: () => { s.pick = false; }, pick: () => { s.pick = true; },
@@ -975,7 +978,7 @@ function loadMonsterShapes(s: LolState, file: string, slot: number, anim: number
 }
 
 /** script functions 12, 15 to 18 and 73; null for any other */
-const SHOW_ONLY = new Set([26, 36, 37, 38, 42, 74, 181, 57, 58, 99, 100, 106, 140, 141, 142, 143, 188]);
+const SHOW_ONLY = new Set([26, 36, 37, 38, 42, 74, 181, 57, 58, 99, 106, 140, 141, 142, 143, 188]);
 
 function itemNative(k: number, s: LolState, e: EmcState): number | null {
   if (k === 114) return launchNative(s.g, Array.from({ length: 9 }, (_, i) => e.arg(i)), fighting(s));
@@ -1040,7 +1043,9 @@ function itemNative(k: number, s: LolState, e: EmcState): number | null {
   if (k === 189) return price(s.world.exe, e.arg(0));
   if (k === 116) return rowFull(s.g) ? 1 : 0;
   if (k === 172) return swapFromRow(s.g, e.arg(0), i => setHand(s.g, i, hand(s)), i => kindOf(s.g, i));
-  // sound (36, 42, 57, 58, 74, 99, 100, 106), a picture effect (181), portraits (26), the pages of a scene (140 to 143) and the speaking of a sum (188): nothing a
+  // the script asks for a piece of music by its number (100; 99 loads it, which the remake has no need of)
+  if (k === 100) { s.events.push({ type: 'music', track: e.arg(0) }); return 1; }
+  // sound (36, 42, 57, 58, 74, 99, 106), a picture effect (181), portraits (26), the pages of a scene (140 to 143) and the speaking of a sum (188): nothing a
   // script reads back and nothing the remake shows (hyp, by name of the calls)
   if (SHOW_ONLY.has(k)) return 1;
   return null;

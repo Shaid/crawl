@@ -7,6 +7,7 @@
 import { dropCarried, moveMonster, monsterAt, setState } from './monsters.ts';
 import { ahead as movedOn, fall } from './monster-turn.ts';
 import { experience, harmOne, hurt, timed } from './monster-blow.ts';
+import { makeItem } from './party.ts';
 import type { FlyHost } from './flying.ts';
 import type { Mem } from './magic.ts';
 import type { Picture } from './spell-picture.ts';
@@ -18,7 +19,16 @@ export interface SpellHost extends FlyHost {
   picture?: { out: Picture };
   /** frames of an animation file, as its head says */
   frames?(name: string): number;
+  /** the program's sine table (256 signed words, a turn) */
+  sine(angle: number): number;
+  /** height and width of one of `fireball.shp`'s shapes, as its head says */
+  shapeHead(shape: number): { height: number; width: number };
+  /** `0845:1343` with flag 0x20: the block's script is told of a spell of kind `what` cast by `member` */
+  magicOn(block: number, member: number, what: number): void;
 }
+
+/** where the program's sine table lies in its file (segment 19c9, from 0x530) */
+export const SINE_AT = 0x1d9c0;
 
 const PARTY = 0x7fd0, DIR = 0x7fdf, LEVEL = 0x7fe5, BLOCKS = 0x8203, MARKS = 0x8080;
 /** a mark on a square (+9 of its record): it stops spells, and a blow of the party breaks it instead of striking */
@@ -203,4 +213,79 @@ export function spell8(g: Mem, h: SpellHost): void {
     hurt(g, id, harmOne(g, 0xffff, id, 15, 6, 2, h), 0xffff, 2, 6, h);
     id = g.f16(monsterAt(id & 0x7fff));
   }
+}
+
+/** one of spell 3's falling balls: where it lands, how high it still is, how fast it falls, and its burst */
+interface Ball { live: boolean; x: number; y: number; angle: number; height: number; speed: number; burst: boolean; frame: number }
+
+/** `2d03` +0x0649: one ball as it stands now. The picture's calls are `shape`, x, y, flags (0x1004: see-through and
+ *  scaled, 4: scaled), width and height in 256ths. All in the program's 16 bits: the height's share overflows */
+function drawBall(g: Mem, b: Ball, h: SpellHost): void {
+  const small = g.u16(0x4b02), narrow = g.u16(0x4b04), eighth = Math.trunc(b.height / 8);
+  const draw = (shape: number, flags: number) => {
+    const { height, width } = h.shapeHead(shape);
+    const sh = Math.trunc(s16(((height + small + eighth) << 8) & 0xffff) / height) & 0xffff;
+    const sw = Math.trunc((((width + narrow + eighth) << 8) & 0xffff) / width) & 0xffff;
+    const y = s16(b.y + ((h.sine((b.angle + 0x40) & 0xff) * b.height) >> 16) - Math.trunc(s16(height + small + eighth) / 2));
+    const x = s16(b.x + ((h.sine(b.angle & 0xff) * b.height) >> 16) - (((width + narrow + eighth) & 0xffff) >>> 1));
+    out(h, 'ball', shape, x, y, flags, sw, sh);
+  };
+  if (!b.burst) { draw(0, 0x1004); return; }
+  const under = b.frame < 6 ? g.u8(0x08b4 + b.frame) : 0xff, over = b.frame < 6 ? g.u8(0x08ae + b.frame) : 0xff;
+  if (under !== 0xff) draw(s8(under), 0x1004);
+  if (over !== 0xff) draw(s8(over), 4);
+}
+
+/** `2d03:002a`, spell 3: harm of kind 4 to the monsters of the first square that has any, looking from the party's
+ *  own square two squares ahead; then balls of fire fall on the view, the first of which bursts */
+export function spell3(g: Mem, caster: number, power: number, h: SpellHost): void {
+  const balls = power === 0 ? 4 : power === 1 ? 5 : power === 2 ? 6 : 5;
+  let block = g.u16(PARTY), steps = 0;
+  const thing = makeItem(g, 9);
+  for (;;) {
+    h.blockScript(block, 0x200, thing);
+    let id = first(g, block);
+    if (id & 0x8000) {
+      for (let n = 0; id & 0x8000 && n < 60; n++) {
+        const harm = harmOne(g, caster, id, g.u16(0x08c6 + 2 * power), 4, 1, h), at = monsterAt(id & 0x7fff);
+        id = g.f16(at);
+        g.w16(0x2144, 1);
+        hurt(g, 0x8000 | (s8(g.f8(at + 0x16)) & 0xffff), harm, caster, 2, 4, h);
+        g.w16(0x2144, 0);
+      }
+      break;
+    }
+    // (`0x531e`: the side of the square the walk would leave it by is not looked at: the side behind is)
+    if (g.u8((0x531e + s8(g.u8(BLOCKS + 10 * block + (g.u16(DIR) ^ 2)))) & 0xffff) & 7) break;
+    block = (block + g.u16(0x2236 + 2 * g.u16(DIR))) & 0x3ff;
+    if (++steps >= 3) break;
+  }
+  h.deleteItem(thing);
+  const far = Math.min(3, (power < 3 ? 1 : 0) + steps);
+  g.w16(0x4b04, -16 * far);
+  g.w16(0x4b02, -16 * far);
+  const loaded = g.u16(0x08ba) !== 1;
+  if (loaded) { out(h, 'load', 'fireball.shp'); g.w16(0x08ba, 1); }
+  h.cry?.(0x45);
+  let left = balls > 3 ? balls - 3 : 1;
+  const list: Ball[] = [];
+  for (let i = 0; i < left; i++) list.push({ live: true, x: 200, y: 60, angle: 200 + (i * 50) % 255, height: 1000, speed: 10, burst: false, frame: 0 });
+  out(h, 'keep');
+  for (let n = 0; left && n < 4000; n++) {
+    list.forEach((b, i) => {
+      if (!b.live) return;
+      drawBall(g, b, h);
+      if (b.burst) {
+        if (++b.frame >= 6) { b.live = false; left--; }
+        return;
+      }
+      b.speed = b.speed < 40 ? b.speed + 2 : 40;
+      if (b.height >= b.speed) { b.height -= b.speed; return; }
+      if (i >= 1) { b.live = false; left--; } else { b.height = 0; b.speed = 0; b.burst = true; b.frame = 0; }
+      h.cry?.(g.u16(0x08be + 2 * far));
+    });
+    out(h, 'flip');
+  }
+  h.magicOn(block, caster, 3);
+  if (loaded) g.w16(0x08ba, 0);
 }

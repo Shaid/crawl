@@ -532,7 +532,7 @@ The spells' records are 28 bytes each in the program's own file at segment `27dd
 relocated `37dd`): name string, four magic costs, two unused words, four costs in hit points, two words, the routine's
 number and a flag. Ten records are filled. The port reads them from the user's file.
 
-Not ported here: spell 3 (2 and 5 to 7 are in § 4.18, 4, 8 and 9 in § 4.19; spells 0 and 1 have their pictures, § 4.14), the lines the
+Not ported here: the lines the
 program prints for blows and levels.
 
 ### 4.14 Spell pictures, a wall click, locked controls (2026-12-27)
@@ -710,6 +710,46 @@ at once, where the program fades over 40 ticks.
 offset, with no window, and copies to the screen the rectangle of the file's width and height at the given place. So a
 picture larger than the view runs over the frame, and rows or columns outside the rectangle are not shown. The remake
 copies the same rectangle.
+
+### 4.20 Spell 3 (2026-12-27, round 27; `tools/landsoflore/spells.ts`)
+
+Unit `2d03` (entry +0x002a; ball drawer +0x0649; its eight shapes are `FIREBALL.SHP`). Harness:
+`SPELLS=2,6,5,4,8,9,3 turns.py spells 280`: 280 made-up worlds, 14,900 runs, none without verdict, none different; 91
+casts of spell 3 reached their picture (16 to 34 per strength). Its harm, sounds, burst-frame tables, the program's
+sine table and the shape heads are overwritten with made-up numbers.
+
+| Step | What the program does | Grade |
+|---|---|---|
+| thing | a thing of kind 9 is made (`07bc:012d`) and deleted again (`044c`) | harness |
+| walk | from the party's own square, up to three squares ahead: the block script is told (flag 0x200, the thing); the first square with monsters takes the harm (kind 4, the strength's number) on each of them; an empty square is left unless its side facing back meets `0x531e` bits 7 | harness |
+| picture | 4, 5, 6 or 5 balls by strength, less three, at least one, start at height 1000 and speed 10 (+2 a tick to 40), at one tick a frame; the first bursts in six frames of two shapes (one see-through), the others vanish on landing; a sound at each landing. Sizes and places shrink by 16 for each step walked (one more below the highest strength, at most 48) | harness (drawing calls, not pixels) |
+| after | the block script is told (flag 0x20, the caster, 3) | harness |
+
+The picture's sizes are worked in 16 bits, so the height's share overflows for large values; this is kept. The
+program's loop also reads ball records that were never made (null pointers); the port does not. The remake plays the
+calls over the kept screen (**code**), seen once in the browser at the highest strength from a set-up state; not
+compared with the running game.
+
+### 4.21 Sound (2026-12-27, round 27; `tools/landsoflore/sound/`, `remake/sound.ts`)
+
+All **code** (read, not compared with a running game) unless said otherwise.
+
+- Requests: `067a:02f5` (effect at a square: loudness by distance, halved per wall), `0401` / `0417` (effect), `01d1`
+  (music by number, from 250), `003e` (load a level's music file). Script functions 99 and 100 are load and play.
+- An effect number has an entry of two words at segment `26a4` +0x9e2: a sample's name (index into 10-byte names at
+  +0xf0; -1 none) and a priority. With a name that does not start `X` or `EM` and whose `.VOC` is in `VOC.PAK`, the
+  sample plays; otherwise the number goes to the FM driver. Samples are unpacked 8-bit PCM in Creative Voice files.
+- Music: 3-byte entries at segment `26a4`+0 (level, letter, sound number in `LORE<nn><letter>.ADL`).
+- `.ADL` files here: 250 words (sound number to program, FFFF none), then the program data.
+- Drivers, in `DATA/DRIVERS.PAK` on the disc: `ALFX.DRV` (Westwood's AdLib driver, a later revision of the one in the
+  Eye of the Beholder programs: the note tables match, the code does not), and Miles AIL `.ADV` drivers for MIDI and
+  digital sound. `LORESFX.XMI`, `LORESFX.C55` and `.PCS` in `GENERAL.PAK` serve the other devices. Speech is in the
+  `.TLK` files (not surveyed beyond their being Voice files).
+- `ALFX.DRV`: far call of byte 0 with the function in BX (returns with IRET; 3 reset, 4 data, 6 play); far call of byte
+  3 is one timer tick. The tick rate the program uses is not traced (**hyp**: 72.8 a second).
+
+The remake's clips (`npm run lol:sound`): samples copied; FM effects and music are the user's driver run offline under
+Unicorn (`sound/capture.py`) and rendered by our OPL2 model, which was never compared with a chip. **Nobody has listened.**
 
 ## 5. Clocks
 

@@ -11,7 +11,7 @@ import { monsterAt } from './monsters.ts';
 import { healTables, sparkPicture, type Picture, type WsaHead } from './spell-picture.ts';
 import type { TurnMemory } from './monster-turn.ts';
 import { afflict, changePoints, endKinds, experience, harmOne, hurt, timed } from './monster-blow.ts';
-import { spell2, spell4, spell5, spell6, spell8, type SpellHost } from './spells.ts';
+import { spell2, spell3, spell4, spell5, spell6, spell8, type SpellHost } from './spells.ts';
 
 /** the party's memory, with the C library's dice (`0000:0a6a`) */
 export type Mem = TurnMemory & { rand(): number };
@@ -190,6 +190,7 @@ export function cast(g: Mem, caster: number, spell: number, power: number, h: Ma
   if (r.fn === 0) spark(g, who, strength, h);
   else if (r.fn === 1) { if (strength < 3) { h.message(0x4040); h.pick(); } else healing(g, -1, strength, h); }
   else if (r.fn === 2) spell2(g, who, strength, h);
+  else if (r.fn === 3) spell3(g, who, strength, h);
   else if (r.fn === 4) spell4(g, strength, h);
   else if (r.fn === 8) spell8(g, h);
   else if (r.fn === 5) spell5(g, who, strength, h);

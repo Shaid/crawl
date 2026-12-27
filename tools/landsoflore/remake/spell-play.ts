@@ -7,7 +7,7 @@ import { blitFrame, tintRect, tintTable, type PicCall } from '../spell-picture';
 import type { Wsa } from '../wsa';
 import type { LolView } from './engine';
 
-export interface SpellArt { sparks: [Wsa, Wsa]; heal: BlitShape[]; small: BlitShape[]; /** by file name, as a `load` call says it */ file?(name: string): Wsa | null | undefined }
+export interface SpellArt { sparks: [Wsa, Wsa]; heal: BlitShape[]; small: BlitShape[]; /** the third spell's */ balls?: BlitShape[]; /** by file name, as a `load` call says it */ file?(name: string): Wsa | null | undefined }
 export interface SpellFrame { screen: Uint8Array; ticks: number; /** how far the view's colours are turned to blue, 0 to 1 */ tone?: number; /** a flash: the red, green and blue bits brightened */ flash?: number }
 export interface SpellStage {
   /** the screen before the cast, as colour numbers (not changed) */
@@ -48,10 +48,15 @@ export function spellFrames(spell: NonNullable<LolView['spell']>, art: SpellArt,
   };
   spell.calls.forEach((call: PicCall, at) => {
     const [op, ...a] = call as [string, ...number[]];
-    if (op === 'keep') kept.set(front);
+    if (op === 'keep') { kept.set(front); back.set(front); }
     else if (op === 'back') { page(a[0]!).set(kept); clean = null; }
     else if (op === 'page') current = page(a[0]!);
     else if (op === 'view') { stage.view(front); clean = null; }
+    else if (op === 'ball') {                           // one falling ball of spell 3 on the screen as it was
+      const [n, x, y, flags, sw, sh] = a as [number, number, number, number, number, number];
+      const s = art.balls?.[n];
+      if (s) drawShape(back, s, x, y, WHOLE, false, null, sw, sh, null, flags & 0x1000 ? ghost : null);
+    } else if (op === 'flip') { out.push({ screen: back.slice(), ticks: 1, tone }); back.set(kept); }
     else if (op === 'wait') out.push({ screen: front.slice(), ticks: a[0]!, tone });
     else if (op === 'frame') {                          // one frame over the clean view, three ticks (spells 8 and 9)
       const w = loaded, under: Uint8Array = (clean ??= front.slice()), frame = w?.frames[a[0]! % w.frames.length];

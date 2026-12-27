@@ -23,7 +23,7 @@ import { closeList, itemFunction, learnSpell, magicButton, pickMember, pickNone,
 type Out = [string, ...number[]];
 type Poke = [string, number, string];
 interface Step { r?: number; m?: number; h?: number[]; a: number; i: Poke[]; w: Poke[]; c: Out[]; lost?: number }
-interface World { i: Poke[]; s: Step[]; /** fights: each kind of thing's script and type, and the made-up scripts */ kinds?: [number, number][]; code?: string; order?: number[]; /** things fly in this one */ flying?: number; /** the later spells are cast in this one */ spells?: number; flags?: number[] }
+interface World { i: Poke[]; s: Step[]; /** fights: each kind of thing's script and type, and the made-up scripts */ kinds?: [number, number][]; code?: string; order?: number[]; /** things fly in this one */ flying?: number; /** the later spells are cast in this one */ spells?: number; flags?: number[]; /** spell 3: the made-up sine table and shape heads */ sine?: string; heads?: [number, number][] }
 const EXE = join(__dirname, '../../../data/landsoflore/dosvga/MAIN.EXE');
 const read = (name: string) => JSON.parse(gunzipSync(readFileSync(join(__dirname, `../rules_oracle/vectors/${name}.json.gz`))).toString()) as World[];
 const all = read('turns'), fights = read('fights');
@@ -110,7 +110,10 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
     restore: () => {}, pick: () => { calls.push(['pick']); }, unported: () => { calls.push(['unported']); },
     // the later spells' pictures: the calls the program makes too (the made-up animations have seven frames)
     frames: () => 7,
-    picture: world.spells ? { out: (c: (string | number)[]) => { if (['load', 'anim', 'fade', 'frame'].includes(c[0] as string)) calls.push(c as Out); }, heads: null, tables: { large: () => [], small: () => [] } } : undefined,
+    sine: (a: number) => { const t = hex(world.sine ?? ''); return ((t[2 * a]! | (t[2 * a + 1]! << 8)) << 16) >> 16; },
+    shapeHead: (i: number) => { const [height, width] = world.heads![i]!; return { height, width }; },
+    magicOn: (block: number, member: number, what: number) => { calls.push(['magicOn', block, member, what]); },
+    picture: world.spells ? { out: (c: (string | number)[]) => { if (['load', 'anim', 'fade', 'frame', 'ball', 'flip'].includes(c[0] as string)) calls.push(c as Out); }, heads: null, tables: { large: () => [], small: () => [] } } : undefined,
   });
   for (const [n, step] of world.s.entries()) {
     put(g, step.i);
@@ -232,22 +235,27 @@ describe.skipIf(!existsSync(EXE))('the later spells in fights', () => {
   const exe = () => readFileSync(EXE);
   const casts = read('spells');
   // and the spell pictures' word, and the marks the freeze leaves
-  const parts: [number, number][] = [...DS_PARTS, [0x23ba, 0x23bc], [0x4d78, 0x4d84], [0x81f2, 0x81f9], [0x0b44, 0x0b46], [0x8080, 0x8082], [0x0c6e, 0x0c70], [0x0a6c, 0x0a6e], [0x0ff6, 0x0ff8], [0x2144, 0x2146], [0x7fb6, 0x7fb8]];
+  const parts: [number, number][] = [...DS_PARTS, [0x23ba, 0x23bc], [0x4d78, 0x4d84], [0x81f2, 0x81f9], [0x0b44, 0x0b46], [0x8080, 0x8082], [0x0c6e, 0x0c70], [0x0a6c, 0x0a6e], [0x0ff6, 0x0ff8], [0x2144, 0x2146], [0x7fb6, 0x7fb8], [0x4b02, 0x4b12], [0x08ba, 0x08bc]];
   const bad = (twist?: (g: LolRules) => void) => casts.map((w, i) => [i, play(exe(), w, twist, true, false, parts)]).filter(([, n]) => n! >= 0);
 
   it('equals the program run for run, with its calls for the pictures', () => {
     const steps = casts.flatMap(w => w.s);
     // casts that took their cost, by spell and strength: each must be there
-    for (const spell of [2, 4, 5, 6, 8, 9]) for (let power = 0; power < 4; power++) {
+    for (const spell of [2, 3, 4, 5, 6, 8, 9]) for (let power = 0; power < 4; power++) {
       expect(steps.filter(s => s.a === 6 && s.h![2] === spell && s.h![1] === power && s.c.some(c => c[0] === 'load' && String(c[1]) !== 'shatter.wsa')).length + (spell === 2 && power === 0 ? steps.filter(s => s.a === 6 && s.h![2] === 2 && s.h![1] === 0 && s.c.some(c => c[0] === 'cry' && Number(c[1]) === 0x47)).length : 0), `spell ${spell} strength ${power}`).toBeGreaterThan(10);
     }
     expect(steps.filter(s => s.a === 4 && s.c.some(c => c[0] === 'cry' && c[1] === 0xa6)).length).toBeGreaterThan(5);
     // monsters pushed away by spell 4
     expect(steps.filter(s => s.h?.[2] === 4 && s.c.some(c => c[0] === 'script' && c[2] === 0x800)).length).toBeGreaterThan(15);
+    // spell 3: casts that reached their picture, and bursts drawn
+    expect(steps.filter(s => s.h?.[2] === 3 && s.c.some(c => c[0] === 'magicOn')).length).toBeGreaterThan(60);
+    expect(steps.filter(s => s.c.some(c => c[0] === 'ball' && c[4] === 4)).length).toBeGreaterThan(40);
     expect(bad().slice(0, 8)).toEqual([]);
   });
 
   it.each([
+    ['another frame in the burst of spell 3', (g: LolRules) => { for (let i = 0; i < 12; i++) g.ds[0x08ae + i] = g.ds[0x08ae + i] === 0xff ? 1 : 0xff; }, 40],
+    ['another harm of spell 3', (g: LolRules) => { for (let i = 0; i < 4; i++) g.ds[0x08c6 + 2 * i] ^= 0x40; }, 10],
     ['another word of the second generator', (g: LolRules) => { g.ds[0x3e0d] ^= 0x10; }, 10],
     ['another number in the tables of harm', (g: LolRules) => { for (let i = 0; i < 4; i++) { g.ds[0x0b46 + 2 * i] ^= 2; g.ds[0x0b53 + i] ^= 1; g.ds[0x0ff8 + 2 * i] ^= 2; g.ds[0x0c8a + 2 * i] ^= 2; g.ds[0x0a66 + (i & 2)] ^= 2; } }, 20],
     ['walls that stop a spell', (g: LolRules) => { for (let w = 0; w < 0xf0; w++) g.ds[0x531e + w] ^= 1; }, 10],
@@ -299,7 +307,7 @@ describe.skipIf(!existsSync(EXE) || !existsSync(PLAY))('a fight from a state of 
 describe.skipIf(!existsSync(EXE))('things in flight', () => {
   const exe = () => readFileSync(EXE);
   const worlds = read('flying');
-  const parts: [number, number][] = [...DS_PARTS, [0x4dcc, 0x4e54], [0x8048, 0x804a], [0x7fb6, 0x7fb8]];
+  const parts: [number, number][] = [...DS_PARTS, [0x4dcc, 0x4e54], [0x8048, 0x804a], [0x7fb6, 0x7fb8], [0x4b02, 0x4b12], [0x08ba, 0x08bc]];
   const differing = (twist?: (g: LolRules) => void) => worlds.map((w, i) => [i, play(exe(), w, twist, true, false, parts)]).filter(([, n]) => n! >= 0);
 
   it('equals the program run for run: monsters\' shots, throws, script launches, function 117, leaving a level', () => {

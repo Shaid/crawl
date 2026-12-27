@@ -60,7 +60,7 @@ def main():
     # `magic`: fights in which the members also cast
     # `spells`: the same, with the later spells in the list (`SPELLS=2,6`), their own drawing stubbed by name only
     spells = sys.argv[1:2] == ['spells']
-    taught = [int(v) for v in os.environ.get('SPELLS', '2,6,5,4,8,9').split(',')]
+    taught = [int(v) for v in os.environ.get('SPELLS', '2,6,5,4,8,9,3').split(',')]
     magic = spells or sys.argv[1:2] == ['magic']
     # `flying`: fights in which things fly: monsters' ranged attacks, throws, script launches and function 117
     flying = sys.argv[1:2] == ['flying']
@@ -178,7 +178,7 @@ def main():
             return bytes(e.uc.mem_read(seg * 16 + ofs, 16)).split(b'\0')[0].decode('latin1')
 
         # (the two first spells use the same players; only the later spells' own units are noted here)
-        units = {addr_of(w)[0] for w in ('2d1b:0020', '2d28:0020', '2d4d:0020', '2d15:0020', '2d07:0020')}
+        units = {addr_of(w)[0] for w in ('2d1b:0020', '2d28:0020', '2d4d:0020', '2d15:0020', '2d07:0020', '2d03:002a')}
 
         def ours(emu):
             sp = emu.uc.reg_read(UC_X86_REG_SS) * 16 + emu.uc.reg_read(UC_X86_REG_SP)
@@ -198,6 +198,61 @@ def main():
             else:                   # a fade of the palette over a number of ticks
                 emu.drawn.append(['fade', a[13]])
         e.stub('0845:0d5e', None, 15, shown)
+
+        # spell 3 (unit 2d03): it makes a thing of kind 9 (the program's own routine then), loads eight shapes, takes
+        # three small records and draws them itself
+        third = addr_of('2d03:002a')[0]
+
+        def from_third(uc):
+            sp = uc.reg_read(UC_X86_REG_SS) * 16 + uc.reg_read(UC_X86_REG_SP)
+            return struct.unpack('<H', uc.mem_read(sp + 2, 2))[0] == third
+        s, o = addr('07bc:012d')
+        make = s * 16 + o
+        e.uc.hook_del(e.hooks.pop(make))
+        plain = e.stubs.pop(make)
+
+        def making(uc, a, size, ud):
+            if not from_third(uc):
+                e.stubs[make] = plain
+                e._stub(uc, a, size, ud)
+        e.uc.hook_add(UC_HOOK_CODE, making, None, make, make)
+        inner = e.stubs[(lambda p: p[0] * 16 + p[1])(addr('0845:1343'))][2]
+
+        def told_block(emu, a):
+            if from_third(emu.uc) and a[1] == 0x20:
+                emu.drawn.append(['magicOn', a[0], a[2], a[3]])
+            else:
+                inner(emu, a)
+        e.stub('0845:1343', None, 6, told_block)
+
+        def shape_file(emu, a):
+            if from_third(emu.uc):
+                emu.drawn.append(['load', cstring(a[1], a[0]).lower()])
+        e.stub(addr_of('2ded:002f'), None, 4, shape_file)
+        shapes_at = addr_of('2d46:0025')
+        e.stub(shapes_at, None, 3, lambda emu, a: (BUF << 16) | (0x7000 + 16 * a[1]))
+        taken = []
+
+        def taken_room(emu, a):
+            taken.append(0)
+            return (BUF << 16) | (0x7400 + 16 * (len(taken) % 3))
+        e.stub('203b:0007', None, 3, taken_room)
+        e.stub('19c9:0c8e', None, 2, lambda emu, a: emu.drawn.append(['flip']) if from_third(emu.uc) else None)
+
+        def ball(emu, a):
+            if not from_third(emu.uc):
+                return
+            flags = a[6]
+            sw, sh = (a[11], a[12]) if flags & 0x1000 else (a[7], a[8])
+            emu.drawn.append(['ball', (a[1] - 0x7000) // 16, *[v - 0x10000 if v & 0x8000 else v for v in (a[3], a[4])],
+                              flags, sw, sh])
+        e.stub('1fd6:000a', None, 13, ball)
+
+        def later(uc, a, size, ud):     # a tick passes while spell 3 waits for it
+            at = DS * 16 + 0x384c
+            uc.mem_write(at, struct.pack('<I', (struct.unpack('<I', uc.mem_read(at, 4))[0] + 1) & 0xffffffff))
+        e.uc.hook_add(UC_HOOK_CODE, later, None, third * 16 + 0x529, third * 16 + 0x529)
+        sine_at = addr('19c9:121b')[0] * 16 + 0x530
 
     for name, where in ROUTINES.items():
         s, o = addr(where)
@@ -559,9 +614,25 @@ def main():
                 e.poke('ds', 0xadea, struct.pack('<HH', 0x6400, BUF))
                 e.poke('ds', 0x540e, struct.pack('<HH', 0x6800, BUF))
                 made['spells'] = 1
+                # free records for the thing spell 3 makes
+                for i in range(200, 260):
+                    e.poke('fs', ITEMS + 16 * i, bytes(15) + b'\x80')
+                # spell 3's harm, sounds and bursting frames, the sine table and the heads of its shapes: all made up
+                sine = [rnd.randrange(-32767, 32768) for _ in range(256)]
+                e.uc.mem_write(sine_at, struct.pack('<256h', *sine))
+                made['sine'] = struct.pack('<256h', *sine).hex()
+                heads = [[rnd.randrange(8, 120), rnd.randrange(8, 200)] for _ in range(8)]
+                for i, (hh, ww) in enumerate(heads):
+                    e.uc.mem_write(BUF * 16 + 0x7000 + 16 * i, struct.pack('<HBH', 0, hh, ww))
+                made['heads'] = heads
                 # the program's tables of these spells are written over with made-up numbers, so that no vector holds
                 # a number of the user's program: harm, dice, the freeze's time, sounds, frames of the pictures
                 w16 = lambda values: struct.pack(f'<{len(values)}H', *values)
+                e.poke('ds', 0x08c6, w16([rnd.randrange(1, 200) for _ in range(4)]))
+                e.poke('ds', 0x08be, w16([rnd.randrange(1, 200) for _ in range(4)]))
+                frame = lambda: rnd.choice([0xff] + list(range(8)))
+                e.poke('ds', 0x08ae, [frame() for _ in range(6)])
+                e.poke('ds', 0x08b4, [frame() for _ in range(6)])
                 e.poke('ds', 0x0b46, w16([rnd.randrange(1, 90) for _ in range(3)]))
                 e.poke('ds', 0x0b4e, [rnd.randrange(1, 120) for _ in range(4)])
                 e.poke('ds', 0x0b53, [rnd.randrange(1, 9) for _ in range(4)])
@@ -711,7 +782,7 @@ def main():
                 parts += [(0x23ba, 0x23bc), (0x4d78, 0x4d84), (0x81f2, 0x81f9)]
                 waiting = arg == 6 and any(c[0] == 'pick' for c in e.drawn)
             if spells:
-                parts += [(0x0b44, 0x0b46), (0x8080, 0x8082), (0x0c6e, 0x0c70), (0x0a6c, 0x0a6e), (0x0ff6, 0x0ff8), (0x2144, 0x2146), (0x7fb6, 0x7fb8)]
+                parts += [(0x0b44, 0x0b46), (0x8080, 0x8082), (0x0c6e, 0x0c70), (0x0a6c, 0x0a6e), (0x0ff6, 0x0ff8), (0x2144, 0x2146), (0x7fb6, 0x7fb8), (0x4b02, 0x4b12), (0x08ba, 0x08bc)]
             w = [c for c in e.changes() if c[0] == 'fs' or c[0] == 'ds' and any(a <= c[1] < b for a, b in parts)]
             step = dict(a=arg, i=[p for p in e.inputs if p[0] != 'buf'], w=w, c=e.drawn)
             if member is not None:

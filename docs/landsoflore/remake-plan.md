@@ -207,7 +207,7 @@ round for two or three; (3) one shared routine for the flying pictures, after wh
 - Every function named by the things' own script now answers (probed by calling each once).
 - Left: spell 3; the picture of function 170; the line said when a monster's blow poisons.
 
-### Spell 3: notes for whoever takes it
+### Spell 3: notes for whoever takes it (done in round 27)
 
 Unit `2d03` (2,495 bytes; entry `2d03:002a>009e`, one more entry `>0649`), reached through `0043>0244`. Read in outline
 only: it uses three screen pages, saves and restores the pointer (`19c9`), runs level scripts itself (`0845:1343`,
@@ -216,6 +216,25 @@ allocates memory (`203b:0007`) and reads two files or shapes (`2ded`, `2d46`). S
 expect the flying records, the block script and a picture of its own. For the harness add the unit to `units` in
 `turns.py`, stub its drawing and allocation, give its tables made-up numbers, add its data words to the compared
 parts, and add 3 to `SPELLS` (the made-up list holds seven entries). One round for it alone.
+
+## Round 27: the last spell, sound (2026-12-27)
+
+- Done: spell 3 with its picture (rules § 4.20); first sound and music (rules § 4.21). Re-run `npm run lol:extract`,
+  then `npm run lol:sound` (needs the Unicorn venv of `tools/mm2/rules_oracle`).
+- The picture of script function 170 is its own routine (unit `2cef`), not spell 3's; still not ported.
+
+### Sound survey and order of work
+
+The driver is `ALFX.DRV`, a later revision of the Eye of the Beholder driver: an `AdlProfile` is not enough, the code
+differs. Taken now: run the user's driver offline for clips (as `eotb3:sound` does), samples copied. Next, in order:
+
+1. Listen (the user): samples, FM effects, a few pieces; whether speed and pitch are right.
+2. The driver's tick rate from the program, and which file the FM effects are played from.
+3. Loudness by distance (`067a:02f5`), priorities and voices.
+4. A TypeScript port of `ALFX.DRV` compared by port writes (made-up programs and the user's files by hash), if clips
+   should be made without Python, or music played with its own loops.
+5. Speech (`.TLK`, plain samples; the lines that name a file are the script functions that speak).
+6. The level changes and places where the program itself (not a script) starts music.
 
 ## Estimate
 

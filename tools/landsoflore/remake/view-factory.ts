@@ -3,13 +3,14 @@
  * from the engine's own draw list (`../view-draw.ts`) by the ports of the program's tile blitter, shape drawer and
  * shade tables (`../blit.ts`). The program's frame and panels are not drawn yet.
  */
+import { loadSounds, type LolMixer } from './sound';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { blitTiles, drawItemShape, drawShape, SCREEN_H, SCREEN_W, shadeTables, type BlitShape, type Window } from '../blit';
 import { padAt } from '../frame';
 import { BUTTON, drawText, textWidth, type Font } from '../text';
 import { variantTables } from '../monsters';
 import { spellFrames, type SpellArt } from './spell-play';
-import type { LolView } from './engine';
+import type { LolEvent, LolView } from './engine';
 import type { Wsa } from '../wsa';
 import type { Decos, SetJson } from './level-data';
 import type { PartyJson, ShapeJson } from './level-data';
@@ -262,7 +263,7 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
   let before: Uint8Array | null = null, seen = -1, playing = 0, latest: LolView | null = null;
   const spellArt = (): SpellArt | null => {
     const a = wsaOf('SPARK1.WSA'), b = wsaOf('SPARK2.WSA'), heal = decos.shps['HEAL.SHP'], little = decos.shps['HEALI.SHP'];
-    return a && b && heal && little ? { sparks: [a, b], heal, small: little, file: n => wsaOf(n.toUpperCase()) } : null;
+    return a && b && heal && little ? { sparks: [a, b], heal, small: little, balls: decos.shps['FIREBALL.SHP'], file: n => wsaOf(n.toUpperCase()) } : null;
   };
   /** the screen's 256 colours, VGA 6-bit: the wall set's below 128, the play picture's from there (hyp) */
   const screenPalette = (set: Paint) => Array.from({ length: 768 }, (_, i) => (i < 384 && set.palette[i / 3 | 0] ? set.palette[i / 3 | 0]![i % 3]! >> 2 : text.palette[i]!));
@@ -401,13 +402,27 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
       c.fillText('(more)', 300 * k, 182 * k);
     }
 };
+  // the sounds: clips of `npm run lol:sound` on one stream; without them, or without an audio service, nothing
+  let mixer: LolMixer | null = null, stream: { stop(): void } | null = null, gone = false;
+  if (ctx.audio?.stream) void loadSounds(`${ctx.assetBase}/sound`).then(m => {
+    if (!m || gone) return;
+    mixer = m;
+    stream = ctx.audio!.stream(m, { tag: 'lol sound', leadMs: 60, chunk: 1024 });
+    (globalThis as { __lolSound?: LolMixer }).__lolSound = m;         // the browser check looks here
+  });
   return {
-    render: draw,
+    render(view, frameInfo) {
+      for (const e of (frameInfo?.events ?? []) as LolEvent[]) {
+        if (e.type === 'sound') mixer?.effect(e.id);
+        else if (e.type === 'music') mixer?.music(e.track);
+      }
+      draw(view);
+    },
     pointer(e) {
       const k = ctx.canvas.width / 320, x = Math.floor(e.x / k), y = Math.floor(e.y / k);
       mouse.x = x; mouse.y = y;
       if (e.type === 'down' && (reading || choosing || padAt(pad, x, y) || y >= 143 || paged || (out && x >= out.x && x < out.x + out.w && y >= out.y && y < out.y + out.h) || (x >= AT.x && y >= AT.y && x < AT.x + W && y < AT.y + H))) ctx.command({ kind: 'click', at: { x, y }, ...(e.button === 'right' ? { alt: true } : {}) });
     },
-    dispose() { window.clearTimeout(playing); playing = 0; },
+    dispose() { window.clearTimeout(playing); playing = 0; gone = true; stream?.stop(); },
   };
 }

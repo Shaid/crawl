@@ -32,6 +32,7 @@
     "eotb3:extract": "npx tsx tools/eotb3/remake/extract.ts",
     "eotb3:sound": "npx tsx tools/eotb3/music_oracle/render.ts",
     "lol:extract": "npx tsx tools/landsoflore/remake/extract.ts",
+    "lol:sound": "npx tsx tools/landsoflore/sound/render.ts",
     "eotb2:extract": "npx tsx tools/eotb2/remake/extract.ts",
     "eotb2:sound": "npx tsx tools/eotb2/remake/sound-render.ts",
     "ap2:assets": "npx tsx tools/abandonedplaces2/amiga/export-walker.ts",

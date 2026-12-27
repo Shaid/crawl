@@ -74,8 +74,8 @@ for (const name of [...numbers.map(n => `L${two(n)}.PAK`), 'MONSTER.PAK']) {
   for (const [file, data] of pak(name)) if (file.endsWith('.SHP')) deco.shps[file] ??= decodeShp(data).map(s => ({ w: s.width, h: s.height, t: s.table ? b64(s.table) : undefined, d: b64(s.data) }));
 }
 const general = pak('GENERAL.PAK');
-// the healing spell's pictures
-for (const name of ['HEAL.SHP', 'HEALI.SHP']) deco.shps[name] = decodeShp(general.get(name)!).map(s => ({ w: s.width, h: s.height, t: s.table ? b64(s.table) : undefined, d: b64(s.data) }));
+// the healing spell's pictures, and the third spell's
+for (const name of ['HEAL.SHP', 'HEALI.SHP', 'FIREBALL.SHP']) deco.shps[name] = decodeShp(general.get(name)!).map(s => ({ w: s.width, h: s.height, t: s.table ? b64(s.table) : undefined, d: b64(s.data) }));
 writeFileSync(join(out, 'deco.json'), JSON.stringify(deco));
 writeFileSync(join(out, 'text.json'), JSON.stringify({
   global: b64(pak('STARTUP.PAK').get('LANDS.ENG')!), levels: strings, font: b64(general.get('FONT9PN.FNT')!),
