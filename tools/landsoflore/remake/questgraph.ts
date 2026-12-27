@@ -115,7 +115,7 @@ function walk(code: EmcInstruction[], at: Map<number, number>, start: number, bl
   while (todo.length) {
     const r = todo.pop()!;
     for (;;) {
-      if (++steps > 30000) return { effects: [...effects.values()], truncated: true };
+      if (++steps > 600000) return { effects: [...effects.values()], truncated: true };
       const x = code[r.i];
       if (!x) break;
       r.i++;
@@ -162,7 +162,7 @@ function walk(code: EmcInstruction[], at: Map<number, number>, start: number, bl
           const key = effectOf(fn, consts);
           if (key) {
             const id = `${key}|${JSON.stringify(r.needs)}`;
-            if (!effects.has(id) && effects.size < 400) effects.set(id, { key, fn, args: consts, needs: [...r.needs] });
+            if (!effects.has(id) && effects.size < 2000) effects.set(id, { key, fn, args: consts, needs: [...r.needs] });
           }
           if (fn === 7 && consts[0] != null) r.known.set(`flag:${consts[0]}`, consts[1] ? 1 : 0);
           if (fn === 46 && consts[0] != null && typeof args[1] === 'number') r.known.set(`global:${consts[0]}`, args[1]);
@@ -176,7 +176,7 @@ function walk(code: EmcInstruction[], at: Map<number, number>, start: number, bl
           if (typeof v === 'number') { if (v === 0) jump(p & 0x7fff); break; }
           const id = JSON.stringify(v);
           if (r.known.has(id)) { if (r.known.get(id) === 0) jump(p & 0x7fff); break; }
-          if (todo.length > 300) { truncated = true; break; }
+          if (todo.length > 4000) { truncated = true; break; }
           const other: Run = { ...r, st: [...r.st], vars: [...r.vars], needs: [...r.needs, ...atoms(v, false)], known: new Map(r.known).set(id, 0) };
           other.i = at.get(p & 0x7fff) ?? code.length;
           const k = `${other.i}|${other.sp}|${JSON.stringify([other.st.slice(other.sp, 100), other.vars, other.needs])}`;
@@ -235,6 +235,21 @@ export function graph(a: Assets): Site[] {
         }
       });
     }
+  }
+  // what things do when used: the functions of the things' own script, under level 0 (they run on any level). The
+  // block number is the function's: a kind names it
+  if (a.itemScript) {
+    const code = disassembleEmc(a.itemScript), at = new Map(code.map((c, i) => [c.offset, i])), script = loadEmc(a.itemScript);
+    script.order.forEach((word, fn) => {
+      if (word === 0xffff) return;
+      const from = at.get(word + 1);
+      if (from === undefined) return;
+      const mask = (script.code[2 * word]! << 8) | script.code[2 * word + 1]!;
+      for (const bit of Array.from({ length: 16 }, (_, i) => 1 << i).filter(b => mask & b)) {
+        const { effects, truncated } = walk(code, at, from, fn, bit);
+        sites.push({ level: 0, block: fn, bit, effects, truncated });
+      }
+    });
   }
   return sites;
 }

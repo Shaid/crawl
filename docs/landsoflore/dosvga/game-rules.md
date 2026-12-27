@@ -845,6 +845,19 @@ before it, whether a stop still lets it go on, sound or 0xffff, the sound's fram
 - The engine steps a run on its ticks and once on every call of 95, so that a script's own wait ends (ours: in the
   program the clock moves while the script loops). Function 178 (speed) is still a stand-in.
 
+### 4.24 A person's screen holds the movement (2026-12-27, round 31; `tools/landsoflore/scene-state.ts`)
+
+Script functions 146 (`0fbe` table, six arguments) and 147 (four) set up and take down the screen of a person or a
+shop. Besides the drawing they change what rules read (**harness**, `rules_oracle/scenestate.py`, 1,200 made-up cases,
+all equal; drawing, sound and pictures stood in for): the far bytes `2803:0044` to `0048`, the control bits DS:7fd6 and
+the byte DS:7fdc. A full screen with its frame redrawn sets bit 2 of DS:7fd6, the bit under which the movement pad
+does nothing; 147 clears the bits it set and no others.
+
+> **Correction:** both were ported as setting and clearing the byte `2803:0044` only (and 147 as zeroing DS:7fd6). The
+> pad stayed live under a person's screen, so a click on the left part of the screen's own leaving button stepped the
+> party back. "Moving while a scene is up" above holds for the byte alone (functions 154 and 155), not for these two.
+> Engine test with a control: `__tests__/engine-scene.test.ts`.
+
 ## 5. Clocks
 
 The sound library calls 2318:0002 at 60 Hz (2db6:0000, code); it counts 16 words at DS:384c. The program's timers are
@@ -947,14 +960,14 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 41 | `0fbe:0c8a` | 49 | 3 | a scene picture into the hidden page | code, ported |
 | 85 | `0fbe:1a27` | 49 | 0 | give a monster a thing to carry | harness, ported |
 | 91 | `0fbe:1b20` | 47 | 0 | do something to a monster (state, hit points, place, facing, flags) | harness, ported |
-| 147 | `2d5f:00c0` | 45 | 0 | a shop's screen ends | code, ported |
+| 147 | `2d5f:00c0` | 45 | 0 | a shop's screen ends | state harness, drawing not ported (§ 4.24) |
 | 95 | `0fbe:1cea` | 40 | 2 | the screen's upkeep: among other things it steps the slots' frame runs (§ 4.23) | slots: harness, ported; the rest code |
 | 139 | `2d5f:0098` | 42 | 0 | show a picture | code, stepped over (picture or sound only) |
 | 70 | `0fbe:1784` | 40 | 1 | money received or paid | harness, ported |
 | 89 | `0fbe:1ad1` | 41 | 0 | let go of a picture buffer | code, stepped over (picture or sound only) |
 | 138 | `2d5f:0093` | 40 | 0 | show a picture | code, stepped over (picture or sound only) |
 | 107 | `2d2c:00c5` | 39 | 0 | set the lamp's level (DS:81dc), answer the old one | harness, ported |
-| 146 | `2d5f:00bb` | 37 | 0 | a shop's screen begins | code, ported |
+| 146 | `2d5f:00bb` | 37 | 0 | a shop's screen begins | state harness, drawing not ported (§ 4.24) |
 | 19 | `0fbe:0677` | 9 | 27 | read a member's field | harness, ported |
 | 29 | `0fbe:319d` | 36 | 0 | the champion's call (an effect picked by the place of a champion) | harness, ported |
 | 9 | `2d2c:0089` | 35 | 0 | the wall set of the level, and its shading; level 22 changes to its second set in play | code, ported (the set by name) |

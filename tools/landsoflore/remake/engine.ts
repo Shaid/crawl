@@ -10,6 +10,7 @@ import { EMC, EmcState, loadEmc, type EmcScript } from '../emc.ts';
 import { NATIVES, NATIVE_INFO } from '../natives.ts';
 import type { Decos, LevelFiles } from './level-data.ts';
 import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
+import { sceneSetUp, sceneTakeDown } from '../scene-state.ts';
 import { campButton, floorButtons, throwAreas, inArea, needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
 import { giveItem, levelNative, setWall, killInBlock, swingSound, scriptTimers, setParty, useUp, lockParty, lookNative, padAction } from '../level-natives.ts';
 import { campEnd, campPass, campStart, type CampHost, type CampState } from '../camp.ts';
@@ -21,7 +22,7 @@ import { breath, scriptNative, type ScriptHost } from '../script-natives.ts';
 import { flyingTimer, landThrown, launchNative, monsterShot, moveContents, throwHand, FLYING, FLY_PERIOD, FLY_SLOT, FLY_SLOTS, type FlyHost } from '../flying.ts';
 import { BLOOD, moveMonster, setState, type MonsterHost } from '../monsters.ts';
 import { deleteItem } from '../inventory.ts';
-import { defineKind, drawMonster, placeMonster, setShapes, FRAMES, KIND, KINDS, MONSTERS, PARTS, SLOT, VARIANTS, type MonsterView } from '../monsters.ts';
+import { defineKind, drawMonster, placeMonster, setShapes, ANIM, FRAMES, KIND, KINDS, MONSTERS, PARTS, SLOT, VARIANTS, type MonsterView } from '../monsters.ts';
 import { drawItems, drop, placeOf, unlink, pickAt, pickDraws, pickUp, placeInLevel, placeLevel, putDown, storeLevel, type FloorHost, type FloorView } from '../floor.ts';
 import { drawItemShape, SCREEN_H, SCREEN_W } from '../blit.ts';
 import { newCompass, swingCompass, type Compass, type CompassOp } from '../compass.ts';
@@ -332,7 +333,12 @@ const SCENE = 0x44;
 function scene(s: LolState, on: boolean): void {
   s.g.fs[SCENE] = on ? 1 : 0;
   s.g.w16(0x7fd6, on ? s.g.u16(0x7fd6) | 3 : 0);
-  if (!on) { s.tim.pics = {}; s.tim.parts = []; s.tim.palette = null; s.tim.label = null; s.talk.buttons = null; s.talk.lines = []; s.talk.x = 0; s.talk.line = 0; }
+  if (!on) wipeScene(s);
+}
+
+/** what a conversation left on the screen and in the text window */
+function wipeScene(s: LolState): void {
+  s.tim.pics = {}; s.tim.parts = []; s.tim.palette = null; s.tim.label = null; s.talk.buttons = null; s.talk.lines = []; s.talk.x = 0; s.talk.line = 0;
 }
 
 /** script functions 41, 55, 78 to 81, 134 and 135; null for any other */
@@ -352,9 +358,12 @@ function timNative(k: number, s: LolState, e: EmcState, ask: { tim: Held['tim'] 
   if (k === 81) { scene(s, true); return 1; }
   if (k === 82) { scene(s, false); return 1; }        // 2d5f:1645
   // the far byte 0x44 is set while the screen is a person's or a shop's: 81 and 146 set it, 82 and 147 clear it,
-  // 154 and 155 do only that, 156 reads it (code)
-  if (k === 146 || k === 154) { s.g.fs[SCENE] = 1; return 1; }
-  if (k === 147 || k === 155) { s.g.fs[SCENE] = 0; if (k === 147) scene(s, false); return 1; }
+  // 154 and 155 do only that, 156 reads it (code). 146 and 147 also hold and free the controls: a person's screen
+  // locks the movement pad, so its own buttons low in the view can be clicked (harness)
+  if (k === 146) { sceneSetUp(s.g, [0, 1, 2, 3, 4, 5].map(i => e.arg(i))); return 1; }
+  if (k === 147) { if (sceneTakeDown(s.g, [0, 1, 2, 3].map(i => e.arg(i)))) wipeScene(s); return 1; }
+  if (k === 154) { s.g.fs[SCENE] = 1; return 1; }
+  if (k === 155) { s.g.fs[SCENE] = 0; return 1; }
   if (k === 156) return s.g.fs[SCENE]!;
   if (k === 33) {                                        // `0845:038e`: is the pointer inside, edges included
     const p = s.pointer;
@@ -650,6 +659,11 @@ const SAVED: [number, number][] = [[L.blocks, 0x2800], [0x804c, 0x100], [L.party
   [0x4d78, 12], [0x23ba, 2],
   // the light of the second spell on its level
   [0x8080, 2]];
+
+/** what the scripts have made of the monsters' looks and kinds (far memory: how each shape slot chooses its frames,
+ *  its frame and variant pointers, its worn parts, the kind records). A later script may have changed them, and the
+ *  level's set-up, run again by a load, does not see the saved flags */
+const LOOKS: [number, number][] = [[ANIM, 3], [VARIANTS, FRAMES + 3 * SLOT - VARIANTS], [PARTS, 3 * 512], [KINDS, 5 * KIND]];
 
 const partyName = (s: LolState): Uint8Array => champions(s.world.exe)[Math.max(0, s.champion)]!;
 
@@ -1402,7 +1416,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 5, pick: s.pick, caster: s.caster, page: s.page, set: s.wallSet, scene: s.g.fs[SCENE], layout: [s.g.fs[0x45], s.g.fs[0x46]], words: [s.g.u16(0x20d5), s.g.u16(0x2794), s.g.u16(0x2796)], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters), ...(k.flying ? [b64(k.flying)] : [])] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, fly: b64(s.g.ds.subarray(FLYING, FLY_END)), flyDue: s.flyDue, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
+        v: 5, pick: s.pick, caster: s.caster, page: s.page, set: s.wallSet, scene: s.g.fs[SCENE], layout: [s.g.fs[0x45], s.g.fs[0x46]], words: [s.g.u16(0x20d5), s.g.u16(0x2794), s.g.u16(0x2796)], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), looks: LOOKS.map(([a, n]) => b64(s.g.fs.slice(a, a + n))), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters), ...(k.flying ? [b64(k.flying)] : [])] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, fly: b64(s.g.ds.subarray(FLYING, FLY_END)), flyDue: s.flyDue, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
@@ -1423,6 +1437,8 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       s.g.fs.fill(0, MONSTERS, KINDS);
       if (j.monsters) s.g.fs.set(unb64(j.monsters), MONSTERS);
       else clearMonsters(s.g);
+      const looks = (j as { looks?: string[] }).looks;
+      LOOKS.forEach(([a], i) => { if (looks?.[i]) s.g.fs.set(unb64(looks[i]!), a); });
       s.camp = (j as { camp?: CampState | null }).camp ?? null;
       s.clock = j.clock ?? 0; s.due = j.due ?? [...MONSTER_TIMERS.first]; s.effectsDue = j.effectsDue ?? s.clock + EFFECTS_PERIOD;
       TURN_STATE.forEach(([a], i) => { if (j.turn) s.g.ds.set(unb64(j.turn[i]!), a); });

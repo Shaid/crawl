@@ -1,7 +1,7 @@
 /**
  * The links of `questgraph.ts`, walked in one carried-on game with a player's commands.
  *
- *   npx tsx tools/landsoflore/remake/links.ts [--seconds 600] [--resume]
+ *   npx tsx tools/landsoflore/remake/links.ts [--seconds 600] [--resume] [--aids] [--walk FILE]
  *
  * A link is one effect of one square's function. It counts as working when the function ran in the game and made that
  * call (seen at the interpreter: the script's call of the game's own is watched, nothing is changed).
@@ -11,16 +11,24 @@
  * path is walked); the remake's level key when no link leads to a level not yet seen. A try that changed nothing is
  * taken back by loading the state from before it, as is one that left the level (the level is left later, on purpose).
  *
+ * With `--aids`, more of them, counted too: money topped up, every spell known, a thing a function asks for put in the
+ * pack when the party has none, and, when every level has been seen, the level key back to a level where a flag or thing
+ * an open link asks for has since become as it asks. Timed scripts (.TIM) set no flags, so the graph holds none.
+ *
  * This is no proof that the game can be finished: nothing is fought, no way is walked, and what a level's puzzles need
  * beyond the functions of its squares is not looked for. Counts are printed; the rest goes to `build/lol-remake/`.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { EmcState, type Native } from '../emc.ts';
+import { learnSpell } from '../magic.ts';
+import { giveItem } from '../level-natives.ts';
 import { SCROLL, HAND, ROW, ROW_PLACES } from '../inventory.ts';
 import { makeLolEngine, type LolCmd, type LolState } from './engine.ts';
 import { assets, effectOf, OUT, type Site } from './questgraph.ts';
 
-const WALK = 'build/lol-remake/walk.json';
+const walkAt = process.argv.indexOf('--walk');
+const WALK = walkAt < 0 ? 'build/lol-remake/walk.json' : process.argv[walkAt + 1]!;
+const AIDS = process.argv.includes('--aids');
 const arg = (name: string, d: number) => { const i = process.argv.indexOf(name); return i < 0 ? d : Number(process.argv[i + 1]); };
 
 /** every call of the game's own the scripts make, as it is made */
@@ -51,7 +59,7 @@ for (const s of sites) for (const e of s.effects) {
 }
 const patterns = [...links].filter(([, l]) => l.key.includes('?')).map(([id, l]) => ({ id, level: l.level, block: l.block, re: new RegExp(`^${l.key.replace(/\?/g, '[0-9]+')}$`) }));
 const worked = new Set<string>();
-const aids = { refills: 0, deaths: 0, placed: 0, jumps: 0 };
+const aids = { refills: 0, deaths: 0, placed: 0, jumps: 0, money: 0, given: 0, spells: 0, returns: 0 };
 const problems = new Map<string, number>();
 const exits = new Map<string, { from: number; to: number; block: number; bit: number; how: number }>();
 
@@ -74,6 +82,7 @@ function credit(level: number): number {
 
 function refill(): void {
   const g = s.g;
+  if (AIDS && g.u16(0x81e0) < 20000) { g.w16(0x81e0, 30000); aids.money++; }
   for (let m = 0; m < 4; m++) {
     const at = MEMBER(m);
     if (!(g.f16(at) & 1)) continue;
@@ -157,6 +166,15 @@ const POINTS = [60, 30, 100].flatMap(y => [200, 160, 240, 130, 270].map(x => ({ 
 const FLOOR = [{ x: 150, y: 112 }, { x: 250, y: 112 }, { x: 170, y: 100 }, { x: 230, y: 100 }];
 
 /** the things lying on the level: the party is put beside each and takes it with a click */
+/** the aid: a thing of this kind in the pack when there is none */
+function supply(kind: number): void {
+  const g = s.g;
+  if ([...Array.from({ length: ROW_PLACES }, (_, i) => g.u16(ROW + 2 * i)), g.u16(HAND)].some(v => v && kindOf(v) === kind)) return;
+  if (!Array.from({ length: ROW_PLACES }, (_, i) => g.u16(ROW + 2 * i)).some(v => !v)) return;
+  giveItem(g, kind, 0, 0);
+  aids.given++;
+}
+
 function collect(): void {
   const g = s.g, level = s.level;
   for (let b = 0; b < 0x400 && !late(); b++) {
@@ -235,6 +253,7 @@ function visit(level: number): void {
         for (let how = 0; how < list2.length; how++) for (const button of [1, 2, 3]) {
           const before = engine.save(s), was = signature();
           settle(1);
+          if (AIDS && kind !== null) supply(kind);
           if (!hold(kind)) break;
           calls = [];
           if (aided) clearLevel();
@@ -319,7 +338,24 @@ if (process.argv.includes('--resume') && existsSync(WALK)) {
 } else {
   send({ kind: 'champion', n: 0 });
   settle(1);
+  if (AIDS) for (let n = 0; n < 7; n++) { learnSpell(s.g, n, () => {}); aids.spells++; }
   credit(s.level);
+}
+
+/** a level with an open link whose flags are now as it asks, not tried since the last change */
+const triedBack = new Map<number, number>();
+function returnTo(): number | undefined {
+  const flag = (n: { key: string; value: number; op: string }) => !n.key.startsWith('flag:')
+    || (!!((s.g.u16(0x804c + 2 * (+n.key.slice(5) >> 4)) >> (+n.key.slice(5) & 15)) & 1)) === ((n.op === 'ne') === (n.value === 0));
+  for (const x of sites) {
+    if (x.block < 0 || x.block >= 0x400 || triedBack.get(x.level) === version) continue;
+    if (x.effects.some(e => links.has(`${x.level}/${x.block}/${e.key}`) && !worked.has(`${x.level}/${x.block}/${e.key}`)
+      && e.needs.some(n => n.key.startsWith('flag:') && n.op === 'ne' && n.value === 0) && e.needs.every(flag))) {
+      triedBack.set(x.level, version);
+      return x.level;
+    }
+  }
+  return undefined;
 }
 
 const broken: string[] = [], order: number[] = [];
@@ -336,7 +372,17 @@ while (!late() && visits < 200) {
   if (x && leave(x)) { settle(1); continue; }
   if (x) { broken.push(`${x.from}>${x.to}`); exits.delete(`${x.from}>${x.to}`); continue; }
   const unseen = a.levels.map(l => l.level).filter(n => !seenAt.has(n)).sort((p, q) => p - q)[0];
-  if (unseen === undefined) break;
+  if (unseen === undefined) {
+    const back = AIDS ? returnTo() : undefined;
+    if (back === undefined) break;
+    aids.returns++;
+    seenAt.delete(back);
+    console.log(`  back to level ${back}`);
+    for (let i = 0; i < 40 && s.level !== back; i++) { settle(1); send({ kind: 'level', step: s.level < back ? 1 : -1 }); }
+    settle(1);
+    credit(s.level);
+    continue;
+  }
   // the remake's own level key: no link found leads there from what has been walked
   aids.jumps++;
   console.log(`  jump to level ${unseen}`);

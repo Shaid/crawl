@@ -326,6 +326,53 @@ There are German and French variants. The formats are ones the port already read
 commands the game's do not (9, 10, 12, 14, 26, 27), and the program's own flow and painting are unread. Sized at 3
 to 4 rounds (hyp).
 
+## Round 31: the joins, the ending and the links on the way to it (2026-12-27)
+
+**Joins and ending.** All seven join or departure links and the ending call run in the port, and the same scripts run
+from the same state in `MAIN.EXE` make the same calls with the same arguments (harness; the program side runs the
+level's script with the functions that decide the path real and the others answering as the port did). The states
+were set up by hand or by the level key; "works" does not mean a player has got there.
+
+**The last steps.** The steps right before the ending call each work in the port from a set-up state; one of them was
+replayed in the program, the others are port only. What they are stays in the gitignored `build/lol-remake/`.
+
+**The links a finished game needs.** Worked backwards from the ending through flags, things and level changes in the
+graph (three edges added by hand): 31 facts, 73 links. 49 work in the port, each from a state set up for it (41 set
+off by the prover from the graph's conditions, some with the square's wall opened by hand; 2 in the walk only; 4
+after reading the script for a condition the graph lacks; two of the last steps by hand). The other 24 are level changes the graph claims from a
+square that cannot make them: the shared routine moves the party only if it stands on the square that opens, or the
+branch asks two opposite things of one wall (code, read in six of the scripts; the other 18 sit on the same shared
+routines). No link on the way is left open as an engine fault. What is not shown: the links chained in one game,
+and that the walls a fall or a stair needs get opened in play.
+
+**Engine faults found and fixed.** A person's screen did not hold the movement pad (`dosvga/game-rules.md` § 4.24);
+a load lost what scripts had made of the monsters' pictures and kinds, so a game saved late could
+not be finished (test `engine-looks.test.ts`).
+
+**Sample of the other open links.** 30 drawn at random (seed 31) from the open links off the way. Result: see the
+table.
+
+| Outcome (of 30) | Count | Share |
+|---|---|---|
+| works in the port, set off from the graph's conditions at once | 11 | |
+| works once the prover's own faults were mended (level entry, click places, the same dice at every try) | 8 | |
+| works once a condition the graph lacks was read and set (a thing in hand, a wall) | 4 | |
+| **works, all told** | **23** | 77% |
+| the graph's claim is not real (an unresolved flag number) | 1 | 3% |
+| not settled: 4 branches behind a lock or choice routine not set up, 2 functions whose trigger is not found | 6 | 20% |
+| engine fault | 0 | with 30 drawn, a share up to about 10% would not be surprising to miss |
+
+The script runs that the sample and the links on the way produced were run again in `MAIN.EXE`: 235 replays
+(joins included), all equal after two faults of the replay's own stand-ins were mended. The replay checks which
+calls a script makes and with what, not what those calls do.
+
+**Walker.** `links.ts --aids` adds money, every spell, a thing a function asks for, and returns to a level once an
+open link's flags are met; the graph now walks the things' own scripts too. Timed scripts set no flags. About 13
+minutes of the aided walk: 10 levels, 427 of 2,699 links; not carried on, and not comparable with round 30's figure.
+
+**Not traced.** What runs level functions numbered 1025 to 1027: the port runs 1024 (start) and 1028 (monsters'
+death) only. No link on the way uses them.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size
