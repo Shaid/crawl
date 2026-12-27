@@ -954,7 +954,8 @@ saves, loads and gets on. Two things it met were taken back to the program:
 | Spell offered by a square | `OV4+0xC382` | bottom box, E7,4A | member pick | ours |
 | Lock or trap report | `OV4+0xE16E` | bottom box | key | ours |
 | Loot hand-out | `OV4+0x13E14` | E2,0,5D,92 | keys | ours |
-| Town services (door, bank, guild, tavern, temple, training, smithy, rumour) | `OV5` (about 14 calls), `OV4+0xF5B6` | 8,8,D8,84 and E2,.. columns | keys | ours |
+| Town services (door, bank, tavern, temple, training, smithy, jester, rumour) | `OV5` (about 14 calls) | bottom box and E2,.. columns | keys, buttons | in (45.4) |
+| Guild and its spell list | `OV5+0xB4E`, `OV4+0xF5B6` | 1B,6,B4,88 and a column | keys | ours (the door is in) |
 | Fight panel, quick fight options | root `0x115E8`, `0x123F2` | E7,1,59,48; E2,0,5D,92 | keys | ours |
 | Quick reference | `R+0xA698` | 0,0,140,92 | key | ours |
 | Member page, item screen, stat boxes, pickers | `OV7` (about 12 calls) | 0,0,140,92 and others | keys | ours |
@@ -969,3 +970,11 @@ saves, loads and gets on. Two things it met were taken back to the program:
 ### 45.3 In the engine
 
 `remake/squares.ts` keeps the windows the squares open (`st.shown`, saved, read by no rule), `remake/boxes.ts` paints them from the user's files and the program's format strings. A key wait takes any key or click; a two-way question has the program's buttons and Y / N. The sign's text is kept in the program's buffer `A4+0x3274`, cleared by a step and a change of map (**code**), and hidden while a monster is engaged. While a question is open the view keeps the draw list of the moment it was asked: the engine's state goes back to before the command, and the view had shown the previous square (that the program has redrawn by then is **code**). Not compared: the windows on screen against the running game.
+
+### 45.4 The town services (round 27)
+
+- A door (`OV5+0x206`): the picture named by the data table `A4-0x436E` with `.out`, frame at (8,8) of the view; the two buttons in the panel; the bottom box with the square's string whose number is the place (training 0, smithy 1, temple 2, tavern 3, inn 4, guild 5, bank 6). The program then animates the picture; the remake shows frame 0.
+- The column (0xE2,0,0x5D,0x92) holds one composed page: training, temple, smithy, bank, tavern. The bank's deposit and withdraw stand in a second window (0xE2,0x1A,0x5D,0x78) with its three buttons moved up (`OV5+0x4FE`). A sum of a million or more is printed in millions (`OV5+0x2618`). This program's `sprintf` takes every argument as a long.
+- Click areas: x, y, width, height tables at `A4-0x31BE` (training), `-0x31F4` (bank), `-0x3182` (the others); the area's number is the key code. **code**.
+- Compared (`rules29.py`, made-up strings): 300 whole runs, 3,815 key waits, windows (all eight words) and their words equal, 0 different; null controls (another member, a moved window, a changed string) fail. **harness** for training, temple, smithy, bank, tavern menu and its three replies. The tavern's rumour and tip box, the food question, the jester's window, pictures, buttons and click areas are **code** grade; none was compared with the running game.
+- Not ported: the guild's windows, the smithy's item screen (`OV7`), the arena, the short notices `R+0xBEF6` / `OV4+0xB6F8` and the confirm dialog `R+0x8A40`: these stay our panels. Port: `tools/mm3/service-windows.ts`, `remake/town-windows.ts`.

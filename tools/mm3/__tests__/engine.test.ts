@@ -1,12 +1,15 @@
 /** The MM3 shell engine on the user's files (skipped without them or without `npm run mm3:extract`): no values are written here. */
 import { existsSync, readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { fileSetFromMap } from '../../remake/engine';
 import { enterMap, makeMm3Engine, type Mm3Cmd, type Mm3State, type WorldJson } from '../remake/engine';
 import { paintView, type SheetsJson } from '../remake/draw';
 import { g } from '../rules-mem';
 import { MOVE, setWall, W } from '../walk';
 import { EXE } from './retail';
+
+// these tests hold the thread for over a minute together: a pause after each lets the runner's messages through
+afterEach(() => new Promise<void>(done => { setImmediate(done); }));
 
 const ASSETS = 'public/assets/mm3/amiga/engine';
 const present = existsSync(EXE) && existsSync(`${ASSETS}/world.json`);

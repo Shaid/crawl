@@ -46,3 +46,6 @@ Title and lost party (`rules27.py OUT.json.gz [--n N]`, vectors `title.json.gz`)
 stubbed and never run.
 
 Windows (`rules28.py OUT.json.gz [--n N]`, vectors `window.json.gz`, all made-up data): the open `R+0x188A` with further prints through `R+0x3BC`, the frame `R+0x15FC`, the tile painter `R+0x1436` by pixels. `WHY=1` prints why a run has no verdict.
+
+Town service windows (`rules29.py OUT.json.gz [--n N]`, vectors `service-windows.json.gz`): the screens of `rules14.py` with
+the window routines recorded; every string is made up before the run. `EXPLORE=<service>` prints one run (scratch only).

@@ -258,6 +258,10 @@ questions, and it has no aim beyond the nearest unknown square. Reports and save
 
 The printer, the frame and the window open are ported and compared (game-rules 45.1); the list of windows is 45.2. In play: the square events (text, speakers, key waits and questions, member picks, typed answers), signs, and the title's windows. Still our panels: services, member and item screens, casting, fight panel, quick reference, hand-out, notices. Next: the services, comparing the composed texts in `rules14.py` with made-up format strings, then the member page and quick reference.
 
+## Round 27 (2026-12-27): the town services' windows
+
+Doors, the columns of training, temple, smithy, bank and tavern, and the jester are the program's windows (game-rules 45.4). Still ours: guild, item screens, arena, short notices, confirm dialog, member and casting screens, fight panel, quick reference.
+
 ## Order of work to a finished game
 
 Found by going through the ports' host calls and the event commands of the user's maps (106 maze records), not by

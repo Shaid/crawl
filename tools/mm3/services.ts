@@ -20,7 +20,7 @@ export interface ServiceScreen {
   stage: 'door' | 'menu' | 'deposit' | 'withdraw' | 'text' | 'spells' | 'spell' | 'about';
   /** party position of the member being served */
   member: number;
-  info?: { costs?: Record<string, number>; need?: number; capped?: boolean; said?: 'good' | 'drunk' | 'drink' | 'tip' | 'rumour'; string?: number; spells?: GuildList; spell?: number; price?: number; browse?: boolean };
+  info?: { costs?: Record<string, number>; need?: number; capped?: boolean; said?: 'good' | 'drunk' | 'drink' | 'tip' | 'rumour'; string?: number; spells?: GuildList; moved?: boolean; before?: number[]; spell?: number; price?: number; browse?: boolean };
 }
 export interface ServiceHost {
   /** the next key: the program's button numbers, letters in capitals, 27, and 201..208 for a member */
@@ -171,13 +171,19 @@ const POOL = [[-0x1308, -0x1304], [-0x1310, -0x130c]] as const;
 
 function bankSide(m: Mem, h: ServiceHost, side: 0 | 1, o: ServiceOpts) {
   const screen: ServiceScreen = { service: 'bank', stage: side ? 'withdraw' : 'deposit', member: 0 };
+  // the main window behind keeps the sums it was printed with: bank gold and gems, party gold and gems
+  const before = () => [-0x1310, -0x130c, -0x1308, -0x1304].map(d => m.r32(g(d)));
+  let was: number[] | null = null;
   for (;;) {
+    was ??= before();
+    screen.info = { ...screen.info, before: was };
     const k = h.key(screen);
     if (k === 2 || k === ESC) return;
     if (k !== 0 && k !== 1 && k !== 0x45 && k !== 0x4f) continue;
     const gems = k === 1 || k === 0x45 ? 1 : 0;
     if (m.r32(g(POOL[side][gems])) === 0) { h.say('empty'); continue; }
     const n = h.amount(screen) >>> 0;
+    screen.info = { before: was, moved: true };                          // the program writes the new sums over the side window
     if (!n) continue;
     if (!pay(m, gems, n, side).ok) { h.say('short'); continue; }
     const to = g(POOL[o.swapBank ? side : 1 - side]![gems]);

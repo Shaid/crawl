@@ -183,6 +183,9 @@ def main():
     # the program's windows: the frame's tiles, a speaker's frame and faces, the yes / no buttons
     for n in ('scroll.dat', 'frame.out', 'confirm2.icn'): add(n)
     for n in range(31): add('eface%02d.out' % n, quiet=True)
+    # the town services: each door's picture and the buttons of its column
+    for n in ('train.out', 'weapon.out', 'temple.out', 'tavern.out', 'inn.out', 'guild.out', 'bank.out', 'esc.icn', 'train.icn', 'bank.icn', 'bank2.icn'):
+        add(n, quiet=True)
     back = named.get('back.raw') or keyed.get(amiga_hash('back.raw'))
     assert back and len(back) == 40000
     screen = bytearray(320 * 200)
@@ -218,4 +221,5 @@ def main():
     print('mm3 engine assets: %d maze records, %d sheets -> %s' % (len(mazes), len(sheets), os.path.relpath(OUT, REPO)))
     print('series', series, 'skies', skies, 'order', order)
 
-main()
+if __name__ == '__main__':
+    main()

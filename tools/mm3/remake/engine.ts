@@ -36,6 +36,7 @@ import { keepBlocks, keepMap, type MapFiles } from '../keep.ts';
 import { flagSet, loadMap } from '../rules4.ts';
 import { runSquare, type AskKind, type SquareIo } from './squares.ts';
 import { overlayString, readList, type Box } from './boxes.ts';
+import type { TownShown } from './town-windows.ts';
 
 export const EXE_NAME = 'Might&MagicIII';
 /** `world.json` of `npm run mm3:extract` */
@@ -53,6 +54,9 @@ export interface Shownwindows {
   boxes?: Box[] | undefined;
   /** the lines of `window` are in the program's windows: ours does not show them */
   boxed?: boolean | undefined;
+  /** printed on the screen itself (a town service's picture), and a service column's click areas */
+  screen?: TownShown['screen'] | undefined;
+  areas?: TownShown['areas'] | undefined;
   /** the question is asked by the program's own window or buttons; `any` = any key answers it */
   prompt?: 'ask' | 'any' | undefined;
   /** the view as it stood when the question was asked: the state itself goes back to before the command */
@@ -554,6 +558,7 @@ function boxHost(st: Mm3State, exe: Uint8Array): NonNullable<SquareIo['boxes']> 
       const bottom: Box = top ?? { x: 0, y: 0x8f, w: 0x140, h: 0x38, pen: 1, style: 4, frame: true, texts: [] };
       put([...boxes.slice(0, -1), { ...bottom, texts: [...bottom.texts, text], ...(lists ? { lists: { ...bottom.lists, ...lists } } : {}) }]);
     },
+    service: (shown, alone) => { st.shown = { boxes: shown.boxes, screen: shown.screen, areas: shown.areas, boxed: alone }; },
     close: count => { if (count > 0 && now().length) put(now().slice(0, Math.max(0, now().length - count))); },
     prompt: any => { st.shown = { ...st.shown, prompt: any ? 'any' : 'ask' }; },
     sign: text => putString(st.m, SIGN_BUF, text, SIGN_ROOM),
@@ -1015,7 +1020,8 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'the guarded halls\' next wave', grade: 'harness', note: 'the monsters; the reload of their pictures is code grade' },
   { area: 'the inn\'s roster screen and character creation: what each key does', grade: 'harness', note: 'whole screens with scripted keys; the pages are ours. Signing in writing the party into the roster is code grade' },
   { area: 'the windows of the map squares, the signs and the title', grade: 'harness', note: 'window open, frame and printer against the program on made-up text; not compared with the running game' },
-  { area: 'menus and page layouts of services, member, item and casting screens', grade: 'open' },
+  { area: 'the windows of the town services (not the guild or the item screens)', grade: 'harness', note: 'words and windows at every key wait against the program on made-up strings; pictures and click areas are code grade' },
+  { area: 'menus and page layouts of the guild, member, item and casting screens', grade: 'open' },
   { area: 'music and effects: the player, the effect switch, the maps\' songs', grade: 'harness', note: 'audio.device requests and the player\'s memory; the four channels as we play them are code grade, not compared with a machine, and nobody has listened' },
   { area: 'when songs change (services, party death), which fight and shop sounds reach the player', grade: 'code' },
   { area: 'copy protection', grade: 'open', note: 'not run' },

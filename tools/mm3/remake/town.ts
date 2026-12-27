@@ -11,6 +11,7 @@ import { itemPrice } from '../rules4.ts';
 import { g } from '../rules-mem.ts';
 import type { ImageMem } from '../image-mem.ts';
 import { plain, type SquareIo } from './squares.ts';
+import { townShown } from './town-windows.ts';
 
 const AMOUNT = 'How much? Type a number.', FOOD = 'Buy food? (Y / N)', SMITHY = 'At the smithy.';
 const NAMES = { guild: 'the guild', jester: 'the jester', smithy: 'the smithy', bank: 'the bank', inn: 'the inn', tavern: 'the tavern', temple: 'the temple', training: 'the training hall' } as const;
@@ -155,7 +156,12 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
   let notes: string[] = [];
   const block = (bytes: Uint8Array) => { let parts: string[] | null = null; return (i: number) => plain((parts ??= new TextDecoder('latin1').decode(bytes).split('\0'))[i] ?? ''); };
   const words: Words = { tavern: block(io.tavern), spell: host.spellName, about: block(io.spldesc), joke: block(io.jester) };
-  const show = (s: ServiceScreen) => io.screen(lines(m, s, words, notes));
+  // the program's windows where they are ported; a word of ours stays beside them in our own panel
+  const show = (s: ServiceScreen) => {
+    io.screen(lines(m, s, words, notes));
+    const shown = io.boxes && townShown(m, s, io.boxes, words);
+    if (shown) io.boxes!.service(shown, notes.length === 0);
+  };
   const key = (s: ServiceScreen) => {
     show(s);
     // the guild's lists take digits as rows, not as members
@@ -168,10 +174,15 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
   const home = m.r8(g(-0x1665)), facing = m.r8(g(-0x1668));
   runService(m, service, {
     key,
-    amount: s => { show(s); const v = Math.max(0, Math.trunc(Number(io.ask('text', AMOUNT)) || 0)); notes = []; return v >>> 0; },
+    amount: s => {
+      show(s);
+      // the prompt goes into the side window, and the typed number after it
+      if (io.boxes) { io.boxes.print(io.boxes.string(5, 0x757)); io.boxes.prompt(); }
+      const v = Math.max(0, Math.trunc(Number(io.ask('text', AMOUNT)) || 0)); notes = []; return v >>> 0; },
     confirm: () => {
       const price = m.r16(g(-0x3b3c) + 2 * (m.r8(g(-0x1665)) - 1));
       io.screen([`Food for the road costs ${price} gold. Buy it? (Y / N)`, ...notes]);
+      io.boxes?.prompt();
       const v = Number(io.ask('yesno', FOOD));
       notes = [];
       return v !== 0;

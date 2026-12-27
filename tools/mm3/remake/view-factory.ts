@@ -360,7 +360,8 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const down = performance.now() < pressed.until ? v.frame.buttons[pressed.button] : undefined;
       const panelList = v.frame.panel.map(d => (down && d.x === down[0] && d.y === down[1] && d.sheet !== v.frame.panel[0]?.sheet ? { ...d, frame: d.frame + 1 } : d));
       paintList(screen, sheets, [...panelList, ...v.frame.strip], d => frameSheet(d.sheet, v.frame.roster, sheets.faces));
-      const windows = boxArt(), boxes = windows && v.shown.boxed ? v.shown.boxes ?? [] : [], own = windows && v.shown.boxed;
+      const windows = boxArt(), boxes = windows ? v.shown.boxes ?? [] : [], own = windows && v.shown.boxed;
+      if (windows && v.shown.screen) paintScreenText(screen, windows, v.shown.screen.text, v.shown.screen.lists);
       if (windows && v.sign && !v.fight) paintScreenText(screen, windows, v.sign.text, v.sign.lists);
       shown = v;
       hot = [];
@@ -387,7 +388,8 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       let bottom = 138;
       const promptedByGame = !!(v.ask && windows && v.shown.prompt);
       if (!promptedByGame && ((v.ask && v.ask.kind !== 'inn' && v.ask.kind !== 'create') || v.screen)) {
-        const offered = keyRow(v);
+        // a town service in the program's windows offers its own buttons
+        const offered = own && v.shown.screen ? [] : keyRow(v);
         if (offered.length) {
           let x = 12;
           const rows: [string, string][][] = [[]];
@@ -426,6 +428,11 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         // a typed answer goes on where the prompt ended, with a mark of ours for a cursor
         const top = boxes.length - 1;
         paintBoxes(screen, windows!, v.ask?.kind === 'text' && promptedByGame ? boxes.map((b, i) => (i === top ? { ...b, texts: [...b.texts, `${typed}_`] } : b)) : boxes);
+      }
+      for (const a of v.shown.areas ?? []) hot.push({ rect: a.rect, code: '', n: a.code });
+      if (v.ask?.kind === 'svc' && v.shown.screen && !v.shown.areas?.length) {
+        // at the door: yes and no stand in the panel's first two places
+        for (const [i, n] of [0x59, 0x4e].entries()) { const at = v.frame.buttons[i]; if (at) hot.push({ rect: at, code: '', n }); }
       }
       if (promptedByGame && v.ask!.kind === 'yesno') {
         // the program's two buttons stand where the panel's first two are; with none, a click anywhere answers

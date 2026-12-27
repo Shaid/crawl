@@ -33,6 +33,8 @@ export interface SquareIo {
     /** into the newest window */
     print(text: string, lists?: Box['lists']): void;
     close(count: number): void;
+    /** a town service's windows in place of what stood; `alone`: nothing of ours beside them */
+    service(shown: import('./town-windows.ts').TownShown, alone: boolean): void;
     /** what a question is asked with is on screen; `any` = any key answers */
     prompt(any?: boolean): void;
     /** the sign's buffer over the view */
