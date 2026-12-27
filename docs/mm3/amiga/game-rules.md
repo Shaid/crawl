@@ -951,9 +951,9 @@ saves, loads and gets on. Two things it met were taken back to the program:
 | Arrival and departure line | `OV4+0x9B86` | bottom box, closed at once | nothing | in as text, gone at once like the program's |
 | Title, notice, menu, name | `OV3+0x314` | several | keys and buttons | in |
 | Ending film pages | `OV2` | 50,0,A1,84, no frame | keys | printer in (section 41) |
-| Spell offered by a square | `OV4+0xC382` | bottom box, E7,4A | member pick | ours |
-| Lock or trap report | `OV4+0xE16E` | bottom box | key | ours |
-| Loot hand-out | `OV4+0x13E14` | E2,0,5D,92 | keys | ours |
+| Spell offered by a square | `OV4+0xC382` | bottom box, E7,4A | yes / no, member pick, any key | in (45.10) |
+| Lock report | `OV4+0xE16E` | bottom box, or the notice | key | in (45.10) |
+| Loot hand-out | `OV4+0x13E14` | E2,0,5D,92 | one key at the end; the warnings | in (45.9) |
 | Town services (door, bank, tavern, temple, training, smithy, jester, rumour) | `OV5` (about 14 calls) | bottom box and E2,.. columns | keys, buttons | in (45.4) |
 | Guild and its spell list | `OV5+0xB4E`, `OV4+0xF5B6` | 1B,6,B4,88 and a column | keys | in (45.8); the casting screen's use of the list is ours |
 | Fight panel, quick fight options | root `0x115E8`, `0x123F2` | E7,1,59,48; E2,0,5D,92 | keys | ours |
@@ -1033,4 +1033,20 @@ held. Click areas, the door picture and the button pictures are code grade.
   otherwise neither.
 - Both wait for one key and take no turn. Reached by the panel's buttons 7 and 8, `I` and `Q`; on a member page by `Q`.
   The engine's stat box keys were moved so that `Q` is free there (ours).
+
+### 45.9 The hand-out of finds (round 32)
+
+- One window (0xE2,0,0x5D,0x92; pen 1, 0x96, style 4) opened with the gold and gems (`+0x14252`; a sum of a million or more in millions, `OV5+0x2618`). Each thing is then printed into it (`+0x142E2`: the same heading, who takes it, the item's plain name), with a pause `R+0x7ABC` before and after; `+0x14328` and one key wait follow the last. With money only there is no page, just the last line and the wait. **harness**.
+- Every pack full: the notice `+0x14281` first (any key); for a needed thing the notice `+0x142B0` and the item screen (mode 8). If nothing in any pack can be thrown away either, the window closes without a wait. Cues `R+0x971C`: 0x36 where there is money only, 0x24 before each thing. **harness**. A key ends the pause `R+0x7ABC` (**code**); it lasts half the setting `A4-0x1662` in redraws, whose length is not known.
+- The chest animation and the object swap at the routine's end are behind mode 9, which the routine has left by then (**code**).
+- Vectors: `rules_oracle/rules35.py`, `vectors/finds-windows.json.gz` (made-up strings, names, parties and finds): 200 whole runs, 289 key waits, 0 different; 1,000 in `generated/`: 1,420 waits, 0 different; party records, finds and purse equal too. Null controls (money, window, strings, another member) fail. Port: `tools/mm3/loot-windows.ts`, `loot.ts` (`LootView`), `remake/finds-boxes.ts`.
+- In the engine the one wait is a command waiting (`ask` or a fight's screen of kind `key`, any command answers it): as with the other waits the state goes back and the command is played again, so nothing is applied until the key. The things' pages appear one by one while that wait stands (presentation; a key or click shows them all), 400 ms a page (**hyp**). The view shown is the one after the fallen are gone.
+- Ours: in a fight with every pack full a needed thing is not offered the item screen; the finds are left (as before).
+
+### 45.10 A lock's report and an offered spell (round 32)
+
+- Lock (`OV4+0xE2C6`): opened, `+0xE5FE` in the bottom box and `OV4+0x13C2E(1)` (any key); not opened, `+0xE627` through the notice `R+0xBEF6`. Both come before the script's actions. A trap has no window of its own (**code**: `OV4+0xED8E` prints nothing). **harness**.
+- Offered spell (`OV4+0xC382`): nobody can hold it: the string at `A4-0x46F6`, any key. Else `A4-0x46F2` with the spell's name and the panel's two buttons; then the member pick; who cannot is told (`A4-0x46EE`, any key) and the pick comes back; who learns it is told (`+0xC656`, any key). **harness** (the buttons themselves **code**).
+- Vectors: `rules_oracle/rules36.py`, `vectors/learn-windows.json.gz` (made-up strings and names): 200 runs, 263 waits, 0 different; 1,000 in `generated/`: 1,344 waits, 0 different. Null controls (window, strings, the name) fail. Port: `tools/mm3/learn-windows.ts`, `remake/squares.ts`; `__tests__/waits-engine.test.ts` plays the waits of 45.9 and 45.10 in the engine.
+- Looked at (shell view without a browser, both picture sets): the hand-out after a fight and on a square, the full-pack notice, a picked and a failed lock, an offered spell. Not tried in a browser, not compared with the running game.
 

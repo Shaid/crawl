@@ -289,6 +289,14 @@ Next, traced but not ported:
 - Spell offered by a square `OV4+0xC382`.
 - Casting screen `OV8` and its use of the list `OV4+0xF5B6` (its rows have their own format and it marks the chosen row).
 
+## Round 32 (2026-12-27): finds, lock reports, offered spells
+
+The three are the program's windows with its key waits (game-rules 45.9, 45.10); no asset rebuild. Player bot over
+eight seeds, 6,000 keys each: identical before and after (the bot answers the new waits outside its own keys; 27
+met). Still ours, in order: the casting screen `OV8` and its rows of `OV4+0xF5B6`; the fight panel and quick fight
+options (root `0x115E8`, `0x123F2`); the character page box `OV4+0xB90C`; the notices and confirm askers listed in
+45.2, 45.4 and 45.5; roster, creation and inn pages.
+
 ## Order of work to a finished game
 
 Found by going through the ports' host calls and the event commands of the user's maps (106 maze records), not by

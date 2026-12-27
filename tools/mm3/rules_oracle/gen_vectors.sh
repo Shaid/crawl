@@ -113,3 +113,9 @@ PY
 .venv/bin/python rules31.py vectors/item-page.json.gz --n 160
 .venv/bin/python rules32.py vectors/member-page.json.gz --n 60
 .venv/bin/python rules32.py generated/member-page.json --n 160
+# the hand-out of finds as its windows
+.venv/bin/python rules35.py vectors/finds-windows.json.gz --n 200
+.venv/bin/python rules35.py generated/finds-windows.json.gz --n 1000
+# the windows of a lock and of an offered spell
+.venv/bin/python rules36.py vectors/learn-windows.json.gz --n 200
+.venv/bin/python rules36.py generated/learn-windows.json.gz --n 1000

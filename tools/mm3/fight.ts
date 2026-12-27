@@ -10,7 +10,7 @@ import { spellCost, monsterTurn, initiative, monsterDamage, generateItem } from 
 import { roundLoop, roundOver, wipeCheck, castCommand, combatEngine, spellHit, itemSpell, itemPowerSpell, type CastIo } from './rules3';
 import { itemScreen, type ItemHost, type ItemMode, type ItemMsg, type ItemWait } from './items';
 import { memberPage } from './member';
-import { handOut } from './loot';
+import { handOut, type LootView } from './loot';
 import { knownSpells, schoolOf, spellOfSchool } from './spellbook';
 import { runCommand } from './rules4';
 import { encounterVolley } from './rules5';
@@ -50,9 +50,13 @@ export type SubScreen =
   | { screen: 'page'; member: number; place?: number; index?: number }
   | { screen: 'exchange'; member: number; place?: number }
   /** the information screen and the quick reference wait for a key; `page`: asked for from a member's page */
-  | { screen: 'info' } | { screen: 'reference'; page?: boolean };
+  | { screen: 'info' } | { screen: 'reference'; page?: boolean }
+  /** a wait for any key over the program's windows: the hand-out and its warnings (`OV4+0x13E14`) */
+  | { screen: 'key' };
 
 export interface FightHost {
+  /** the hand-out's window and waits; absent, the finds go without them */
+  view?: LootView | undefined;
   /** the program's redraw: the view flags again, then which monsters are seen and engaged */
   redraw(): void;
   /** the live game's: what stands for the loaded `pow<n>.icn`. With it the program's waits for a flight really redraw; without it the harness's stubs are followed */

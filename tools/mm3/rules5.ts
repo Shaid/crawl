@@ -105,7 +105,9 @@ export const LOCK_CUE: Record<number, number> = { 0x04: 0x14, 0x0c: 0x2a, 0x12: 
 /** scripted inputs of the harness: the member picker OV4+0xC222 (0xFFFF = cancelled) and the script executor OV4+0xCB20 results */
 export interface EventIo {
   /** `R+0xB83A`: make a random item of the type into the record buffer, before it is read into the finds */
-  gen?: (type: number, buf: number) => void; picks: number[]; cb: number[] }
+  gen?: (type: number, buf: number) => void;
+  /** the program's report of the try (a window and a key, or the notice), at its place before the actions */
+  report?: (opened: boolean, chr: number) => void; picks: number[]; cb: number[] }
 export interface EventOpts { noTrap?: boolean; noXp?: boolean; flatCap?: boolean }
 /**
  * OV4+0xE16E(code0, param0, code1, param1, code2, param2, extra): the map-event executor for chests and gated objects.
@@ -113,7 +115,7 @@ export interface EventOpts { noTrap?: boolean; noXp?: boolean; flatCap?: boolean
  * the attempt counter `+0x70E2` is incremented, the object's word at A4-0x1048+12*i is set to 1 and (kind != 0x14) a party member is picked
  * (cancel -> `+0x70E2 = 0xFF`, return 1). 1 in 4 (`rand(1,4)`) springs the trap `OV4+0xED8E(map byte +0x31E, rand(0,6), member)`.
  * The pick succeeds when `thievery(member) + rand(1,20) >= map byte +0x312`: the member gains `10 * level * difficulty` XP (u32 `+0x12C`),
- * mode `A4-0x104A` = 7, "%s picks the lock!"; otherwise "%s was unable to pick the lock!", `+0x70E2 = 0xFF`, return 1.
+ * mode `A4-0x104A` = 7, the success report; otherwise the failure report, `+0x70E2 = 0xFF`, return 1.
  * Then the three actions run: 0x15 appends an item id to the reward list (`+0x709B` count, max 10; parallel arrays `+0x70A4/AE/B8/C2/CC/D6`),
  * 0x22 adds param to the reward gold u32 `+0x70A0`, 0x23 to the gems u32 `+0x709C`, 0x42 generates an item `R+0xB83A(param, A4-0x2F8, 0)` and appends it,
  * 0x43 and every other code run the event script `OV4+0xCB20`; a non-zero result returns 1, and after a 0x43 action a zero result returns 0.
@@ -142,6 +144,7 @@ export function eventActions(m: Mem, io: EventIo, acts: ReadonlyArray<readonly [
         if (t < diff) {
           calls.push(['sprintf', [BUF_1280, OV4_PTR(0xe627), 0x1000000 + (c - g(0))]]);
           calls.push(['msg', [BUF_1280]]);
+          io.report?.(false, c);
           m.w8(g(0x70e2), 0xff);
           return { ret: 1, calls };
         }
@@ -149,6 +152,7 @@ export function eventActions(m: Mem, io: EventIo, acts: ReadonlyArray<readonly [
         m.w8(g(-0x104a), 7);
         calls.push(['sprintf', [BUF_1280, OV4_PTR(0xe5fe), 0x1000000 + (c - g(0))]]);
         calls.push(['cue', [cue]]);
+        io.report?.(true, c);
       }
     }
   }
@@ -207,12 +211,12 @@ export const necessaryItem = (m: Mem, id: number) => { for (let i = 0; i < 16; i
  * OV7+0x3FE2 item command, the venue modes entered at OV7+0x4408 (discard), 0x4506 (sell), 0x45C4 (repair), 0x462A (identify), 0x46EA (buy), 0x47F6 (recharge);
  * `c` = character record, `slot` = backpack slot (0..17), `mode` = the price mode (d7), `a5` = the caller's frame (`$C(a5)` = price flags for repair/identify).
  * Item bytes of a slot: `+0x90` flags (bit 6 cursed/sticky, bit 7 broken, 0x3F charges), `+0xA3`, `+0xB6`, `+0xC9`, `+0xDC` id, `+0xEF`.
- * - **sell**: ids < 0x46 and not bit 6 of `+0x90`: price `OV7+0x3CC(mode, 0x80 | (+0x2F == 0))` (the half-price divisor depends on `+0x2F`); "Sell %s for %lu gold?"; yes -> the item is removed (`OV4+0xF08A`), gold `A4-0x1308` += price. Otherwise "We have no need of this %s!".
- * - **repair**: needs bit 7 ("That item is not broken!"); price text `OV7+0x7E0(..., sel 0, flags $C(a5))`; yes and `R+0x8964(0, price, 0)` pays -> bit 7 cleared.
- * - **identify**: same but sel 1; paid -> `OV7+0x4E08` builds the class list text and "Identify Item" shows.
- * - **buy** (into the character at `u32 A4+0x3270`): that character's last slot must be empty (`+0xED` == 0, else "%s's backpack is full."); price mode d7, flags 0; yes and paid -> the six item bytes are copied to the buyer's slot 17 (`+0xA1,+0xB4,+0xC7,+0xDA,+0xED,+0x100`) and removed from the seller.
+ * - **sell**: ids < 0x46 and not bit 6 of `+0x90`: price `OV7+0x3CC(mode, 0x80 | (+0x2F == 0))` (the half-price divisor depends on `+0x2F`); the sell question; yes -> the item is removed (`OV4+0xF08A`), gold `A4-0x1308` += price. Otherwise a refusal.
+ * - **repair**: needs bit 7 (else a refusal); price text `OV7+0x7E0(..., sel 0, flags $C(a5))`; yes and `R+0x8964(0, price, 0)` pays -> bit 7 cleared.
+ * - **identify**: same but sel 1; paid -> `OV7+0x4E08` builds the class list text and its window shows.
+ * - **buy** (into the character at `u32 A4+0x3270`): that character's last slot must be empty (`+0xED` == 0, else the full-pack notice); price mode d7, flags 0; yes and paid -> the six item bytes are copied to the buyer's slot 17 (`+0xA1,+0xB4,+0xC7,+0xDA,+0xED,+0x100`) and removed from the seller.
  * - **recharge** (no price): ids <= 0x47 with a non-zero `+0xEF` byte gain `rand(1,6)` charges (`+0x90 & 0x3F`, capped at 0x3F, bits 6/7 kept); anything else plays cue 0x15 and shows the not-rechargeable text.
- * - **discard**: refused for the necessary-item list (`R+0x9CA0`) and for a bit-6 item ("You cannot discard a cursed item!"); otherwise "Permanently discard %s?" and yes removes it (mode 8 returns 2).
+ * - **discard**: refused for the necessary-item list (`R+0x9CA0`) and for a bit-6 item; otherwise it asks, and yes removes it (mode 8 returns 2).
  */
 export function shopFlow(m: Mem, io: ShopIo, op: ShopOp, c: number, slot: number, mode: number, a5: number, opts: ShopOpts = {}): { ret: number; calls: Call[] } {
   const calls: Call[] = [];

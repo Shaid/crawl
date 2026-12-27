@@ -39,6 +39,7 @@ import { overlayString, readList, type Box } from './boxes.ts';
 import type { TownShown } from './town-windows.ts';
 import { itemScreenPicture, type ItemShown } from './item-boxes.ts';
 import { memberShown } from './member-boxes.ts';
+import { findsView, type FindsIo } from './finds-boxes.ts';
 
 export const EXE_NAME = 'Might&MagicIII';
 /** `world.json` of `npm run mm3:extract` */
@@ -279,6 +280,11 @@ function ending(st: Mm3State, turn: Turn) {
   redraw(m);
 }
 
+/** the hand-out's window while a square or a step waits on it */
+const findsIo = (st: Mm3State, turn: Turn): FindsIo => ({
+  under: () => st.shown, show: shown => { st.shown = shown; }, wait: () => { turn.ask('key', 'Press a key.'); }, sound: turn.sound,
+});
+
 const foeName = (st: Mm3State, type: number) => st.world.monsterNames[String(type)] ?? 'monster';
 function fightHost(st: Mm3State, turn: Turn): FightHost {
   const { m } = st;
@@ -289,6 +295,7 @@ function fightHost(st: Mm3State, turn: Turn): FightHost {
     time: () => passTime(st, 1, turn),
     // the screens of a command are answered by `fight`; the opening of a fight has none
     nextKey: () => { throw new Error('a screen outside a command'); },
+    view: findsView(m, st.world.sound?.exe, findsIo(st, turn)),
     discard: () => { turn.say('Every pack is full: the finds are left where they are.'); return false; },
     calls: calls => { for (const [what, args] of calls) if (what === 'cue') turn.sound(args[0] as number); },
     // the one question a rest may ask cannot be put in the middle of a spell: ours answers yes
@@ -382,8 +389,13 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
   const base = fightHost(st, turn);
   let told_: ItemMsg | null = null, page: ItemShown | null = null;
   const exe = st.world.sound?.exe, picture = exe ? itemScreenPicture(exe) : null;
+  let found: Shownwindows | null = null;
   const host: FightHost = {
     ...base,
+    view: findsView(m, st.world.sound?.exe, {
+      under: () => ({}), show: shown => { found = shown; }, sound: turn.sound,
+      wait: () => { host.nextKey({ screen: 'key' }); found = null; },
+    }),
     note: e => { if (e.e === 'item') told_ = e.msg; base.note?.(e); },
     nextKey: screen => {
       // the item screen's picture follows the waits: its page is the one drawn at the last command's wait
@@ -421,8 +433,10 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
     emit();
     // described before the memory goes back: the screen shows what the keys so far have done
     const s = e.screen;
-    const windows = s.screen === 'items' ? (page as ItemShown | null) : memberShown(m, st.world.stat, s, st.world.sound?.exe);
-    const shown = windows ? { boxes: windows.boxes, areas: windows.areas, boxed: true, full: true } : null;
+    // the hand-out's redraw has taken the fallen out of the view
+    const finds = s.screen === 'key' ? { ...(found as Shownwindows | null), scene: drawList(m) } : null;
+    const windows = s.screen === 'items' ? (page as ItemShown | null) : finds ? null : memberShown(m, st.world.stat, s, st.world.sound?.exe);
+    const shown = finds ?? (windows ? { boxes: windows.boxes, areas: windows.areas, boxed: true, full: true } : null);
     // ours, for a host without the program's windows (and what a bot reads): the list of things stays under a notice
     const lines = subLines(st, s.screen === 'items' && (s.wait.want === 'message' || s.wait.want === 'confirm') ? { ...s, wait: { want: 'command', member: s.wait.member, page: s.wait.page, selected: -1, mark: -1 } } : s);
     m.bytes.set(before);
@@ -449,6 +463,7 @@ function subLines(st: Mm3State, s: SubScreen): string[] {
   const { m } = st;
   const cost = (who: number, spell: number) => { const c = spellCost(m, chr(who), spell); return `${c.sp} sp${c.gems ? `, ${c.gems} gems` : ''}`; };
   const action = (who: number) => ['attack', 'cast', 'block', 'run'][m.r8(chr(who) + 0x7c)] ?? 'nothing';
+  if (s.screen === 'key') return [...st.log.slice(-3), 'Press Enter.'];
   if (s.screen === 'info') return infoLines(st);
   if (s.screen === 'reference') return quickLines(m);
   if (s.screen === 'exchange') return [`Change ${member(m, s.member).name}'s place with whose?`, '1-8 who   Esc leave'];
@@ -629,6 +644,7 @@ function arrive(st: Mm3State, turn: Turn) {
       ask: turn.ask, say: turn.say, sound: turn.sound, words: world.words, cross,
       window: (text, more) => { st.window = more ? [...st.window, text] : [text]; },
       screen: lines => { st.window = lines; st.shown = {}; },
+      finds: findsView(m, world.sound?.exe, findsIo(st, turn)),
       ...(world.sound ? { boxes: boxHost(st, world.sound.exe) } : {}),
       ending: () => finish(st, turn),
       discard: () => {
@@ -1003,6 +1019,8 @@ export function viewOf(st: Mm3State): Mm3View {
   const map = m.r8(g(W.map));
   const minutes = m.r16(g(-0x131a));
   const drawn = animation(st);
+  // a command that waits shows the view of the moment it asked
+  const still = st.ask?.scene ?? st.sub?.shown?.scene;
   // the map's ground pictures as the loader names them: seven by the record's bytes 0x300..0x306, then the water
   const ground = outdoor ? [...Array.from({ length: 7 }, (_, i) => world.outdoorSheets[String(m.r8(g(-0xde) + 0x300 + i))] ?? ''), 'water'].map(n => (n ? `${n}.vga` : '')) : null;
   // the play screen's lists: the sheet addresses the program keeps for them are stood in for by marks
@@ -1015,7 +1033,7 @@ export function viewOf(st: Mm3State): Mm3View {
   return {
     frame: { ...now.frame, panel: drawList(m, PANEL.list), buttons: buttonRects(m, g(MAIN_TABLE[0]), g(MAIN_TABLE[1]), g(MAIN_TABLE[2]), g(MAIN_TABLE[3])) }, map, x: m.r8(g(W.x)), y: m.r8(g(W.y)), facing: m.r8(g(W.facing)), outdoor, series: world.series(map),
     night: !(minutes >= 0x12c && minutes < 0x4ec), minutes, day: m.r8(g(-0x1327)), year: m.r16(g(-0x1326)),
-    ground, draws: st.ask?.scene ?? drawList(m), frames: st.ask?.scene ? [st.ask.scene] : drawn.frames, flash: drawn.flash, flight: flights.get(m) ?? [], turn: flights.has(m) ? revision.get(st) ?? 0 : 0, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, film: st.film, title: st.title === true, lost: lost(m), inn, service: st.ask ? serviceOfAsk(st.ask.label) : null,
+    ground, draws: still ?? drawList(m), frames: still ? [still] : drawn.frames, flash: drawn.flash, flight: flights.get(m) ?? [], turn: flights.has(m) ? revision.get(st) ?? 0 : 0, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, film: st.film, title: st.title === true, lost: lost(m), inn, service: st.ask ? serviceOfAsk(st.ask.label) : null,
     pictures: st.pictures, dark: m.r8(g(0x21fb)) !== 0,
     party: now.party,
     log: st.log, ask: st.ask && { kind: st.ask.kind, label: st.ask.label }, window: st.ask ? st.ask.window : st.window,
@@ -1101,7 +1119,7 @@ export function makeMm3Engine(json: WorldJson | null, clock: () => number = () =
         const a = st.ask;
         if (a) {
           const keyed = a.kind === 'svc' || a.kind === 'shop' || a.kind === 'inn' || a.kind === 'create';
-          const v = keyed && cmd.kind === 'pick' ? (cmd.who < 0 ? 27 : 201 + cmd.who)
+          const v = a.kind === 'key' ? 13 : keyed && cmd.kind === 'pick' ? (cmd.who < 0 ? 27 : 201 + cmd.who)
             : cmd.kind === 'pick' && a.kind === 'pick' && cmd.who < st.m.r8(g(W.count)) ? cmd.who
             : cmd.kind === 'pick' && cmd.who < 0 ? (a.kind === 'text' ? '' : 0)
               : cmd.kind === 'yes' && a.kind === 'yesno' ? Number(cmd.yes)
@@ -1116,12 +1134,12 @@ export function makeMm3Engine(json: WorldJson | null, clock: () => number = () =
         else if (inFight(st.m)) {
           // turning is the same code in a fight as on a walk; other steps wait for the fight's end
           if (st.sub) {
-            if (cmd.kind === 'fight') { const sub = st.sub; fight(st, sub.code, out, { ...sub, keys: [...sub.keys, cmd.code] }); }
+            if (cmd.kind === 'fight' || st.sub.kind === 'key') { const sub = st.sub; fight(st, sub.code, out, { ...sub, keys: [...sub.keys, cmd.kind === 'fight' ? cmd.code : 13] }); }
           } else if (cmd.kind === 'fight') fight(st, cmd.code, out);
           else if (cmd.kind === 'move' && (cmd.code === FIGHT.left || cmd.code === FIGHT.right)) fight(st, cmd.code, out);
           else if (cmd.kind === 'pick' && cmd.who >= 0 && cmd.who < 3) fight(st, 49 + cmd.who, out);
         } else if (st.sub) {
-          if (cmd.kind === 'fight') { const sub = st.sub; fight(st, sub.code, out, { ...sub, keys: [...sub.keys, cmd.code] }); }
+          if (cmd.kind === 'fight' || st.sub.kind === 'key') { const sub = st.sub; fight(st, sub.code, out, { ...sub, keys: [...sub.keys, cmd.kind === 'fight' ? cmd.code : 13] }); }
         } else if (cmd.kind === 'fight' && cmd.code === REST_KEY) command(st, REST_KEY, [], out);
         else if (cmd.kind === 'fight') fight(st, cmd.code, out);
         else if (cmd.kind === 'pick' && cmd.who >= 0) fight(st, 201 + cmd.who, out);

@@ -15,6 +15,8 @@ export interface Box {
   x: number; y: number; w: number; h: number; pen: number; style: number; frame: boolean;
   /** what has been printed into it, oldest first */
   texts: string[];
+  /** the texts after the first are printed one by one, this many milliseconds apart: shown only, a key ends it */
+  reveal?: number | undefined;
   /** the draw lists those texts name, by handle */
   lists?: Record<number, ListItem[]>;
   /** pictures painted on the screen after the texts, at their own places */

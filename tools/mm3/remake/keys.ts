@@ -11,6 +11,7 @@ export const STAT_KEYS = [...'ABCDFGHJKLMNOPRSTUVW'].map(c => `Key${c}`);
 function screenKey(kind: string, code: string): number | null {
   const digit = /^(?:Digit|Numpad)(\d)$/.exec(code)?.[1];
   const enter = code === 'Enter' || code === 'NumpadEnter';
+  if (kind === 'key') return 13;
   if (code === 'Escape') return 27;
   // any key leaves these two
   if (kind === 'info' || kind === 'reference') return 13;
@@ -56,6 +57,8 @@ export function panelKey({ ask, screen, fight }: KeyState, code: string): Mm3Cmd
     if (code === 'KeyI') return cmd(73);
     if (code === 'KeyC' || code === 'KeyR' || n) return cmd(n ? 200 + Number(n) : code === 'KeyR' ? 82 : 67);
   }
+  // the hand-out, the warnings and the reports take any key
+  if (ask === 'key') return cmd(13);
   if (ask === 'shop') {
     // the item screen's keys, and the letters of the shelves and the deals
     const letter = /^Key([WAMSFI])$/.exec(code)?.[1];

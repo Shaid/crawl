@@ -26,6 +26,8 @@ const NAMES = 'games';
 const REPORT_MS = 2000;
 /** how long one step of a missile's flight is shown (the program's redraw time is not known) */
 const FLIGHT_MS = 180;
+/** a window's pages that appear one by one: how many of its texts stand after `ms` */
+const standing = (texts: number, each: number, ms: number) => Math.min(texts, 1 + Math.floor(ms / each));
 
 export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   const c = ctx.canvas.getContext('2d')!;
@@ -35,6 +37,8 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   const screen = new Uint8Array(320 * 200), image = c.createImageData(320, 200);
   let last = '', typed = '', asked: Mm3View['ask'] = null, prompted: 'ask' | 'any' | null = null, fighting = false, screenOpen: string | null = null;
   let flashed = '', flashAt = 0, flown = -1, flownAt = 0;
+  // the pages of a window that appear one by one; a key or a click brings them all
+  let revealed = '', revealAt = 0, revealing = false;
   const back = Uint8Array.from(atob(sheets.back), ch => ch.charCodeAt(0));
   const small = loadFont(sheets.fonts['8']), large = loadFont(sheets.fonts['9']);
   /** the palette's colour nearest to one of ours */
@@ -263,6 +267,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (e.type !== 'down' || e.button !== 'left') return;
       if (title || titleDue) { title?.click(e.x, e.y); return; }
       if (!v) return;
+      if (revealing) { revealAt = -Infinity; return; }
       if (filming) {
         const hit = filmButtons().find(([, r]) => rectAt([r], e.x, e.y) === 0);
         if (hit) film?.key(hit[0].charCodeAt(0));
@@ -310,6 +315,10 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         if (e.code === 'Escape') endFilm();
         else if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') film?.key(e.code === 'Space' ? 32 : 13);
         else if (e.key?.length === 1) film?.key(e.key.toUpperCase().charCodeAt(0));
+        return true;
+      }
+      if (revealing) {
+        if (e.type === 'down') revealAt = -Infinity;
         return true;
       }
       if (prompted === 'any') {
@@ -378,8 +387,13 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const step = v.frames.length > 1 ? Math.floor(performance.now() / 200) % v.frames.length : 0;
       const last2 = v.log[v.log.length - 1] ?? '', said = `${v.log.length}:${last2}:${v.minutes}:${v.fight?.actor}`;
       if (said !== spoken.said) spoken = { said, line: last2, until: performance.now() + REPORT_MS };
+      const pages = v.shown.boxes?.find(b => b.reveal);
+      const id = pages ? JSON.stringify(pages.texts) : '';
+      if (id !== revealed) { revealed = id; revealAt = performance.now(); }
+      const stands = pages ? standing(pages.texts.length, pages.reveal!, performance.now() - revealAt) : 0;
+      revealing = pages !== undefined && stands < pages.texts.length;
       dos = artVga ? vga : null;
-      const key = `${dos ? 'D' : 'A'}${flying ? `m${at}` : showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
+      const key = `${stands}:${dos ? 'D' : 'A'}${flying ? `m${at}` : showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
       if (key === last) return;
       last = key;
       const list = { ...v, draws: showing ?? v.frames[step] ?? v.draws };
@@ -396,7 +410,8 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const frameName = (d: { sheet: number }) => frameSheet(d.sheet, v.frame.roster, sheets.faces);
       if (dos) dos.paint(screen, [...panelList, ...v.frame.strip], frameName);
       else paintList(screen, sheets, [...panelList, ...v.frame.strip], frameName);
-      const windows = boxArt(), boxes = windows ? v.shown.boxes ?? [] : [], own = windows && v.shown.boxed;
+      const windows = boxArt(), own = windows && v.shown.boxed;
+      const boxes = windows ? (v.shown.boxes ?? []).map(b => (b.reveal ? { ...b, texts: b.texts.slice(0, stands) } : b)) : [];
       // the faces, frames and pictures of the program's windows go to the same layer
       const layer = dos;
       if (windows) windows.picture = layer ? (into, item) => layer.paint(into, [item], i => i.sheet) : undefined;
@@ -408,7 +423,8 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const box = (x: number, y: number, w: number, h: number, ink: number) => { for (let row = y; row < y + h; row++) screen.fill(ink, row * 320 + x, row * 320 + x + w); };
       if (v.dark) text('It is dark.', 88, 66, white, large);
       // the engaged monsters on the three bars beside the view, lettered; the colour of a name is its health
-      v.fight?.foes.forEach((f, i) => {
+      // the hand-out's redraw shows the monsters gone, so their names go too
+      (v.screen?.kind === 'key' ? undefined : v.fight)?.foes.forEach((f, i) => {
         const at = v.frame.buttons[10 + i];
         if (f && at) { box(at[0], at[1], at[2] + 3, at[3], black); text(`${v.fight!.target === i ? '>' : ' '}${i + 1} ${f.name.slice(0, 12)}`, at[0] + 2, at[1] + 1, { full: white, hurt: yellow, low: red }[f.health]); }
       });
@@ -475,7 +491,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         // at the door: yes and no stand in the panel's first two places
         for (const [i, n] of [0x59, 0x4e].entries()) { const at = v.frame.buttons[i]; if (at) hot.push({ rect: at, code: '', n }); }
       }
-      if (promptedByGame && v.ask!.kind === 'yesno') {
+      if (promptedByGame && (v.ask!.kind === 'yesno' || v.ask!.kind === 'key')) {
         // the program's two buttons stand where the panel's first two are; with none, a click anywhere answers
         if (v.shown.prompt === 'any') hot.push({ rect: [0, 0, 320, 200], code: 'KeyY' });
         else for (const [i, code] of (['KeyY', 'KeyN'] as const).entries()) { const at = v.frame.buttons[i]; if (at) hot.push({ rect: at, code }); }

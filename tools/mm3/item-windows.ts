@@ -52,7 +52,7 @@ export function itemName(m: Mem, w: ItemWords, c: number, slot: number, flag = 1
   return name.slice(0, i) + name.charAt(i).toUpperCase() + name.slice(i + 1);
 }
 
-const notice = (w: ItemWords, text: string): ServiceWindow => ({ open: NOTICE, texts: [w.string(0, 0xbf76), text] });
+export const notice = (w: ItemWords, text: string): ServiceWindow => ({ open: NOTICE, texts: [w.string(0, 0xbf76), text] });
 const small = (text: string): ServiceWindow => ({ open: SHORT, texts: [text] });
 
 /** `OV4+0xB6F8(what, side, how)`: not enough gold, gems or food, or (`how` 1) nothing there to move */

@@ -536,7 +536,7 @@ export function* brain(mem: Memory, made: number, first: Mm3View): Brain {
 }
 
 export interface PlayerReport {
-  seed: number; made: number; keys: number; seconds: number; loads: number; lost: number; back: number; restarts: number; exceptions: string[]; stuck: string[]; absent: Record<string, number>;
+  seed: number; made: number; keys: number; seconds: number; loads: number; lost: number; back: number; restarts: number; waits: number; exceptions: string[]; stuck: string[]; absent: Record<string, number>;
   levels: number[]; xp: number; lostOn: [map: number, times: number][]; gold: number; maps: number[]; squares: number; did: Record<string, number>;
   timeline: [keys: number, lowest: number, highest: number, xp: number, gold: number, maps: number, loads: number][];
 }
@@ -545,7 +545,7 @@ export function playOn(seed: number, steps: number, seconds: number, made = 0, l
   const { engine, world } = loaded;
   let st: Mm3State = engine.newGame(world, seed);
   const mem = newMemory(seed);
-  const report: PlayerReport = { seed, made, keys: 0, seconds: 0, loads: 0, lost: 0, back: 0, restarts: 0, exceptions: [], stuck: [], absent: {}, levels: [], lostOn: [], xp: 0, gold: 0, maps: [], squares: 0, did: mem.did, timeline: [] };
+  const report: PlayerReport = { seed, made, keys: 0, seconds: 0, loads: 0, lost: 0, back: 0, restarts: 0, waits: 0, exceptions: [], stuck: [], absent: {}, levels: [], lostOn: [], xp: 0, gold: 0, maps: [], squares: 0, did: mem.did, timeline: [] };
   // earlier saves, the newest last: one that keeps ending in a lost party is given up
   const saves: { bytes: Uint8Array; lost: number }[] = [];
   let saved = engine.save(st), view = engine.view(st), sig = '', same = 0, keys: string[] = [];
@@ -594,6 +594,12 @@ export function playOn(seed: number, steps: number, seconds: number, made = 0, l
           const events = engine.step(st, [cmd]);
           for (const e of events) if (e.type === 'message' && /not (yet )?in|in the remake/i.test(e.text)) report.absent[e.text] = (report.absent[e.text] ?? 0) + 1;
           view = engine.view(st);
+          // the windows that wait for any key (finds, reports) take any: answered here, so the bot's own keys are the same with and without them
+          for (let i = 0; i < 40 && (view.ask?.kind === 'key' || view.screen?.kind === 'key'); i++) {
+            report.waits++;
+            engine.step(st, [{ kind: 'fight', code: 13 }]);
+            view = engine.view(st);
+          }
         }
       }
       if (verbose) console.log(key, view.map, view.x, view.y, view.facing, view.ask?.kind ?? '', view.screen?.kind ?? '', view.fight ? 'fight' : '', view.party.map(p => p.hp).join('/'));

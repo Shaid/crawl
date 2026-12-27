@@ -9,7 +9,10 @@ import { g } from '../rules-mem.ts';
 import { armourClass, charLevel, getStat, maxHp, maxSp, randRange, CHAR0, CHAR_SIZE } from '../rules.ts';
 import { generateItem, pay } from '../rules2.ts';
 import { trapDamage } from '../rules4.ts';
-import { compactPack, handOut } from '../loot.ts';
+import { compactPack, handOut, type LootView } from '../loot.ts';
+import { BOTTOM, cannotText, learnedText, lockText, nobodyText, offerText, type ReportWords } from '../learn-windows.ts';
+import { notice } from '../item-windows.ts';
+import { itemWords } from './item-boxes.ts';
 import { removeItem } from '../items.ts';
 import { eventActions } from '../rules5.ts';
 import { endingItems } from '../rules7.ts';
@@ -20,7 +23,7 @@ import type { ImageMem } from '../image-mem.ts';
 import { FORMAT, format, readList, type Box } from './boxes.ts';
 
 /** 'svc': a key of a town service's screen; 'shop': one of the smithy's item screen */
-export type AskKind = 'pick' | 'yesno' | 'text' | 'svc' | 'shop' | 'inn' | 'create';
+export type AskKind = 'pick' | 'yesno' | 'text' | 'svc' | 'shop' | 'inn' | 'create' | 'key';
 export interface SquareIo {
   /** an answer the player gave, or a request for one (throws) */
   ask(kind: AskKind, label: string): number | string;
@@ -59,6 +62,8 @@ export interface SquareIo {
   ending?(): void;
   /** every pack is full and a needed thing was found (`OV4+0x13FD0`): the item screen until there is room */
   discard?(): void;
+  /** the hand-out's window and its key waits */
+  finds?: LootView | undefined;
   /** the arena (`OV5+0x2858`) */
   arena?(): void;
   /** the tavern's strings (`tavern.bin`) */
@@ -83,8 +88,9 @@ export const plain = (s: string) => s
 /* eslint-enable no-control-regex */
 
 /** `OV4+0x13E14` after a square's script: what it gave goes into the packs and the purse */
-export function takeFinds(m: ImageMem, io: Pick<SquareIo, 'say' | 'itemName' | 'discard'>): void {
+export function takeFinds(m: ImageMem, io: Pick<SquareIo, 'say' | 'itemName' | 'discard' | 'finds'>): void {
   handOut(m, {
+    view: io.finds,
     redraw: () => {},
     discard: () => {
       if (!io.discard) return false;
@@ -139,6 +145,14 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
     boxes?.close(1);
     return v;
   };
+  // the words of the lock's report and of an offered spell (`../learn-windows.ts`)
+  const words: ReportWords | null = boxes ? { string: at => boxes.string(FORMAT.events, at), name: disp => boxes.name(disp) } : null;
+  /** a window of the program's that any key closes; the wait is there without the window too, so play is the same */
+  const waitKey = (a: number[] | null, text: string) => {
+    if (a) { open(a, text); boxes!.prompt(true); }
+    io.ask('key', 'Press a key.');
+    if (a) boxes!.close(1);
+  };
   const absent = (what: string) => { io.say(`Not in the remake yet: ${what}.`); missing = true; };
   const flag = (base: number, id: number) => ({ at: base + (id >> 3), bit: 0x80 >> (id & 7) });
   const number = (label: string) => Math.max(0, Math.trunc(Number(io.ask('text', label)) || 0));
@@ -174,11 +188,20 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
         case 'f08a': removeItem(m, a[0]!, a[1]!); return 0;
         case 'ffe5c': io.advance(a[0]!); return 0;
         case 'fc382': return learnSpell(m, a[0]!, {
-          nobody: () => { io.say('No one here can learn what is taught at this place.'); },
-          wants: () => Number(io.ask('yesno', 'A spell is taught here. Will one of you learn it? (Y / N)')) !== 0,
+          nobody: () => { io.say('No one here can learn what is taught at this place.'); waitKey(words && BOTTOM, words ? nobodyText(words) : ''); },
+          wants: () => {
+            if (words) {
+              open(BOTTOM, offerText(words, a[0]!));
+              boxes!.print(format(boxes!.string(FORMAT.events, FORMAT.buttons), [BUTTONS]), buttons());
+              boxes!.prompt(false);
+            }
+            const yes = Number(io.ask('yesno', 'A spell is taught here. Will one of you learn it? (Y / N)')) !== 0;
+            boxes?.close(1);
+            return yes;
+          },
           pick: () => askPick('Who learns it? (1-8, Esc)'),
-          cannot: i => io.say(`${read(chr(i), 16)} cannot learn it.`),
-          learned: i => io.say(`${read(chr(i), 16)} learns ${io.spellName(a[0]!)}.`),
+          cannot: i => { io.say(`${read(chr(i), 16)} cannot learn it.`); waitKey(words && BOTTOM, words ? cannotText(words, read(chr(i), 16)) : ''); },
+          learned: i => { io.say(`${read(chr(i), 16)} learns ${io.spellName(a[0]!)}.`); waitKey(words && BOTTOM, words ? learnedText(words, read(chr(i), 16), a[0]!) : ''); },
         });
         default: absent('a change to the party'); return 0;
       }
@@ -195,11 +218,19 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
       picks: { length: 1, shift: ask } as unknown as number[],
       cb: { length: 1, shift: () => { const [c, v] = scripted[k++]!; return takeGive(m, field, 0, 0, c, v, extra); } } as unknown as number[],
       gen: (type, buf) => generateItem(m, type, buf, 0),
+      report: (opened, c) => {
+        io.say(opened ? 'The lock gives way.' : 'The lock holds.');
+        const text = words && lockText(words, opened, read(c, 16));
+        if (opened) return waitKey(text === null ? null : BOTTOM, text ?? '');
+        // the failure is the notice `R+0xBEF6`
+        if (text !== null) { const n = notice(itemWords(boxes!.exe!), text); open(n.open as number[], n.texts[0]!); boxes!.print(n.texts[1]!); boxes!.prompt(true); }
+        io.ask('key', 'Press a key.');
+        if (text !== null) boxes!.close(1);
+      },
     }, acts, extra);
     for (const [name, args] of r.calls) {
       if (name === 'trap') { io.say('A trap springs!'); trapDamage(m, args[0] as number, args[1] as number, args[2] as number); }
-      else if (name === 'cue') { io.say('The lock gives way.'); io.sound(args[0] as number); }
-      else if (name === 'msg') io.say('The lock holds.');
+      else if (name === 'cue') io.sound(args[0] as number);
     }
     return r.ret;
   };
