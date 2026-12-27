@@ -70,7 +70,7 @@ def main():
     copy_game(ORIGINAL)
     print('ready: %s (AGA) and %s (untouched)' %
           (os.path.relpath(INSTALL, convert_cc.REPO), os.path.relpath(ORIGINAL, convert_cc.REPO)))
-    print('nothing has run on an Amiga: see docs/mm3/amiga/aga-test.md')
+    print('tried in Amiberry only, never on a real Amiga: see docs/mm3/amiga/aga-test.md')
 
 
 if __name__ == '__main__':

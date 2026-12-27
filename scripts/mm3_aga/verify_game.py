@@ -434,6 +434,7 @@ def check_save_under(new_path, old_path):
 def flips(path, frees, fmode, patched):
     m = make_machine(path)
     e = m.e
+    m.uc.mem_map(0xDFF000, 0x1000)                          # the wait for the blitter: never busy
     window, screen, rasinfo, view, cpr, copper = 0x641000, 0x642000, 0x643000, 0x644000, 0x644100, 0x644200
     bm = (0x645000, 0x646000)
     mem = iter(())
@@ -454,7 +455,8 @@ def flips(path, frees, fmode, patched):
     e.w32(e.g(-0x1b74), 0x648000)
     e.w16(e.g(-0x1b5e), 1)
     e.w16(e.g(-0x42f2), 0)
-    m.answers.update({('gfx', -966): 0x64c000, ('exec', -666): 0x64d000, ('exec', -372): 0x64c008})
+    m.answers.update({('gfx', -966): 0x64c000, ('exec', -666): 0x64d000, ('exec', -372): 0x64c008,
+                      ('exec', -198): 0x660000})
     e.w32(m.bases['gfx'] + 0x22, view)
     e.w32(view + 4, cpr)
     e.w32(cpr + 4, copper)
@@ -478,8 +480,10 @@ def flips(path, frees, fmode, patched):
 
 
 def check_report(new_path, old_path):
-    script = [(900000, 700000, False), (880000, 600000, False), (400000, 300000, True), (870000, 650000, False),
-              (399000, 310000, True), (860000, 200000, False), (100000, 90000, True), (850000, 600000, False)]
+    # round 3 asks for the free memory at the first two flips and then at every 16th
+    script = [(900000, 700000, False), (880000, 600000, False), (400000, 300000, True)] + \
+        16 * [(870000, 650000, False)] + [(399000, 310000, True)] + 16 * [(860000, 200000, False)] + \
+        [(100000, 90000, True)] + 16 * [(850000, 600000, False)]
     a, ac, aw = flips(old_path, script, 3, False)
     b, bc, bw = flips(new_path, script, 3, True)
     # round 2: the display is not rebuilt after a flip; ChangeVPBitMap and WaitTOF stand where MakeScreen and
@@ -494,13 +498,21 @@ def check_report(new_path, old_path):
             want += [('exec', -384), ('exec', -372)]
         else:
             want.append(c)
-    check(a == b and bc == want and bc != ac, 'report: page flip and free do what they did (8 made-up calls; '
-          'ChangeVPBitMap and the safe message for the display rebuild)')
+    kept = [c for c in bc if c in (('exec', -198), ('exec', -210))]
+    bc = [c for c in bc if c != ('exec', -198)]
+    released = [i for i, c in enumerate(bc) if c == ('exec', -210)]
+    if len(released) > 2:                                   # the kept pictures' memory, given back before the third free
+        del bc[released[2]]
+    check(a == b and bc == want and bc != ac, 'report: page flip and free do what they did (%d made-up calls; '
+          'ChangeVPBitMap and the safe message for the display rebuild)' % len(script))
+    frees = [('exec', -210)] * 2                            # the program's own first two frees
+    check(kept == [('exec', -198)] + frees + frees + [('exec', -198)],
+          'kept pictures: memory taken at the first flip, given back when free memory runs low, taken again later')
     check(len(bw) == 3 and not aw, 'report: written 3 times (second picture, then each drop of 16 KB or more)')
     if bw:
         last = dict(line.decode().rsplit(None, 1) for line in bw[-1].splitlines()[1:])
         want = {G.FIELDS[i][0].strip(): v for i, v in
-                ((0, '64'), (2, '900000'), (3, '100000'), (4, '90000'), (5, '90000'))}
+                ((0, '64'), (2, '900000'), (3, '100000'), (4, '90000'), (5, '90000'), (9, '1'))}
         got = {k.strip(): v for k, v in last.items()}
         check(all(got.get(k) == v for k, v in want.items()), 'report: fields as fed in (width 64, lows)')
         print('     ' + bw[-1].decode().replace('\n', '\n     ').rstrip())
@@ -612,6 +624,53 @@ def program():
         check_save_under(new_path, old_path)
         check_report(new_path, old_path)
         check_speed(new_path, old_path)
+        check_printer(new_path, old_path)
+
+
+# ── 6c. round 3: the printer shows the page once ─────────────────────────────
+def check_printer(new_path, old_path):
+    """the program's whole printer (R+0x3BC) on control codes: which page is shown and what both hold in the end.  A
+    page is modelled as the number of the last drawing on it; the text codes themselves draw through fake libraries"""
+    codes = [b'', b'\x03b', b'\x03d', b'\x03k', b'\x03q', b'\x03l', b'\x03c', b'\x03r', b'\x03d\x03l\x03d', b'\x03b\x03c\x03q']
+
+    def run(path):
+        m = make_machine(path)
+        e = m.e
+        pages, shown, log = [0, 0], [0], []
+        m.stub(G.R_FLIP, lambda _: shown.__setitem__(0, 1 - shown[0]) or log.append('flip') or 0)
+        m.stub(G.R_COPY, lambda _: pages.__setitem__(1 - shown[0], pages[shown[0]]) or log.append('copy') or 0)
+        for lib, at in (('gfx', G.GFX), ('dos', G.DOS), ('intuition', G.INTUITION), ('exec', G.EXEC)):
+            e.w32(e.g(at), m.bases[lib])
+        for k, at in enumerate((-0x1b80, -0x1b78, -0x1b74, -0x1b70, -0x1b6c)):
+            e.w32(e.g(at), 0x641000 + 0x400 * k)
+        rnd, out = random.Random(3), []
+        for case in range(240):
+            text = codes[case % len(codes)]
+            e.w16(e.g(-0x33b4), rnd.randrange(0, 7))                # which window
+            e.w16(e.g(-0x33b2), case // len(codes) % 2)             # printed while a window opens: no flip of its own
+            m.uc.mem_write(e.g(-0x1cb4), b''.join(struct.pack('>H', rnd.randrange(0, 200)) for _ in range(0x16 * 7)))
+            for i in range(7):
+                e.w16(e.g(-0x1cb4) + 0x2c * i + 0x28, 0)            # the inset is on
+            pages[1 - shown[0]] = case + 1                          # something new on the hidden page
+            m.uc.mem_write(0x640000, text + b'\0')
+            log.clear()
+            before = shown[0]
+            m.call(m.emu.CODE_BASE + 0x3bc, ((0x640000, 4),))
+            out.append((pages[shown[0]], pages[1 - shown[0]], e.r16(e.g(-0x350e)), e.r16(e.g(-0x33b2)),
+                        bytes(m.uc.mem_read(e.g(-0x1cb4), 0x2c * 7)), tuple(log)))
+        return out
+
+    a, b = run(old_path), run(new_path)
+    twice = sum(x[5].count('flip') == 2 for x in a)
+    check([x[:5] for x in a] == [x[:5] for x in b], 'printer: %d made-up texts: the shown and the hidden page, the '
+          'windows and the counters end as in the original' % len(a))
+    check(twice > 0 and all(x[5] in ((), ('flip', 'copy')) for x in b) and
+          all(bool(x[5]) == bool(y[5]) for x, y in zip(a, b)),
+          'printer: shown once wherever the original showed it once or twice (%d times twice)' % twice)
+    check(all(x[5] == ('flip', 'copy') * (len(x[5]) // 2) for x in a), 'printer: in the original nothing lies between '
+          'the two rounds but flip, copy, flip, copy')
+    check(any(x[0] != x[1] for x in a) and any(x[0] == x[1] for x in a),
+          'control: the page model tells equal pages from different ones')
 
 
 # ── 7. every converted picture through the program's painter and unpacker ────
@@ -899,6 +958,120 @@ def shrink_report(n, seed):
           'nowhere else (%d)' % (narrow34, others))
 
 
+# ── 7b. round 3: pictures kept ready ─────────────────────────────────────────
+ARENA, SHEETS = 0x6a0000, 0x640000                      # in the harness's chip memory
+
+
+def kept_machine(path, labels, room):
+    """a painter machine whose kept pictures live at ARENA, with only `room` bytes of the block for them (0: none)"""
+    import verify_painter as V
+    import emu
+    m = V.Machine(path, 8)
+    m.at = {k: emu.CODE_BASE + v for k, v in labels.items()}
+    exec_base = 0x6000                                  # AvailMem answers 800,000, FreeMem nothing
+    m.e.uc.mem_write(exec_base - 216, G.w(0x203c) + G.l(800000) + G.w(0x4e75))
+    m.e.uc.mem_write(exec_base - 210, G.w(0x4e75))
+    m.e.w32(4, exec_base)
+    m.e.w32(m.e.g(G.EXEC), exec_base)
+    m.e.w16(emu.DATA_BASE + 0x4af0, 1)                  # draw at the places given, not inside a window
+    if room:
+        m.e.call(m.at['cache_init'], (), max_insn=100000, regs={'A0': ARENA})
+        m.e.w32(m.at['cache'] + G.C_END, m.e.r32(m.at['cache'] + G.C_BASE) + room)
+    return m
+
+
+def kept_session(machines, seed, forget=True):
+    """one made-up run: some sheets in memory, lists of pictures drawn from them, sheets freed and others put in their
+    place.  All machines get the same; -> number of lists whose screens differ from the first machine's"""
+    import verify_painter as V
+    rnd = random.Random(seed)
+    places = 7
+    step = 0xc000
+    shelf = [None] * places
+    different = lists = again = 0
+
+    def stock(i):
+        while True:
+            mode, kind, frames, x, y, flags = V.case(rnd, rnd.randrange(7))
+            data = V.sheet(frames, kind)
+            if len(data) < step - 16 and x != -1:       # (-1 is the list's mark)
+                break
+        body = struct.pack('>I', step - 8) + data
+        for m in machines:
+            if shelf[i] is not None and forget:
+                handle = SHEETS - 0x100
+                m.e.w32(handle, SHEETS + i * step + 4)
+                m.call(G.R_FREE, ((handle, 4),))
+            m.e.uc.mem_write(SHEETS + i * step, body)
+        shelf[i] = (kind, x, y, flags)
+
+    for i in range(places):
+        stock(i)
+    for _ in range(26):
+        if rnd.random() < .3:
+            stock(rnd.randrange(places))
+        items = []
+        for _ in range(rnd.randrange(1, 6)):
+            i = rnd.randrange(places)
+            kind, x, y, flags = shelf[i]
+            frame = rnd.randrange(2)
+            items.append((i, x, y, flags, frame))
+            prepared = kind == 'rle' or (kind == 'raw' and flags & 1)
+            if prepared and rnd.random() < .35:                     # the same picture again, without preparing it
+                items.append((i, rnd.randrange(8, 100), y, flags & 0xff00 | 0x82, frame))
+                again += 1
+        lst = b''.join(struct.pack('>HIhhBBH', 0xffff, SHEETS + i * step + 4, x, y, f >> 8, f & 0xff, fr)
+                       for i, x, y, f, fr in items) + struct.pack('>HI', 0xffff, 0)
+        background = rnd.randbytes(64000)
+        screens = []
+        for m in machines:
+            m.screen(background)
+            m.e.uc.mem_write(SHEETS - 0x1000, lst)
+            try:
+                m.call(0x2398, ((SHEETS - 0x1000, 4), (V.BITMAP, 4)))
+                screens.append(m.planes(8))
+            except Exception as error:
+                screens.append(repr(error))
+        lists += 1
+        different += any(x != screens[0] for x in screens[1:])
+    return lists, different, again
+
+
+def kept(n, seed):
+    new, facts = G.build()
+    labels = facts['labels']
+    # the control: the comparison of the source's sample always says 'the same'
+    blind = bytearray(new)
+    c = G.layout(new)['root'][0]['data']
+    at, end = c + labels['prepare'], c + labels['stale']
+    first = blind.index(G.w(0x49ec, G.S_SAMPLE), at, end)
+    branches = [p for p in range(first, end, 2) if blind[p:p + 2] == G.w(G.BNE)]
+    assert len(branches) == 7
+    for p in branches:
+        blind[p:p + 4] = G.w(0x4e71, 0x4e71)
+    with tempfile.TemporaryDirectory(dir=os.path.join(REPO, 'build', 'mm3-aga')) as tmp:
+        paths = [os.path.join(tmp, x) for x in ('new', 'blind')]
+        for path, data in zip(paths, (new, bytes(blind))):
+            open(path, 'wb').write(data)
+
+        for what, room, path, forget, wanted in (
+                ('plenty of room', G.CACHE_BYTES - 8192, paths[0], True, True),
+                ('little room (40 KB)', 40000, paths[0], True, True),
+                ('frees not seen, sample only', G.CACHE_BYTES - 8192, paths[0], False, True),
+                ('control: frees not seen, no sample', G.CACHE_BYTES - 8192, paths[1], False, False)):
+            lists = bad = again = hits = misses = 0
+            for k in range(n if wanted else max(2, n // 4)):
+                pair = [kept_machine(p, labels, r) for p, r in ((paths[0], 0), (path, room))]
+                a, b, c_ = kept_session(pair, seed * 1000 + k, forget)
+                lists, bad, again = lists + a, bad + b, again + c_
+                hits += pair[1].e.r32(pair[1].at['cache'] + G.C_HITS)
+                misses += pair[1].e.r32(pair[1].at['cache'] + G.C_MISSES)
+                if pair[0].e.r32(pair[0].at['cache'] + G.C_HITS):
+                    bad += 1
+            check((bad == 0) == wanted and hits > 0, 'kept pictures, %s: %d lists, %d different; %d taken ready, %d '
+                  'prepared, %d drawn again in the list' % (what, lists, bad, hits, misses, again))
+
+
 def patch_painter_base():
     import emu
     return emu.CODE_BASE
@@ -1089,7 +1262,7 @@ def dos_report(shard, shards, limit):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('what', choices=['program', 'pictures', 'shrink', 'dos', 'memory'])
+    ap.add_argument('what', choices=['program', 'pictures', 'shrink', 'kept', 'dos', 'memory'])
     ap.add_argument('--shard', default='0/1')
     ap.add_argument('--n', type=int, default=600)
     ap.add_argument('--frames', type=int, default=0, help='at most this many frames of each sheet (0: all)')
@@ -1098,6 +1271,8 @@ def main():
         program()
     elif a.what == 'shrink':
         shrink_report(a.n, 1 + int(a.shard.split('/')[0]))
+    elif a.what == 'kept':
+        kept(max(1, a.n // 50), 1 + int(a.shard.split('/')[0]))
     elif a.what == 'dos':
         k, n = map(int, a.shard.split('/'))
         dos_report(k, n, a.frames)

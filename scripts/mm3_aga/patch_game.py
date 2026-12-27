@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""AGA version, round 1: make a 256-colour (8 bitplane) copy of the user's Might and Magic III executable.
+"""AGA version: make a 256-colour (8 bitplane) copy of the user's Might and Magic III executable.
 
     python3 scripts/mm3_aga/patch_game.py       # writes build/mm3-aga/Might&MagicIII.aga
 
 Use install.py to get a ready folder: the patched program only works with the converted archives (convert_cc.py).
-The pictures are still the Amiga ones.  Nothing here has run on an Amiga or on an emulator of one.
+It has run in Amiberry, never on a real Amiga.
 
 What is changed (R+x = offset in the first code hunk, OV1+x in overlay 1; see docs/mm3/amiga/aga-study.md):
   * the painter, redraw and tile blit work on 8 colour planes (patch_painter.py)
   * screen memory, bitmaps, screen depth, full-screen save files, window save-under, unpack buffer: 8-plane sizes
   * new code appended to the first code hunk: machine check before anything else, OpenScreenTagList, 256-colour
     palette and fades through LoadRGB32, and a small report file (free chip memory, display fetch width)
+  * faster drawing: page copy and flip, unpacker and shrinkers (speed_code), prepared pictures kept in chip memory
+    (prepare_code, cache_code), one showing of the page a printed text instead of two (speed_patches)
 The appended code moves every overlay in the file, so the offsets in the overlay table are rewritten.
 Only the few bytes needed to recognise a place are written here; displaced instructions are copied from the user's file.
 """
@@ -33,7 +35,7 @@ REFUSAL = ('MM3 AGA version: this needs the AGA chip set, a 68020 or better and 
 
 # A4-relative variables of the program (the names are ours)
 SCREEN, NEWSCREEN, INTUITION, PALETTE = -0x1a90, -0x350c, -0x1cbc, -0x12dc
-GFX, DOS, FADED = -0x1b7c, -0x1a94, -0x1a88
+GFX, DOS, EXEC, FADED = -0x1b7c, -0x1a94, -0x1cc0, -0x1a88
 
 # places in the first code hunk
 R_DELAY, R_FADE, R_PALETTE, R_FLIP, R_FREE, R_START_JMP = 0x6524, 0x6550, 0x92fe, 0x9322, 0x81a8, 0x18
@@ -43,6 +45,15 @@ R_COPY, R_SHOW, R_CLOSE, R_CLEAR, R_UNPACK, R_SHRINKERS, R_REDRAWN = 0x9384, 0x9
 R_DRAW = 0x2b9a                                         # the painter from 'buffer ready' on
 R_PICTURE_FORM, R_PICTURE_ROWS, R_BUFFER = 0x143c, 0x1442, 0x6572     # data-hunk variables of the painter
 R_ROW_BYTES, R_PAD, R_PLANE_BYTES, R_OFFSET_X, R_OFFSET_Y = 0x1462, 0x1464, 0x1466, 0x143e, 0x1440
+# round 3: the end of the text printer, the painter's waits, its mirroring, the program's memory request
+R_PRINTED, R_LIST_WAITS, R_LIST_END, R_AGAIN, R_AGAIN_FROM = 0x119c, (0x2436, 0x2464), 0x2494, 0x2ff0, 0x3040
+R_BLITS, R_MIRROR_RAW, R_MIRROR, R_MIRRORED, R_ALLOC = (0x2ede, 0x3374), 0x25cc, 0x2c4c, 0x2cac, 0x678a
+R_PREPARED = 0x1430                                     # a scratch long of the old shrinkers: the prepared picture
+CACHE_BYTES = 256 * 1024                # chip memory for prepared pictures, and the free chip memory that must be left:
+CACHE_FROM = CACHE_BYTES + 256 * 1024   # it is only taken when this much is free,
+CACHE_LEAVE = 192 * 1024                # and given back when less than this is left (or when the program gets a 'no')
+COPY_CPU = 299                          # of the page's 64,000 bytes the processor copies this many times 64
+SLOTS, SLOT = 128, 64                   # the table of prepared pictures
 BITMAPS, PAGE_INDEX = -0x1b5c, -0x1b5e                  # the two BitMap pointers, the word that says which is which
 
 
@@ -181,10 +192,22 @@ FIELDS = (('display fetch width in bits (want 64): ', V_FETCH),
           ('largest free block at that moment:    ', V_LARGE_AT_LOW),
           ('smallest largest-block seen:          ', V_MIN_LARGE),
           ('pictures shown (page flips):          ', V_FLIPS))
+# the kept pictures' state, from 'cache' (they follow the report's longs, so the report can show them)
+(C_ARENA, C_END, C_HEAD, C_LIMIT, C_TOP, C_TABLE, C_BASE, C_KEY, C_SOURCE, C_STOP, C_KEPT, C_HITS, C_MISSES, C_GIVEN,
+ C_MODE) = range(0, 60, 4)
+C_HIT, C_LONGS = C_MODE + 2, 15
+V_CACHE = 32
+FIELDS += (('pictures taken ready from memory:     ', V_CACHE + C_HITS),
+           ('pictures prepared anew:               ', V_CACHE + C_MISSES),
+           ('picture memory given back (times):    ', V_CACHE + C_GIVEN))
+# one slot of the table: the picture's key (address of its second cell offset in the sheet), the prepared data, form
+# and mirror bit, the painter's five variables, and a sample of the source, checked at every use
+S_KEY, S_DATA, S_MODE, S_VARS, S_SAMPLE = 0, 4, 8, 10, 20
 
 
-def new_code(org, start_target, flip_prologue, free_prologue, colours):
+def new_code(org, start_target, flip_prologue, free_prologue, mirror_start, colours):
     a = Asm(org)
+    a.mirror_start = mirror_start
 
     # ── before anything else: is this an AGA machine with a 68020? (68000 instructions only up to the answer)
     a.label('check')
@@ -358,6 +381,13 @@ def new_code(org, start_target, flip_prologue, free_prologue, colours):
     a.absolute(0x4ef9, R_FLIP + 8)
     a.label('free_hook')
     a.rel(BSR, 'sample')
+    a(0x48e7, 0xc0c0)                       # movem.l d0-d1/a0-a1,-(sp)
+    a(0x206f, 20, 0x2010)                   # movea.l 20(sp),a0 ; move.l (a0),d0      the block to be freed
+    a.rel(BEQ, 'nothing_freed')
+    a(0x5980, 0x2240, 0x2211, 0xd280)       # subq.l #4,d0 ; movea.l d0,a1 ; move.l (a1),d1 (its length) ; add.l d0,d1
+    a.rel(BSR, 'cache_forget')
+    a.label('nothing_freed')
+    a(0x4cdf, 0x0303)
     a.raw(free_prologue)
     a.absolute(0x4ef9, R_FREE + 8)
 
@@ -375,14 +405,26 @@ def new_code(org, start_target, flip_prologue, free_prologue, colours):
     a.rel(BCC, 'not_min')
     a(0x2545, V_MIN_LARGE)
     a.label('not_min')
+    a(0x0c84)
+    a.long(CACHE_LEAVE)                     # cmpi.l #n,d4
+    a.rel(BCC, 'enough')
+    a.rel(BSR, 'cache_release')
+    a.label('enough')
     a(*LOAD_ALL)
     a(0x4e75)
 
     a.label('flip_sample')                  # keeps every register
     a(*SAVE_ALL)
-    a.rel(BSR, 'sample')
     a.rel(LEA_A2, 'vars')
     a(0x52aa, V_FLIPS)                      # addq.l #1,flips
+    a(0x202a, V_FLIPS, 0x5580, 0xb0bc)      # the first two pictures and then every 16th: asking takes time
+    a.long(0xffffffff)                      # d0 = flips - 2 ; cmp.l #-1,d0
+    a.rel(BEQ, 'look')
+    a(0x0200, 0x000f)                       # andi.b #15,d0
+    a.rel(BNE, 'flipped')
+    a.label('look')
+    a.rel(BSR, 'sample')
+    a.rel(BSR, 'cache_get')
     a(0x0caa, 0x0000, 0x0001, V_FLIPS)      # cmpi.l #1,flips
     a.rel(BNE, 'later')
     a(0x2c78, 0x0004, 0x7202, 0x4eae, -216)
@@ -472,6 +514,7 @@ def new_code(org, start_target, flip_prologue, free_prologue, colours):
     a(0x4e75)
 
     speed_code(a)
+    cache_code(a)
 
     # ── data
     for name, value in (('gfxname', 'graphics.library'), ('dosname', 'dos.library'), ('path', REPORT_PATH)):
@@ -485,7 +528,7 @@ def new_code(org, start_target, flip_prologue, free_prologue, colours):
         a.raw(b'\0')
     a.label('text')
     start = len(a.b)
-    a.raw(b'MM3 AGA round 2 report\n')
+    a.raw(b'MM3 AGA round 3 report\n')
     for i, (caption, _) in enumerate(FIELDS):
         a.raw(caption.encode())
         a.label('field%d' % i)
@@ -499,10 +542,14 @@ def new_code(org, start_target, flip_prologue, free_prologue, colours):
     a.long(0, 0)                            # the DBufInfo, its reply port
     a.label('vars')
     a.long(0, 0, 0x7fffffff, 0, 0x7fffffff, 0, 0x7fffffff, 0)
+    assert len(a.b) - (a.labels['vars'] - org) == V_CACHE
+    a.label('cache')
+    a.long(*[0] * C_LONGS)
     a.label('upper')
     a.raw(colours)                          # colours 32..255: the DOS pictures' (black with the Amiga pictures)
     a.label('table')
     a.raw(bytes(4 + 256 * 12 + 4))
+    struct.pack_into('>I', a.b, a.fix_hit, a.labels['cache'] + C_HIT)
     return a, a.finish()
 
 
@@ -516,7 +563,8 @@ def wait_blit(a, name):
 def speed_code(a):
     """round 2: faster page copy, page flip and unpacking (68020, AGA, graphics 39)"""
     # ── copy the shown page to the hidden one.  The 8 planes are one block of 64,000 bytes: the blitter copies the
-    # upper half while the processor copies the lower one
+    # upper part while the processor copies the lower one
+    assert COPY_CPU % 3 == 2                                    # 48 bytes a pass and 32 left over
     a.label('copy_page')
     a(0x48e7, 0x3f3e)                       # movem.l d2-d7/a2-a6,-(sp)
     a(0x2c6c, GFX)
@@ -531,17 +579,17 @@ def speed_code(a):
     a(0x2068, 0x0008)                       # movea.l Planes[0](a0),a0
     a(0x2448, 0x2649)                       # movea.l a0,a2 ; movea.l a1,a3
     a(0x4bf9, 0x00df, 0xf000)               # lea $dff000,a5
-    a(0x41e8, 0x7d00, 0x43e9, 0x7d00)       # lea 32000(a0),a0 ; lea 32000(a1),a1
+    a(0x41e8, 64 * COPY_CPU, 0x43e9, 64 * COPY_CPU)             # lea n(a0),a0 ; lea n(a1),a1
     a(0x2b48, 0x0050, 0x2b49, 0x0054)       # move.l a0,BLTAPT ; move.l a1,BLTDPT
     a(0x2b7c)
     a.long(0x09f00000)
     a(0x0040)                               # A -> D
     a(0x70ff, 0x2b40, 0x0044)               # first and last word masks
     a(0x7000, 0x2b40, 0x0064)               # no modulo
-    a(0x3b7c, 500, 0x005c)                  # BLTSIZV: 500 rows
-    a(0x3b7c, 32, 0x005e)                   # BLTSIZH: of 32 words, 32,000 bytes; starts
+    a(0x3b7c, 1000 - COPY_CPU, 0x005c)      # BLTSIZV: the rest of the 1,000 rows
+    a(0x3b7c, 32, 0x005e)                   # BLTSIZH: of 32 words; starts
     a(0x2f0c)                               # move.l a4,-(sp)
-    a(0x4bea, 666 * 48)                     # lea 31968(a2),a5
+    a(0x4bea, 64 * COPY_CPU - 32)           # lea n(a2),a5
     a.label('copy_cpu')
     a(0x4cda, 0x53ff)                       # movem.l (a2)+,d0-d7/a0-a1/a4/a6
     a(0x48d3, 0x53ff)                       # movem.l d0-d7/a0-a1/a4/a6,(a3)
@@ -608,6 +656,7 @@ def speed_code(a):
     a(0x4e75)
 
     a.label('close_screen')                 # the replaced 'if screen: CloseScreen', with the DBufInfo freed first
+    a.rel(BSR, 'cache_release')
     a(0x48e7, 0x0020)                       # movem.l a2,-(sp)
     a.rel(LEA_A2, 'dbuf')
     a(0x2012)                               # move.l (a2),d0
@@ -627,19 +676,8 @@ def speed_code(a):
     a.label('no_screen')
     a(0x4e75)
 
-    # ── before unpacking: a run-length picture needs no clear, the unpacker below writes the skipped words itself
-    a.label('clear')
-    a(0x4a39)
-    a.data_long(R_PICTURE_FORM)             # tst.b form (bit 7: stored planes)
-    a.rel(BMI, 'clear_after_all')
-    a(0x2279)
-    a.data_long(R_BUFFER)                   # movea.l buffer,a1
-    a(0x2c7c, 0x00df, 0xf000, 0x7e00)       # movea.l #$dff000,a6 ; moveq #0,d7
-    a.absolute(0x4ef9, R_REDRAWN)
-    a.label('clear_after_all')
-    a(0x3039)
-    a.data_long(R_PICTURE_ROWS)             # the displaced instruction
-    a.absolute(0x4ef9, R_CLEAR + 6)
+    # ── a picture that has to be prepared: look for it among the kept ones first (cache_code)
+    prepare_code(a)
 
     # ── the run-length unpacker, long words at a time.  a3 = stream, a4 = buffer (a1), (a2) = offset of a second
     # cell, a0 = sheet; d0, d1 free; leaves d1 = 0.  Skipped words are zeros in the first cell, kept in the second
@@ -684,6 +722,7 @@ def speed_code(a):
         a.rel(BRA, 'cell' + n)
         a.label('done' + n)
         if n == '1':
+            a(0x2b4b, C_STOP)               # move.l a3,stop(a5)       where the packed picture ended
             a(0x2012)                       # move.l (a2),d0
             a.rel(BEQ, 'done2')
             a(0x2648, 0xd7c0, 0x508b)       # movea.l a0,a3 ; adda.l d0,a3 ; addq.l #8,a3
@@ -730,6 +769,7 @@ def shrink_code(a):
     a.label('shrink')
     word(0x1039, R_PICTURE_FORM)            # move.b form,d0
     a.rel(BNE, 'shrunk_form')
+    a.rel(BSR, 'cache_enter')
     a.label('to_draw')                      # the painter counts with whole registers: leave no upper words behind
     a(0x7000, 0x7200, 0x7400, 0x7c00, 0x7e00)                   # moveq #0 to d0, d1, d2, d6, d7
     a.absolute(0x4ef9, R_DRAW)
@@ -771,7 +811,14 @@ def shrink_code(a):
         word(0x33c0, R_PAD)
         a(0x3c40)                           # movea.w d0,a6
         word(0x2479, R_BUFFER)              # movea.l buffer,a2
-        a(0x224a)                           # movea.l a2,a1
+        a(0xd041, 0xc0c4)                   # add.w d1,d0 ; mulu.w d4,d0          bytes of a shrunk plane
+        a(0x2200, 0xe788, 0xd081)           # d0 = 9 of them
+        a.rel(BSR, 'cache_space')           # a1 = where to keep it, or 0
+        a(0x2209)                           # move.l a1,d1
+        a.rel(BNE, name + 'kept')
+        a(0x224a)                           # movea.l a2,a1            shrink inside the buffer
+        a.label(name + 'kept')
+        word(0x23c9, R_PREPARED)            # move.l a1,prepared
         word(0x2e39, R_PLANE_BYTES)         # move.l plane,d7
         a(0x7c08)                           # moveq #8,d6             9 planes
         a(0x4a44)
@@ -833,8 +880,297 @@ def shrink_code(a):
             else:
                 a(0xe448)
             word(0x33c0, at)
-        word(0x2279, R_BUFFER)              # movea.l buffer,a1
+        word(0x2279, R_PREPARED)            # movea.l prepared,a1
+        a.rel(LEA_A0 | 0x0a00, 'cache')     # lea cache(pc),a5
+        a.rel(BSR, 'cache_enter')
         a.rel(BRA, 'to_draw')
+
+
+def prepare_code(a):
+    """instead of the clear in front of the unpacker.  a0 = sheet, a2 = address of the cell's second offset, a3 = the
+    packed or plain picture behind its 8-byte head.  Everything is free but these; leaves a5 = the cache's state"""
+    def var(opcode, at, *first):
+        a(opcode, *first)
+        a.data_long(at)
+
+    a.label('prepare')
+    a.rel(LEA_A0 | 0x0a00, 'cache')         # lea cache(pc),a5
+    a(0x7400)                               # moveq #0,d2
+    var(0x1439, R_PICTURE_FORM)             # move.b form,d2
+    a(0xe14a)                               # lsl.w #8,d2
+    a(0x7001)
+    var(0xc039, R_PICTURE_FORM + 1)         # moveq #1,d0 ; and.b flags,d0            the mirror bit
+    a(0x8440)                               # or.w d0,d2
+    a(0x426d, C_HIT, 0x42ad, C_KEPT)        # clr.w hit(a5) ; clr.l kept(a5)
+    a(0x4a95)                               # tst.l arena(a5)
+    a.rel(BEQ, 'in_buffer')
+    a.rel(BSR, 'cache_slot')                # a4 = the first of the two places it can be in
+    a(0x7601)                               # moveq #1,d3
+    a.label('look_slot')
+    a(0xb5d4)                               # cmpa.l (a4),a2
+    a.rel(BNE, 'other_slot')
+    a(0xb46c, S_MODE)                       # cmp.w mode(a4),d2
+    a.rel(BNE, 'other_slot')
+    a(0x49ec, S_SAMPLE)                     # lea sample(a4),a4         is the source still the same?
+    a(0x222a, -4, 0xb29c)                   # move.l -4(a2),d1 ; cmp.l (a4)+,d1
+    a.rel(BNE, 'stale')
+    a(0x2212, 0xb29c)
+    a.rel(BNE, 'stale')
+    for at in (-8, -4, 0):
+        a(0x222b, at, 0xb29c)               # move.l at(a3),d1 ; cmp.l (a4)+,d1
+        a.rel(BNE, 'stale')
+    for _ in range(2):
+        a(0x225c, 0x2211, 0xb29c)           # movea.l (a4)+,a1 ; move.l (a1),d1 ; cmp.l (a4)+,d1
+        a.rel(BNE, 'stale')
+    a(0x49ec, S_VARS - S_SAMPLE - 36)       # lea back to the variables(a4),a4
+    for at in (R_OFFSET_X, R_OFFSET_Y, R_PICTURE_ROWS, R_ROW_BYTES, R_PAD):
+        var(0x33dc, at)                     # move.w (a4)+,variable
+    a(0x226c, S_DATA - S_VARS - 10)         # movea.l data(a4),a1
+    var(0x23c9, R_PREPARED)                 # move.l a1,prepared
+    a(0x526d, C_HIT, 0x52ad, C_HITS)        # addq.w #1,hit(a5) ; addq.l #1,hits(a5)
+    a.rel(BRA, 'to_draw')
+    a.label('stale')                        # cannot happen while every free is seen; then it is prepared anew
+    a(0x280c, 0x0284)
+    a.long(0xffffffff & -SLOT)              # move.l a4,d4 ; andi.l
+    a(0x2844, 0x4294)                       # movea.l d4,a4 ; clr.l (a4)
+    a.label('other_slot')
+    a(0x280c, 0x0844, 6, 0x2844)            # move.l a4,d4 ; bchg #6,d4 ; movea.l d4,a4
+    a.dbf(3, 'look_slot')
+    a(0x52ad, C_MISSES)
+    a(0x2b4a, C_KEY, 0x2b4b, C_SOURCE, 0x3b42, C_MODE)          # move.l a2,key ; move.l a3,source ; move.w d2,mode
+    a(0x4a42)                               # tst.w d2
+    a.rel(BMI, 'keep_whole')
+    a(0x0c42, 0x0100)                       # cmpi.w #$100,d2           a shrunk one: the shrinker asks for its place
+    a.rel(BCC, 'in_buffer')
+    a.label('keep_whole')
+    var(0x2039, R_PLANE_BYTES)
+    a(0x2200, 0xe788, 0xd081)               # d0 = 9 planes
+    a.rel(BSR, 'cache_space')
+    a(0x2209)                               # move.l a1,d1
+    a.rel(BNE, 'have_place')
+    a.label('in_buffer')
+    var(0x2279, R_BUFFER)                   # movea.l buffer,a1
+    a.label('have_place')
+    var(0x23c9, R_PREPARED)
+    a(0x4a42)
+    a.rel(BMI, 'plain_mirrored')
+    a(0x2c7c, 0x00df, 0xf000, 0x7e00)       # movea.l #$dff000,a6 ; moveq #0,d7
+    a.absolute(0x4ef9, R_REDRAWN)
+    a.label('plain_mirrored')               # stored planes, mirrored: every byte is written, nothing to clear
+    var(0x2039, R_PLANE_BYTES)
+    a(0x2200, 0xe788, 0xd081, 0xd08b)       # d0 = 9 planes + a3
+    a(0x2b40, C_STOP)
+    a.rel(BSR, 'cache_enter')
+    a(0x7000, 0x7200, 0x7400, 0x7c00, 0x7e00)                   # the painter counts with whole registers
+    a.absolute(0x4ef9, R_MIRROR_RAW)
+
+    a.label('mirror')                       # a kept picture is kept mirrored
+    a(0x4a79)
+    a.relocs.append(a.here())
+    a.fix_hit = len(a.b)
+    a.long(0)                               # tst.w hit
+    a.rel(BNE, 'mirrored')
+    a.raw(a.mirror_start)                   # the displaced instructions, copied from the user's file
+    a.absolute(0x4ef9, R_MIRROR + 6)
+    a.label('mirrored')
+    a.absolute(0x4ef9, R_MIRRORED)
+
+    # ── the painter waited for the blitter after every picture; now it waits when it needs the registers, so the last
+    # plane is still being drawn while the next picture is looked up
+    for name, back in (('before_draw', R_DRAW + 6), ('before_again', R_AGAIN + 6)):
+        wait_blit(a, name)
+        a(0x2c7c, 0x00df, 0xf000)
+        a.absolute(0x4ef9, back)
+    wait_blit(a, 'list_end')
+    a(0x4cdf, 0x7cfc, 0x4e75)
+
+    # one masked blit a plane, as blit_loop(False) of patch_painter.py, but the blitter gets every memory cycle
+    # (BLTPRI) while the processor could only wait for it
+    a.label('blits')
+    a(0x2d4c, 0x004c)                       # move.l a4,BLTBPT
+    a(0x3d7c, 0x8400, 0x0096)               # move.w #$8400,DMACON
+    a(0x7206)                               # moveq #6,d1
+    a.rel(BRA, 'blit_first')
+    a.label('blit_next')
+    a(0x2a5a, 0xdbc0)                       # movea.l (a2)+,a5 ; adda.l d0,a5
+    wait_blit(a, 'blit_wait')
+    a.label('blit_first')
+    a(0x2d4b, 0x0050, 0x2d4d, 0x0048, 0x2d4d, 0x0054, 0x3d47, 0x0058)
+    a.dbf(1, 'blit_next')
+    a(0x2a5a, 0xdbc0)
+    wait_blit(a, 'blit_last')
+    a(0x3d7c, 0x0400, 0x0096)
+    a(0x2d4b, 0x0050, 0x2d4d, 0x0048, 0x2d4d, 0x0054, 0x3d47, 0x0058)
+    a(0x4e75)
+
+
+def cache_code(a):
+    """prepared pictures in one block of chip memory, used round and round: a new one takes the place of the oldest.
+    In front of every picture a long with its length and one with its place in the table"""
+    def var(opcode, at, *first):
+        a(opcode, *first)
+        a.data_long(at)
+
+    a.label('cache_slot')                   # a2 = key, d2 = mode -> a4 = place; d0, d1 lost
+    a(0x200a, 0xe688, 0x2200, 0xee89, 0xb380)                   # d0 = a2 >> 3 ; d0 ^= d0 >> 7
+    a(0x3202, 0xea49, 0xb340)               # d0 ^= mode >> 5
+    a(0x3202, 0xe949, 0xb340)               # d0 ^= mode << 4
+    a(0x0280)
+    a.long(SLOTS - 1)
+    a(0xed88, 0x286d, C_TABLE, 0xd9c0, 0x4e75)                  # lsl.l #6,d0 ; a4 = table + d0
+
+    a.label('cache_space')                  # d0 = bytes -> a1 = memory in the block, or 0; d0, d1 lost
+    a(0x48e7, 0x20a8)                       # movem.l d2/a0/a2/a4,-(sp)
+    a.rel(LEA_A0, 'cache')
+    a(0x93c9, 0x4a90)                       # suba.l a1,a1 ; tst.l arena
+    a.rel(BEQ, 'no_space')
+    a(0x740f, 0xd082, 0x0280)
+    a.long(0xfffffff8)                      # moveq #15,d2 ; d0 = bytes + 8, rounded up to 8
+    a(0x0c80)
+    a.long(CACHE_BYTES // 2)
+    a.rel(BCC, 'no_space')
+    a(0x2268, C_HEAD, 0x2209, 0xd280)       # a1 = head ; d1 = its end
+    a(0xb2a8, C_END)                        # cmp.l end(a0),d1
+    a.rel(BLS, 'room')
+    a(0x7200)                               # moveq #0,d1               round again: what is left of the last round goes
+    a(0x4681)                               # not.l d1
+    a.rel(BSR, 'cache_drop')
+    a(0x2168, C_HEAD, C_TOP)
+    a(0x2268, C_BASE, 0x2149, C_LIMIT)
+    a(0x2209, 0xd280)
+    a.label('room')
+    a.rel(BSR, 'cache_drop')
+    a(0x2141, C_HEAD)
+    a(0xb2a8, C_LIMIT)                      # cmp.l limit(a0),d1
+    a.rel(BLS, 'limit_kept')
+    a(0x2141, C_LIMIT)
+    a.label('limit_kept')
+    a(0x22c0, 0x4299)                       # move.l d0,(a1)+ ; clr.l (a1)+
+    a.label('no_space')
+    a(0x2149, C_KEPT)
+    a(0x4cdf, 0x1504, 0x4e75)
+
+    a.label('cache_drop')                   # forget the pictures of the last round that start below d1; a2, a4 lost
+    a(0x2468, C_LIMIT)                      # movea.l limit(a0),a2
+    a.label('drop')
+    a(0xb5c1)                               # cmpa.l d1,a2
+    a.rel(BCC, 'dropped')
+    a(0xb5e8, C_TOP)                        # cmpa.l top(a0),a2
+    a.rel(BCC, 'dropped')
+    a(0x242a, 4)                            # move.l 4(a2),d2           its place in the table
+    a.rel(BEQ, 'dropped_one')
+    a(0x2842, 0x240a, 0x5082)               # movea.l d2,a4 ; d2 = a2 + 8
+    a(0xb4ac, S_DATA)                       # cmp.l data(a4),d2         still its own?
+    a.rel(BNE, 'dropped_one')
+    a(0x4294)
+    a.label('dropped_one')
+    a(0xd5d2)                               # adda.l (a2),a2
+    a.rel(BRA, 'drop')
+    a.label('dropped')
+    a(0x214a, C_LIMIT, 0x4e75)
+
+    a.label('cache_enter')                  # a5 = cache: put the prepared picture into the table; keeps a1
+    a(0x202d, C_KEPT)
+    a.rel(BEQ, 'entered')
+    a(0x48e7, 0x2078)                       # movem.l d2/a1-a4,-(sp)
+    a(0x2240)                               # movea.l d0,a1
+    a(0x246d, C_KEY, 0x266d, C_SOURCE, 0x342d, C_MODE)
+    a.rel(BSR, 'cache_slot')
+    a(0x4a94)                               # tst.l (a4)
+    a.rel(BEQ, 'enter_here')
+    a(0x200c, 0x0840, 6, 0x2840, 0x4a94)    # the other one of the pair
+    a.rel(BEQ, 'enter_here')
+    a(0x200c, 0x0840, 6, 0x2840)            # both taken: the first
+    a.label('enter_here')
+    a(0x234c, -4)                           # move.l a4,-4(a1)
+    a(0x28ca, 0x28c9, 0x38c2)               # key, data, mode
+    for at in (R_OFFSET_X, R_OFFSET_Y, R_PICTURE_ROWS, R_ROW_BYTES, R_PAD):
+        var(0x38f9, at)                     # move.w variable,(a4)+
+    a(0x28ea, -4, 0x28d2, 0x28eb, -8, 0x28eb, -4, 0x28d3)       # both offsets, the head, the first long
+    a(0x202d, C_STOP, 0x5d80)               # d0 = stop - 6
+    a(0x2240, 0x28c0, 0x28d1)               # its address and what is there
+    a(0x908b, 0xe288, 0x0280)
+    a.long(0xfffffffe)                      # half way: d0 = (d0 - a3) / 2, even
+    a(0xd08b, 0x2240, 0x28c0, 0x28d1)
+    a(0x4cdf, 0x1e04)
+    a.label('entered')
+    a(0x4e75)
+
+    a.label('cache_forget')                 # the memory from d0 to d1 is freed: forget what was prepared from it
+    a(0x48e7, 0x20c0)                       # movem.l d2/a0-a1,-(sp)
+    a.rel(LEA_A0, 'cache')
+    a(0x4a90)
+    a.rel(BEQ, 'forgotten')
+    a(0x2068, C_TABLE, 0x747f)              # movea.l table(a0),a0 ; moveq #127,d2
+    assert SLOTS == 128
+    a.label('forget')
+    a(0xb090)                               # cmp.l (a0),d0
+    a.rel(0x6200, 'forget_next')            # bhi
+    a(0xb290)                               # cmp.l (a0),d1
+    a.rel(BLS, 'forget_next')
+    a(0x4290)
+    a.label('forget_next')
+    a(0x41e8, SLOT)
+    a.dbf(2, 'forget')
+    a.label('forgotten')
+    a(0x4cdf, 0x0304, 0x4e75)
+
+    a.label('cache_get')                    # take the memory if there is plenty; d0-d2/a0-a1/a5-a6 lost
+    a.rel(LEA_A0 | 0x0a00, 'cache')
+    a(0x4a95)
+    a.rel(BNE, 'got')
+    a(0x2c78, 0x0004, 0x7202, 0x4eae, -216) # AvailMem(MEMF_CHIP)
+    a(0x0c80)
+    a.long(CACHE_FROM)
+    a.rel(BCS, 'got')
+    a(0x203c)
+    a.long(CACHE_BYTES)
+    a(0x7202, 0x4eae, -198)                 # AllocMem(n, MEMF_CHIP)
+    a(0x4a80)
+    a.rel(BEQ, 'got')
+    a(0x2040)
+    a.label('cache_init')                   # a0 = the block
+    a.rel(LEA_A0 | 0x0a00, 'cache')
+    a(0x2a88, 0x2008, 0x2200, 0x0681)       # arena ; d1 = its end
+    a.long(CACHE_BYTES)
+    a(0x2b41, C_END, 0x727f, 0xd081, 0x0280)
+    a.long(0xffffff80)                      # d0 = the next multiple of 128
+    a(0x2040, 0x2b48, C_TABLE)
+    a(0x323c, SLOTS * SLOT // 4 - 1)
+    a.label('empty_table')
+    a(0x4298)
+    a.dbf(1, 'empty_table')
+    for at in (C_BASE, C_HEAD, C_LIMIT, C_TOP):
+        a(0x2b48, at)                       # move.l a0,at(a5)
+    a.label('got')
+    a(0x4e75)
+
+    a.label('cache_release')                # give the memory back; keeps every register
+    a(*SAVE_ALL)
+    a.rel(LEA_A0 | 0x0a00, 'cache')
+    a(0x2415)                               # move.l arena(a5),d2
+    a.rel(BEQ, 'released')
+    wait_blit(a, 'release_wait')            # the last plane may still be read from it
+    a(0x4295, 0x52ad, C_GIVEN, 0x42ad, C_KEPT)
+    var(0x23f9, R_BUFFER)                   # move.l buffer,prepared
+    a.data_long(R_PREPARED)
+    a(0x2242, 0x203c)
+    a.long(CACHE_BYTES)
+    a(0x2c78, 0x0004, 0x4eae, -210)         # FreeMem
+    a.label('released')
+    a(*LOAD_ALL)
+    a(0x4e75)
+
+    a.label('get_memory')                   # the program's AllocMem: a 'no' takes the kept pictures' memory first
+    a(0x48e7, 0xc000)                       # movem.l d0-d1,-(sp)
+    a(0x2c6c, EXEC, 0x4eae, -198)
+    a(0x4a80)
+    a.rel(BNE, 'got_memory')
+    a.rel(BSR, 'cache_release')
+    a(0x4cd7, 0x0003)                       # movem.l (sp),d0-d1
+    a(0x4eae, -198)
+    a.label('got_memory')
+    a(0x508f, 0x4e75)
 
 
 # ── the patch ───────────────────────────────────────────────────────────────
@@ -885,7 +1221,8 @@ def patch(b, colours=None):
     free_prologue = b[c + R_FREE:c + R_FREE + 8]
     assert flip_prologue[:2] == w(0x48e7) and free_prologue[:2] == w(0x48e7)
     reloc_at = {struct.unpack_from('>I', b, p)[0] for _, p in code['relocs']}
-    a, new = new_code(new_org, start_target, flip_prologue, free_prologue, colours)
+    a, new = new_code(new_org, start_target, flip_prologue, free_prologue,
+                      b[c + R_MIRROR:c + R_MIRROR + 6], colours)
 
     new_relocs = list(a.relocs)
     speed_patches(b, L, out, a, changed, new_relocs)
@@ -933,7 +1270,43 @@ def speed_patches(b, L, out, a, changed, new_relocs):
     dead = R_UNPACK + 8
     assert not any(dead - 3 <= r < dead + 4 for r in entries)
     struct.pack_into('>I', out, at, dead)
-    jump(R_CLEAR, 0x4ef9, 'clear', 6, w(0x3039))
+    jump(R_CLEAR, 0x4ef9, 'prepare', 6, w(0x3039))
+
+    # ── round 3
+    for site, label, length, old in ((R_DRAW, 'before_draw', 6, w(0x2c7c, 0x00df, 0xf000)),
+                                     (R_AGAIN, 'before_again', 6, w(0x2c7c, 0x00df, 0xf000)),
+                                     (R_LIST_END, 'list_end', 6, w(0x4cdf, 0x7cfc, 0x4e75)),
+                                     (R_MIRROR, 'mirror', 6, w(0x48e7)),
+                                     (R_BLITS[0], 'blits', 6, w(0x2d4c, 0x004c)),
+                                     (R_BLITS[1], 'blits', 6, w(0x2d4c, 0x004c))):
+        no_reloc(site, site + length)
+        jump(site, 0x4ef9, label, length, old)
+    no_reloc(R_ALLOC, R_ALLOC + 8)
+    jump(R_ALLOC, 0x4eb9, 'get_memory', 8, w(0x2c6c, EXEC, 0x4eae, -198))
+    for site in R_LIST_WAITS:                                   # the painter's waits around each picture
+        old = w(0x0839, 0x000e, 0x00df, 0xf002)
+        assert out[c + site:c + site + 8] == old and out[c + site + 38:c + site + 40] == w(0x66ea)
+        no_reloc(site, site + 40)
+        out[c + site:c + site + 2] = w(0x6026)                  # bra.s behind the wait
+        changed['root'].append((site, 2))
+    # the picture drawn again from the buffer: from where it was prepared
+    assert entries[R_AGAIN_FROM][0] == 1 and struct.unpack_from('>I', out, c + R_AGAIN_FROM)[0] == R_BUFFER
+    struct.pack_into('>I', out, c + R_AGAIN_FROM, R_PREPARED)
+    changed['root'].append((R_AGAIN_FROM, 4))
+    # the printer showed the page and copied it, and did both again when the text had switched the inset off: between
+    # the two it only puts the window's record back (R+0x314).  Now once in either case
+    old = bytes(out[c + R_PRINTED:c + R_PRINTED + 36])
+    flip, copy = old[6:10], old[10:14]
+    inset, nested = old[14:18], old[0:4]
+    assert inset == w(0x4a6c, -0x350e) and nested == w(0x4a6c, -0x33b2) and old[20:22] == w(0x4eba)
+    assert old[28:32] == flip and old[32:36] == copy and flip == w(0x4eac, -0x7e6c) and copy == w(0x4eac, -0x7e66)
+    no_reloc(R_PRINTED, R_PRINTED + 36)
+    restore = R_PRINTED + 22 + struct.unpack('>h', old[22:24])[0]
+    new = (inset + w(0x670a) + w(0x4eba, restore - (R_PRINTED + 8)) + old[24:28] + w(0x6006) +      # beq A ; ... ; bra B
+           nested + w(0x660e) + flip + copy + w(0x4e71) * 3)                                        # A: bne out ; B:
+    assert len(new) == 36
+    out[c + R_PRINTED:c + R_PRINTED + 36] = new
+    changed['root'].append((R_PRINTED, 36))
 
 
 def grow(b, L, out, new, new_relocs, to_data=()):

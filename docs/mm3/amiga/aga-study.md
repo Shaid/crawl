@@ -2,8 +2,8 @@
 
 The idea: patch the user's own Amiga program so that it opens a 256-colour AGA screen and shows the DOS version's
 pictures. Target: a stock A1200 (68EC020, 2 MB chip, no fast memory); 68020 code allowed; other machines are refused.
-Nothing here has been run on an Amiga or in an emulator of one.
-Rounds 1 and 2 are built (sections "Round 1" and "Round 2" below; test sheet `aga-test.md`).
+Sections 1 to 6 were written before anything was built. Rounds 1 to 3 are built and run in Amiberry, never on a real
+Amiga (sections "Round 1" to "Round 3" below; test sheet `aga-test.md`).
 
 Grades: **harness** = checked under Unicorn, **code** = read in the listings, **hyp** = estimate or assumption.
 `R+x` = offset in the first code hunk, `OVn+x` = offset in overlay n, `DATA+x` = offset in the data hunk.
@@ -295,6 +295,118 @@ list, save, load, quit. Not tried: a spell's picture, sound by ear, shops other 
 play, loading times, a real A1200. Screenshots were looked at for the places above; most converted frames have only
 been checked by the harness, not by eye.
 
+## Round 3 (built 2026-12-28): one showing a redraw, pictures kept ready, fast memory measured
+
+All in Amiberry (A1200, 2 MB chip, 68EC020, cycle-exact); no real machine.
+
+### Why a redraw painted, showed and copied twice
+
+- **The paintings are two different draw lists** in one printed text (`OV4+0x5020`, `+0x504E`, `+0x7218`): the view
+  (`A4+0x21FE`), then the frame with its compass and ornaments (`A4+0xCBE`, `R+0x86A8`). Both are needed.
+- **The second showing and copy are redundant.** The control codes `b`, `d`, `k`, `q` behind a 3 raise `A4-0x350E`
+  ("inset off", `R+0x59A..0x5B4`; nothing else does). At its end the printer (`R+0x119C`) flips and copies, and if the
+  counter is set calls `R+0x314`, clears the counter, and flips and copies again. `R+0x314` only puts four words of the
+  window's record back; it draws nothing. After the first round both pages are the same, so the second shows the same
+  picture. Every caller (view, windows, fights, services, film) comes through this one place. The original does the same.
+- One case needs the second round: while a window is being opened (`A4-0x33B2` set) the first is left out. The patch
+  shows and copies once if either the counter is set or no window is being opened.
+- Proof (harness): the whole printer on 240 made-up texts: same pages, windows and counters at the end; 72 of them
+  were shown twice before.
+
+### Pictures kept ready
+
+A picture that must be unpacked, shrunk or mirrored is prepared straight into a block of 256 KB chip memory and drawn
+from there the next time. The block is used round and round; a new picture takes the place of the oldest. A table of 128
+places holds sheet and frame, size, mirroring, the painter's variables and a sample of the packed source (nine longs,
+compared at every use). Freeing a sheet forgets its pictures. The block is taken only when 512 KB are free, given back when less
+than 192 KB are, when the program is refused memory, and at the end. Without it the painter works as in round 2.
+
+Also: the blitter gets every memory cycle while the processor could only wait for it; the last plane of a picture is
+drawn while the next one is looked up; free memory is asked for at every 16th flip, not at each; the blitter copies
+70 % of the page instead of half.
+
+### Times
+
+Mean milliseconds (E clock, one scripted run each; scenes and the fight vary a little between runs). "Period" is the
+time from one redraw to the next.
+
+| | original | round 2 | round 3 | original, 8 MB fast | round 2, 8 MB fast | round 3, 8 MB fast |
+|---|---|---|---|---|---|---|
+| view and frame painting, standing | 137.8 | 155.6 | 74.4 | 110.2 | 136.8 | 65.6 |
+| page flip(s), standing | 60.0 | 17.4 | 4.7 | 34.0 | 15.6 | 5.4 |
+| page copies, standing | 53.2 | 42.8 | 20.3 | 52.4 | 40.6 | 19.2 |
+| whole redraw, standing | 255 | 221 | 103 | 199 | 195 | 92 |
+| whole redraw, turning | 226 | 193 | 102 | 172 | 178 | 88 |
+| whole redraw, walking | 232 | 204 | 105 | - | - | - |
+| whole redraw, fight | 176 | 165 | 105 | 139 | 136 | 91 |
+| period, standing | 282 | 256 | 140 | 222 | 222 | 120 |
+| period, turning | 263 | 238 | 147 | 194 | 206 | 120 |
+| period, walking | 260 | 236 | 142 | - | - | - |
+| period, fight | 204 | 200 | 141 | 163 | 164 | 121 |
+
+The walk with fast memory met something else on the way in each run, so it is left out. In another scene of the same
+place round 3 took 121 instead of 103 ms.
+
+**Game pace.** Nothing in the main loop waits, so everything counted in redraws runs faster than in the original:
+figures standing about move twice as fast (7 instead of 3.5 steps a second), a held arrow key walks and turns about 1.8
+times as fast, a fight's pictures come 1.4 times as fast. Also counted in redraws: missiles in flight, the pause after finds
+(`R+0x7ABC`, half the delay setting), the monsters' move at the third redraw after a step. Rules, the clock (it goes by steps and
+rests) and music are not touched. A brake that holds idle redraws at the original's rate would be easy (`mm3-aga-speed`).
+
+### Memory
+
+| Stock machine | bytes |
+|---|---|
+| lowest free chip: town / outdoors, save, load, back to town / inn, map, rest | 413,688 / 334,144 / 308,472 |
+| smallest largest block | 187,232 |
+
+The largest map needs 69 KB more than the starting town, so about 240 KB should stay free at worst (estimate); below
+192 KB the block is given back.
+
+### Fast memory
+
+`emu.py --fast 8` (`play.sh aga 8`) sets `fastmem_size=8`: a card at `$200000`, stock 68EC020 at its normal speed. A small
+program of ours timed it: a long read costs 0.31 us there against 0.68 us in chip memory, a word read the same as a long,
+so the emulator treats it as 32 bits wide with next to no waiting. A real board may differ.
+
+| Where things are | none | 8 MB fast |
+|---|---|---|
+| program code, data, 40,000-byte stack | chip | fast |
+| packed picture sheets (the program asks for `MEMF_CLEAR` only, `R+0x5CF0`) | chip | fast |
+| sheets loaded through `R+0x5F8E` (asked for as chip), screens, unpack buffer, kept pictures | chip | chip |
+| free chip in the town | 413,688 | 1,210,104 |
+| free fast in the town | - | 7,594,048 |
+
+So the program already puts there what may go there. It saves the original 21 to 24 % of a redraw and round 3 11 to 14 %: the
+blitter's work stays in chip memory. A second store of prepared pictures in fast memory is not worth it: 95 % already
+come from the chip store in a long run, and a copy to chip would cost a good part of what unpacking does (estimate). A
+faster processor was not tried. Pictures with fast memory were compared at three places only.
+
+### Tried or looked at, and left out
+
+| Step | Why |
+|---|---|
+| second unpack buffer | in a long run 5 % of the pictures were still prepared anew; with the blits nearly left out both paintings together took 9 to 28 ms, look-ups included |
+| copying only the changed part | at most about 10 ms of 140; every place that draws on the page would have to mark it, and one missed leaves a stale page |
+| plain copies for pictures without holes | about 8 ms of 140 (sky, ground, front walls: 95 of the 100 cells with a one-row mask have none); they lie 8 pixels off a word, so they would need shifted copies and extra blits for the edges |
+| larger store (320 KB) | no fewer pictures prepared than with 256 KB |
+
+What is left of 140 ms standing: painting 74 (at least 46 of it blits), copy 20, flip 5, the rest of the printer 4, and
+about 37 outside the redraw (game logic and building the lists).
+
+### Checked
+
+| | Result |
+|---|---|
+| `verify_game.py program` | all pass; new: printer, memory block taken, given back, taken again |
+| `verify_game.py kept` (new): made-up lists drawn with and without the store, sheets freed and replaced | 312 lists each: plenty of room, 40 KB of room, frees not seen: 0 different; the control (no sample, frees not seen) differs in 2 of 78, so it can fail, though not often |
+| `shrink`, `pictures`, `dos`, `verify_painter.py` | 0 different; controls differ as they must |
+| Amiberry, bursts of 145 screenshots at three places, round 3 without and with fast memory against round 2 | every 16 by 16 patch also occurs in round 2 at that place, but for the health bars and one face of party members hurt in the fight; no half-drawn or stale page |
+| Amiberry, the installed archives (the comparisons above used an earlier conversion, the same for both rounds; since then `mm3:extract` also names the map tiles, the frame's figures and the healing picture, so these are DOS pictures too now): town, map, outdoors | right; times as in the table |
+| Amiberry, by eye: out of the town, a shot, control panel, save, load, back in, quick reference; inn, sign-in, a hireling's window, casting window, map, rest; a fight with attacks | right; seven of the inn run's pictures are equal to round 2's, the others differ in moving parts |
+
+Not tried: a dungeon, a spell's picture, other shops, the ending, long play, a real A1200, sound by ear.
+
 ## Design recommended, and alternatives
 
 **Recommended:** same program, 8 planar bitplanes through the system (depth 8, FMODE 3), the painter widened in place,
@@ -350,23 +462,14 @@ fastmem_size=0
 z3mem_size=0
 ```
 
-## Where a 68020 could still help (review 2026-12-28, nothing built)
+## Where a 68020 could still help (review 2026-12-28; settled by round 3)
 
-Read from the patch, a disassembly of the drawing code and the timing runs of round 2 (E clock, standing in town).
-Of a 222 ms redraw about 218 ms is drawing: two view paintings (78 each), two page copies (21 each), two flips (9.5
-each). All the rest of the program is about 4 ms, so rewriting its rules or view building for the 68020 gains nothing.
+The review's list was measured in round 3. Corrections to it:
 
-One painting, split by leaving parts out in test copies (rough; the parts were measured before the shrinkers were
-rewritten, so the shrinkers' present share is what remained after subtracting the gain): blitter about 37 ms,
-unpacking about 17, shrinking about 17, mirroring 0 to 2, the rest small.
+- The "two paintings" of a redraw are two different lists, so leaving a round out saves one flip and one copy (about 31
+  ms), not 109.
+- The rest of the program is not 4 ms but about 37 ms between two redraws; the 4 ms were only the printer's own.
+- The 62 flips against 28 visible changes are the second, redundant showing.
 
-| Idea | Could save at most, per redraw | Open question |
-|---|---|---|
-| Two paintings, flips and copies a redraw: 62 flips in 8 s, but only 28 visible changes in 85 looks. The printer `R+0x3BC` flips once at its end and again (`0x11AA`) while the counter `A4-0x350E` is set. If one round is redundant, leave it out | about 109 ms | why the program does it is not established; it may be needed |
-| Keep unpacked and shrunk pictures in spare chip memory and reuse them | about 68 ms for a scene that repeats | memory (about 500 KB free at worst, estimate), when to throw them away on a map change |
-| Two unpack buffers: the processor prepares the next picture while the blitter draws this one (now each waits for the other) | tens of ms | both share chip memory; the masked blit leaves few cycles; 72 KB more |
-| Copy only the part of the page that changed | about half of 42 ms | windows and portraits must mark what they touch |
-| Draw pictures without holes (sky, ground) as plain copies: 2 blitter cycles a word instead of 4 | part of 74 ms | how much of the view is without holes |
-| Mirroring in long words (still a byte at a time through a table) | 0 to 4 ms | - |
-
-The savings overlap and do not add up. The first one should be settled first: it costs no memory.
+Still open, small: copying only the changed part of the page (about 10 ms), plain copies for pictures without holes (about
+8), the 37 ms of game logic and list building (not looked into).

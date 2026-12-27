@@ -1,16 +1,17 @@
-# Might and Magic III, AGA version, round 2: test sheet
+# Might and Magic III, AGA version, round 3: test sheet
 
 This version opens a 256-colour AGA screen and shows the **DOS version's pictures** inside the Amiga program. Text,
 window borders, the title, the intro, the ending, water and a few other pictures are still the Amiga ones. The test is
 whether it starts, looks right, is fast enough and fits in memory.
 
-In Amiberry (A1200, 2 MB chip, 2026-12-27) it starts and shows the title, a town, an inn, a fight and the outdoors;
-saving, loading and quitting work; at least 572,176 bytes of chip memory stayed free; it redraws about as fast as the
-original. Not tried: sound by ear, most shops, dungeons, the ending, long play, a real A1200.
+In Amiberry (A1200, 2 MB chip, 2026-12-28) it starts and shows the title, a town, an inn, a fight and the outdoors;
+saving, loading and coming back to the town work; at least 308,472 bytes of chip memory stayed free. It redraws about
+twice as fast as the original, so figures move and the party walks faster too: **please say whether that is too fast.**
+Not tried: sound by ear, most shops, dungeons, the ending, long play, a real A1200.
 
 **Quick way on this computer:** `bash scripts/mm3_aga/play.sh aga` or `bash scripts/mm3_aga/play.sh orig` opens that
 version in an Amiberry window on a fresh copy, with the settings below; sections 1 to 3 are then done for you. Close
-the window to end. The memory report is printed. A game saved there stays in that run's folder.
+the window to end. The memory report is printed. A number behind it adds that many MB of fast memory (`play.sh aga 8`). A game saved there stays in that run's folder.
 
 ## 1. Build the two folders
 
@@ -66,7 +67,8 @@ Run **compare-original first**, then **install**, doing the same things in both.
 
 1. Does it start and reach the title and the menu? Do the fades look the same?
 2. Start a new game. Walk a few steps, turn around several times.
-3. **Timing:** in one spot, turn right 20 times as fast as the game accepts it and time it with a stopwatch.
+3. **Timing:** in one spot, turn right 20 times as fast as the game accepts it and time it with a stopwatch. Is the
+   movement of standing figures, of a fight and of the party with the key held down too fast to enjoy?
 4. Look for: a gap or a smear along the frame under and over the view; water and floor traps (still Amiga);
    wrong colours, black dots or black patches, stripes, pieces of an old picture left behind, a picture
    shifted sideways, a flickering or strange mouse pointer.
@@ -95,5 +97,7 @@ but that has not been tried.
 | lowest free chip seen | the tightest moment while you played (the most important number) |
 | largest free block at that moment, smallest largest-block seen | whether memory is getting broken into small pieces |
 | pictures shown | how often the screen was redrawn |
+| pictures taken ready from memory, prepared anew | the first should be much larger; if not, drawing is slower |
+| picture memory given back | above 0 means that memory ran short and the kept pictures were dropped |
 
 The original writes no such file.

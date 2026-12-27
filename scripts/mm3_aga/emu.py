@@ -7,7 +7,9 @@ FOLDER  build/mm3-aga/install or compare-original; it is copied to OUT/game, onl
 SCRIPT  steps separated by commas: a number waits that many seconds, `k:TEXT` types (\\n Return, \\e Esc, \\t Tab,
         \\u \\d \\l \\r the arrows), `m:DX:DY` moves the mouse, `c` clicks, `h:KEY:SECONDS` holds a key and
         counts how often the picture changes, `w::SECONDS` only watches, `s:NAME` takes a screenshot,
+        `a:NAME` prints free memory and, for a profiling copy, where the program's parts lie,
         `p:NAME` prints the totals of a profiling copy (timing.py) and keeps them in NAME.json.
+--fast N adds N MB of 32-bit fast memory (4 or 8; none without it), as an expansion card without a faster processor.
 --window opens it for a person to play instead, until the window is closed.
 
 Only what the user approved to be run: short runs. The emulator gets its own home folder and socket and is stopped by
@@ -63,7 +65,7 @@ class Machine:
         if not a.window:
             env.update(XDG_RUNTIME_DIR=self.home, SDL_VIDEODRIVER='offscreen', SDL_VIDEO_DRIVER='offscreen', SDL_AUDIODRIVER='dummy')
         settings = [*([] if a.window else ['sound_output=none']), 'filesystem2=rw,DH0:Boot:%s,1' % (out / 'boot'),
-                    'filesystem2=rw,DH1:Game:%s,0' % (out / 'game'), 'nr_floppies=0', 'fastmem_size=0', 'bogomem_size=0'] + a.set
+                    'filesystem2=rw,DH1:Game:%s,0' % (out / 'game'), 'nr_floppies=0', 'fastmem_size=%d' % a.fast, 'bogomem_size=0'] + a.set
         command = [a.amiberry, '--log', '--model', 'A1200', '-r', a.rom, *[w for s in settings for w in ('-s', s)], '-G']
         self.log = open(out / 'amiberry.log', 'w')
         self.p = subprocess.Popen(command, env=env, stdout=self.log, stderr=self.log, start_new_session=True, cwd=self.home)
@@ -125,6 +127,37 @@ class Machine:
         (self.out / (name + '.json')).write_text(json.dumps(got))
         return got
 
+    def memory(self, program):
+        """free memory of each region (exec's own list), and the addresses of the program's code, data, unpack buffer,
+        some of its picture sheets (longs of its variables) and of every task's stack"""
+        import patch_game as G
+        import timing as P
+        r = self.read32
+        exec_base, out = r(4), []
+        node = r(exec_base + 322)
+        while r(node):
+            kind = 'chip' if r(node + 12) & 2 else 'fast'          # mh_Attributes
+            out.append('%s %x-%x: %d free' % (kind, r(node + 20), r(node + 24), r(node + 28)))
+            node = r(node)
+        block = r(P.POINTER)
+        if r(block) == P.MAGIC:
+            b = program.read_bytes()
+            c = G.layout(b)['root'][0]
+            at = b.index(struct.pack('>I', P.MAGIC) + bytes(8), c['data'], c['data'] + c['size']) - c['data']
+            code = block - at
+            data = r(code + 0x204e) - G.R_BUFFER                    # an address in one of its instructions
+            a4 = data + 0x7ffe
+            out.append('code %x, data %x, unpack buffer %x' % (code, data, r(data + G.R_BUFFER)))
+            out.append('sheets: ' + ' '.join('%x' % r(a4 + v) for v in (-0x1682, -0x1a98, 0xc26, 0xc5e, 0xc92, 0xc96, 0xd40)))
+        for name, at in (('ready', 406), ('wait', 420)):
+            node = r(exec_base + at)
+            while r(node):
+                low, high = r(node + 58), r(node + 62)
+                if high - low > 30000:
+                    out.append('stack of %d bytes at %x (%s)' % (high - low, low, name))
+                node = r(node)
+        return out
+
     def stop(self):
         if self.p.poll() is None and self.sock.exists():
             try:
@@ -149,6 +182,7 @@ def main():
     for o in ('rom', 'workbench', 'amiberry', 'do'):
         p.add_argument('--' + o, required=o != 'do', default='')
     p.add_argument('--window', action='store_true')
+    p.add_argument('--fast', type=int, default=0, choices=(0, 1, 2, 4, 8), metavar='MB')
     p.add_argument('--set', action='append', default=[])
     a = p.parse_args()
     out = pathlib.Path(a.out).resolve()
@@ -180,6 +214,8 @@ def main():
                 m.ask('SEND_MOUSE', 0, 0, 1); time.sleep(0.12); m.ask('SEND_MOUSE', 0, 0, 0)
             elif kind == 'p':
                 print(rest, m.profile(rest), flush=True)
+            elif kind == 'a':
+                print(rest, *m.memory(next((out / 'game').glob('Might*'))), sep='\n   ', flush=True)
             elif kind == 's':
                 m.shot(rest)
                 print('%6.1f s  %s' % (time.monotonic() - m.began, rest), flush=True)
