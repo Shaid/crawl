@@ -245,6 +245,15 @@ Seen in a headless browser run (keys and mouse, start, load, a party lost by res
 heard. Not done: the program's message windows with the printer (order of work, row 5). Re-run `npm run mm3:extract`
 (`film.json` gains three pictures).
 
+## Round 25 (2026-12-27): play without aids
+
+`npx tsx tools/mm3/remake/player.ts --seed N --steps N --seconds N [--made 6]`: a player that maps what it walks, runs
+when losing and keeps off where it lost, rests, heals, trains, buys food, gear and spells, sells, saves, loads after a
+lost party and goes back to an earlier save when one keeps failing. Player's keys only; it reads the party strip's
+numbers and the square and facing from the view. It does not shoot, use items, take quests or answer typed
+questions, and it has no aim beyond the nearest unknown square. Reports and saves in gitignored
+`build/mm3-longplay/`. Fixed: a command could throw in a fight that opened with its round used up (game-rules 44).
+
 ## Order of work to a finished game
 
 Found by going through the ports' host calls and the event commands of the user's maps (106 maze records), not by
@@ -257,7 +266,7 @@ What is left, nothing of it standing between the party and the end:
 
 | Order | Piece | How many places | Can play go on without it |
 |---|---|---|---|
-| 1 | A play without aids: levels, money, spells and fights along the 49 steps (round 21 walked the steps) | the whole game | unknown |
+| 1 | A play without aids along the 49 steps (round 21 walked them; round 25's player gets to about level 7 and 14 maps but follows no quest) | the whole game | unknown |
 | 2 | The ending film (`OV2+0x2BA`, about 22 pictures and 22 texts; a round of its own) | 1 gate square, 6 typed-word squares | yes: text window, score |
 | 3 | Map state: what a map held is kept by a rule of ours, not the program's file (monsters' places; the program forgets types and hit points) | every map | yes, but the two differ |
 | 4 | Time played, so the score's last part | the ending | yes |

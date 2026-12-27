@@ -906,3 +906,22 @@ title keeps the names it has given (ten, the oldest dropped: ours, the program r
 leave key starts the title again (and the shell does not forward Ctrl chords). After the film and after the scene comes
 the title; Start then begins a new game. Escape leaves the film or the scene (ours).
 
+
+## 44. What play without aids found (2026-12-27)
+
+`tools/mm3/remake/player.ts` plays from a new game by a player's keys (its two shortcuts are named in the file) and
+saves, loads and gets on. Two things it met were taken back to the program:
+
+- **A fight can open with the turn on a monster's place.** When the members able to act are asleep at their turns and
+  are then woken by blows, the opening round loop returns with the round used up, and the program waits for a command
+  all the same: the turn `A4-0x3309` names a monster, whose place in the party order holds no member (read,
+  `R+0x115A6..0x115BC`: no round-over test before the first wait). Met after a rest was broken off. Harness: the
+  program, started at `R+0x11502` on the data segment of that play state, waits with the same turn, order, done flags,
+  members, monsters' hit points and dice state (one state; null control, nobody asleep: the turn differs). What the
+  program's command then does with the record far past its data cannot be known. The port leaves out the member's part
+  of such a command (attack, quick action, cast, use, quick-action screen) and the engine says nothing of a member
+  there is not; before the fix the remake threw. Run and block were already as the program's.
+- **Ground that lets the party in and not out** is the program's own rule, not a fault: on an outdoor square, a step
+  forward from it may want a skill that the step onto it did not, and back and sideways steps are refused. Harness:
+  the program's walk (`OV4+0x72AE`) on the play state refuses all four facings and the three other steps, allows the
+  step that led there, and allows the way back when the square's wall word is zeroed (null control).

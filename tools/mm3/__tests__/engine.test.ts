@@ -167,6 +167,15 @@ describe.skipIf(!present)('mm3 shell engine', () => {
     expect(engine.view(st).fight).toBeNull();
     expect(engine.view(st).lost).toBe(false);
   });
+  it('takes a command while the turn stands on no member (a fight that opened with its round used up)', () => {
+    for (const code of [82, 65, 66]) {
+      const st = brawl(5000);
+      st.m.w8(g(-0x3309), 7);                             // a made-up turn past the party, as the program can leave it
+      expect(engine.view(st).fight!.actor).toBe(-1);
+      expect(() => engine.step(st, [{ kind: 'fight', code }])).not.toThrow();
+    }
+  });
+
   it('ends the game when the whole party falls', () => {
     const st = brawl(60000);
     for (let i = 0; i < engine.view(st).party.length; i++) st.m.w16(g(-0xc78) + i * 0x130 + 0x126, 1);

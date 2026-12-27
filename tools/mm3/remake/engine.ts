@@ -269,6 +269,9 @@ function fightHost(st: Mm3State, turn: Turn): FightHost {
     // the one question a rest may ask cannot be put in the middle of a spell: ours answers yes
     rest: () => restParty(st, { ...turn, ask: () => 1 }),
     note: (e: FightEvent) => {
+      // the program can wait for a command while the turn stands on a monster (a fight that opens with a round used
+      // up, as after a broken-off rest): its own command then names no member, and there is nothing of ours to say
+      if ('member' in e && e.member >= m.r8(g(W.count))) return;
       if (e.e === 'attack') turn.say(e.killed ? `${name(e.member)} kills the ${foeName(st, e.type)}.` : e.damage ? `${name(e.member)} hits the ${foeName(st, e.type)} for ${e.damage}.` : `${name(e.member)} misses.`);
       else if (e.e === 'cast') turn.say(`${name(e.member)} casts ${spellName(st, e.spell)}.`);
       else if (e.e === 'unpaid') turn.say(e.why === 'sp' ? 'Not enough spell points.' : e.why === 'gems' ? 'Not enough gems.' : e.why === 'combat' ? `${spellName(st, e.spell)} cannot be cast in a fight.` : `${name(e.member)} cannot cast now.`);
@@ -832,13 +835,20 @@ function member(m: ImageMem, i: number): Member {
 /** words of our own for the sixteen condition counters; the ones whose effect is not read stay unnamed */
 const CONDITIONS: Record<number, string> = { 8: 'asleep', 9: 'confused', 10: 'confused', 11: 'paralysed', 12: 'out cold', 13: 'dead', 14: 'stone', 15: 'gone' };
 
+/** the party member whose command is awaited; -1 when the turn stands on nobody */
+function actorOf(m: ImageMem): number {
+  const turn = (m.r8(g(-0x3309)) << 24) >> 24;
+  if (turn === -1) return -1;
+  const who = m.r8(g(-0xc81 + turn));
+  return who < m.r8(g(W.count)) ? who : -1;
+}
+
 function fightView(st: Mm3State): FightView | null {
   const { m } = st;
   if (!inFight(m)) return null;
-  const s8 = (v: number) => (v << 24) >> 24;
   return {
     screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines },
-    actor: m.r8(g(-0x3309)) === 0xff ? -1 : m.r8(g(-0xc81 + s8(m.r8(g(-0x3309))))),
+    actor: actorOf(m),
     target: m.r8(g(0x715c)),
     foes: [0x1f73, -0x1ba, -0x1b9].map(d => {
       const n = m.r8(g(d));

@@ -447,7 +447,13 @@ export function fightCommand(m: Mem, code: number, host: FightHost): FightStep {
     runCommand(m);
     host.note?.({ e: 'ran', member: who, got: u8(m, 0x1f74) !== before });
   };
-  if (code === 0 || code === 70) {
+  // A fight can open with its round used up (everyone able to act was asleep at their turn and then woken): the turn
+  // then stands on a monster's place, whose order byte names no member. The program takes the command all the same and
+  // reads a record far past its data; what it finds there we cannot know, so the member's part of it is left out (ours)
+  const nobody = u8(m, -0xc81 + s8(u8(m, -0x3309))) >= u8(m, -0x1672);
+  if (nobody && [0, 70, 2, 65, 1, 67, 3, 85, 6, 79].includes(code)) {
+    if (code !== 6 && code !== 79) advance(m, host);
+  } else if (code === 0 || code === 70) {
     const quick = m.r8(actor(m) + 0x7c);
     if (quick === 0) attack(m, host); else if (quick === 2) block(); else if (quick === 3) run();
     else if (quick === 1 && !doCast(m, host)) attack(m, host);
