@@ -274,6 +274,21 @@ The item screen is the program's in every mode: the list and button panel, icons
 
 The member page, its twenty stat boxes, the question of exchanging places, the cursor and the mark on the strip are the program's (game-rules 45.7). Still our pages: the guild and its spell list (next: `rules29.py` already runs the guild's screens; the menu format and the list `OV4+0xF5B6` need composing), information, finds, traps, casting, the fight panel, quick reference.
 
+## Round 31 (2026-12-27): the guild, the information page, the quick reference
+
+All three are the program's windows (game-rules 45.8). The quick reference had not been ported at all. Re-run
+`npm run mm3:extract` (the spell lists' arrows) and then `mm3:extract:vga`. Player bot over eight seeds, 6,000 keys
+each: identical before and after (the bot does not open these screens).
+
+Next, traced but not ported:
+
+- Finds `OV4+0x13E14`: window E2,0,5D,92, "found" format at `OV4+0x14252` / `+0x142E2`, a full-pack warning, one key
+  wait at the end only (each item's page is shown for a timed moment).
+- Lock report `OV4+0xE16E`: success in the bottom box (0,8F,140,38), then a key wait through `OV4+0x13C2E(1)`;
+  failure is a notice `R+0xBEF6`.
+- Spell offered by a square `OV4+0xC382`.
+- Casting screen `OV8` and its use of the list `OV4+0xF5B6` (its rows have their own format and it marks the chosen row).
+
 ## Order of work to a finished game
 
 Found by going through the ports' host calls and the event commands of the user's maps (106 maze records), not by

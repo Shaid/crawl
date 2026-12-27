@@ -18,7 +18,7 @@ CONV = re.compile(rb'%(\+?-?\d*)(l?)([sudxc])')
 
 def cstr(e, a):
     out = bytearray()
-    while len(out) < 1200:
+    while len(out) < 4000:
         c = e.uc.mem_read(a, 1)[0]
         if not c: break
         out.append(c); a += 1
@@ -64,7 +64,7 @@ class Waits(list):
         self.e.waits.append((self.what, [list(w) for w in self.e.shown]))
         return super().pop(i)
 
-def record(e):
+def record(e, own_sprintf=True):
     e.keys = Waits(e, 'key'); e.nums = Waits(e, 'num'); e.yes = Waits(e, 'yes')
     def opened(sp):
         a = [e.r16(sp + 2 * i) for i in range(8)]
@@ -109,7 +109,9 @@ def record(e):
             out[hex(d)] = got
         return out
     e.lists = lists
-    for a, fn in ((0x188A, opened), (0x3BC, printed), (0x1B50, closed), (0x13C10, fmt)): e.hooks(R(a), fn)
+    for a, fn in ((0x188A, opened), (0x3BC, printed), (0x1B50, closed)): e.hooks(R(a), fn)
+    # without it the program's own `sprintf` runs
+    if own_sprintf: e.hooks(R(0x13C10), fmt)
 
 def explore(service, keys):
     e = build(); record(e); Rc = Rec(e)

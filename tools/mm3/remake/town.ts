@@ -15,6 +15,7 @@ import type { Box } from './boxes.ts';
 import { townShown } from './town-windows.ts';
 import { itemScreenPicture, itemWords, shortShown } from './item-boxes.ts';
 import { overlayString } from './boxes.ts';
+import { cformat } from '../cformat.ts';
 import type { ItemMode } from '../items.ts';
 
 const AMOUNT = 'How much? Type a number.', FOOD = 'Buy food? (Y / N)', SMITHY = 'At the smithy.';
@@ -155,13 +156,15 @@ const SHUT: Partial<Record<string, number>> = { bank: 0x9ce, tavern: 0x1588, gui
 const FOOD_FULL = 0x15fc;
 
 /** the program's window for a notice of a service; null where its words are not established */
-function notice(exe: Uint8Array, service: string, what: keyof typeof SAID, pool?: [number, number]): Box | null {
+function notice(exe: Uint8Array, service: string, what: keyof typeof SAID, pool?: [number, number], who = ''): Box | null {
   if ((what === 'short' || what === 'empty') && pool) return shortShown(exe, pool[0], pool[1], what === 'empty' ? 1 : 0).boxes[0]!;
-  const at = what === 'closed' ? SHUT[service] : what === 'full' ? FOOD_FULL : undefined;
-  if (at === undefined) return null;
   const words = itemWords(exe);
   // `R+0xBEF6`
-  return { x: 0x2a, y: 0x4c, w: 0xe0, h: 0x30, pen: 1, style: 4, frame: true, texts: [words.string(0, 0xbf76), overlayString(exe, 5, at)] };
+  const box = (text: string): Box => ({ x: 0x2a, y: 0x4c, w: 0xe0, h: 0x30, pen: 1, style: 4, frame: true, texts: [words.string(0, 0xbf76), text] });
+  // `OV4+0xB840`: the refusal names the member
+  if (what === 'blocked') return box(cformat(words.name(-0x52aa), [who]));
+  const at = what === 'closed' ? SHUT[service] : what === 'full' ? FOOD_FULL : undefined;
+  return at === undefined ? null : box(overlayString(exe, 5, at));
 }
 
 /** the value the square's script looks at */
@@ -233,7 +236,7 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
     // the program's notices wait for a key: those whose words are its own do so here
     say: (what, pool) => {
       io.say(SAID[what]);
-      const over = host.exe && notice(host.exe, service, what, pool);
+      const over = host.exe && notice(host.exe, service, what, pool, memberName(m, current?.member ?? 0));
       if (!over) { notes.push(SAID[what]); return; }
       if (current) show(current);
       io.boxes?.over(over);

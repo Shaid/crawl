@@ -576,7 +576,7 @@ and puts it outside at the inn's own door; the arena says it is not in yet and p
   11-15), 3 or `S` read about spells (anyone). Membership is the character's byte `+0x38 + town`.
 - **The list** (`OV4+0xF5B6` / `+0xF178`): the school's groups up to the character's level, capped per map
   (`A4-0x3AB4`), 15 for the third school. `B` shows unknown spells, `S` all. Rows 1-9 and 0; keys 0 / 242 and
-  1 / 243 scroll, 222 / 223 / 14 page, 13 / `S` page by the shift byte `A4-0x1C4`.
+  1 / 243 scroll, 222 / 223 / 14 page, 13 / `S` page back with the shift byte `A4-0x1C4` held and do nothing without it (corrected 2026-12-27, 45.8).
 - **Price** `+0xF13E(spell, flag)`: the flag is set for classes 1, 2 and 9 only (the two jump tables), which pay
   double.
 - **Quirks of the program, kept:** a yes (button 0 or `Y`) while only reading buys the spell all the same, members or
@@ -955,12 +955,13 @@ saves, loads and gets on. Two things it met were taken back to the program:
 | Lock or trap report | `OV4+0xE16E` | bottom box | key | ours |
 | Loot hand-out | `OV4+0x13E14` | E2,0,5D,92 | keys | ours |
 | Town services (door, bank, tavern, temple, training, smithy, jester, rumour) | `OV5` (about 14 calls) | bottom box and E2,.. columns | keys, buttons | in (45.4) |
-| Guild and its spell list | `OV5+0xB4E`, `OV4+0xF5B6` | 1B,6,B4,88 and a column | keys | ours (the door is in) |
+| Guild and its spell list | `OV5+0xB4E`, `OV4+0xF5B6` | 1B,6,B4,88 and a column | keys | in (45.8); the casting screen's use of the list is ours |
 | Fight panel, quick fight options | root `0x115E8`, `0x123F2` | E7,1,59,48; E2,0,5D,92 | keys | ours |
-| Quick reference | `R+0xA698` | 0,0,140,92 | key | ours |
+| Quick reference | `R+0xA698` | 0,0,140,92 | any key | in (45.8) |
 | Item screen | `OV7+0x0F1C` | 0,0,140,6C and 0,65,140,2D | keys, buttons, rows | in (45.6) |
 | Member page, stat boxes, exchange of places | `OV7+0x0A96`, `+0x2F42`, `+0x2660` | 0,0,140,92; 8F wide boxes; 32,70,D8,24 | keys, places | in (45.7) |
-| Information page, character page box | `OV4+0xBE26`, `+0xB90C` | 58,1C,A0,D0; 50,1C,B0,78 | key | ours |
+| Information page | `OV4+0xBE26` | 58,1C,A0, height by the effects | any key | in (45.8) |
+| Character page box | `OV4+0xB90C` | 50,1C,B0,78 | key | ours |
 | Casting screen and the spells' own windows | `OV8` (about 10 calls) | E2,0,5D,92 and others | keys | ours |
 | Roster, creation, inn sign-in | `OV3`, `OV6`, `OV4+0x14B04` | several | keys | ours (pages drawn by earlier ports, frames not these) |
 | Short notices (not enough, warnings, whom, hirelings' pay) | root `0xBEF6`, `OV4+0x808E`, `+0xB6F8`, `+0xC704`, `OV7` | 32,4C,D8,30 and near | key | item screen, not-enough, shut door and full packs in (45.5); the rest ours |
@@ -1011,3 +1012,25 @@ saves, loads and gets on. Two things it met were taken back to the program:
 - Vectors: `rules_oracle/rules32.py`, `vectors/member-page.json.gz` (made-up strings and names): 60 whole runs, 949 key waits, 307 stat boxes, 88 exchange waits, 0 different; the 160-run set in `generated/`: 2,444 key waits, 815 stat boxes, 201 exchange waits, 0 different. Null controls (every string changed, another member) fail. Port: `tools/mm3/member-windows.ts`, `cformat.ts`, `member.ts`, `remake/member-boxes.ts`.
 - Looked at (shell view without a browser, both picture sets): the page, stat boxes, the awards, the exchange question, another member. The item screen was also looked at inside a fight and making room with full packs.
 - Not ported: the quick reference (the key does nothing here). Not compared with the running game.
+
+### 45.8 The guild, the information page and the quick reference (round 31)
+
+**Guild** (harness, made-up strings; `rules_oracle/rules33.py`, `__tests__/guild-windows.test.ts`: 510 screens, 8,335
+key waits, 0 different; null controls on member, window and string). The column's gold is a snapshot taken at the door,
+on a change of member and after a purchase, so it does not move while the list is read. The line for a member who
+cannot cast is written over the first row even when there are rows, and shows only on the first page. Browsing leaves
+the menu beneath the list, buying closes it. Correction to 32.1: keys 13 and `S` page back only with the shift byte
+held. Click areas, the door picture and the button pictures are code grade.
+
+**Information page and quick reference** (harness, made-up strings and names; `rules_oracle/rules34.py`,
+`__tests__/pages-windows.test.ts`: 1,400 pages, 0 different; null controls on a value, the window and the strings).
+
+- The information page grows by nine lines of the screen and a gap when effects are in force; the first effect's line
+  is led by a new line, the others by an empty code.
+- The quick reference composes its rows 100 bytes apart. A long row runs into the next place, and all eight places are
+  printed, so what ran over from the last member's row shows again behind it.
+- With the word at `A4-0x35A0` set (it is set on the member page) the reference has a frame and saves what is under it;
+  otherwise neither.
+- Both wait for one key and take no turn. Reached by the panel's buttons 7 and 8, `I` and `Q`; on a member page by `Q`.
+  The engine's stat box keys were moved so that `Q` is free there (ours).
+

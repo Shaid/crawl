@@ -26,6 +26,7 @@ describe.skipIf(!existsSync(EXE))('mm3 windows of the town services against the 
     const words: ServiceWords = {
       string: at => (twist === 'string' ? '.' : '') + v.ov[String(at)]!, name: disp => v.names[String(disp)]!,
       square: i => v.square[i]!, tavern: () => '', joke: () => '', list: disp => (a4 + disp) >>> 0,
+      spellString: () => '', root: () => '', spell: () => '', about: () => '',
     };
     let used = 0, compared = 0, next = 0;
     const nums = [...v.nums], yes = [...v.yes], out = new Error('out');

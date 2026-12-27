@@ -41,7 +41,7 @@ export interface ServiceHost {
   signedIn(): void;
 }
 /** the guild's spell list as it is shown: rows of spell numbers from `top`, and the school (which prices) */
-export interface GuildList { rows: { spell: number; price: number }[]; top: number; total: number; caster: boolean; more: boolean }
+export interface GuildList { rows: { spell: number; price: number }[]; top: number; total: number; caster: boolean; more: boolean; none: boolean }
 /** switches the comparison turns off to show it can tell */
 export interface ServiceOpts { noExitTime?: boolean; noLevelCost?: boolean; swapBank?: boolean; noTurn?: boolean }
 
@@ -289,11 +289,11 @@ function smithy(m: Mem, h: ServiceHost, o: ServiceOpts) {
 /** the service of event opcode 0x11; the value is what the event script looks at (the inn: the party signed in) */
 const GUILD_SCHOOL: Record<number, number> = { 1: 0, 2: 1, 3: 0, 4: 1, 8: 2, 9: 2 };
 /** `OV4+0xF178`, buying: the places of the school's list this town's guild offers the member (`all`: known ones too) */
-function guildOffer(m: Mem, c: number, all: boolean): { places: number[]; school: number; caster: boolean; more: boolean } {
+function guildOffer(m: Mem, c: number, all: boolean): { places: number[]; school: number; caster: boolean; more: boolean; none: boolean } {
   const school = GUILD_SCHOOL[m.r8(c + 0x13)];
   const caster = !!maxSp(m, c);
   // (sic) one with no spell points is told so, but the list is made and can be bought from all the same
-  if (school === undefined) return { places: [], school: 0, caster, more: false };
+  if (school === undefined) return { places: [], school: 0, caster, more: false, none: true };
   const level = charLevel(m, c), cap = u8(m, -0x3ab4 + here(m) - 1);
   let groups = s16(level) <= cap ? level : cap;
   if (school === 2) groups = Math.min(groups, 15);
@@ -304,11 +304,11 @@ function guildOffer(m: Mem, c: number, all: boolean): { places: number[]; school
     for (let i = 0; i < n; i++) if (!m.r8(c + 0x53 + base + i) || all) places.push(base + i);
     base += n;
   }
-  return { places, school, caster, more: s16(level) <= s16(groups) };
+  return { places, school, caster, more: s16(level) <= s16(groups), none: false };
 }
 
 /** `OV4+0xF5B6` in the guild: buy (`B`) or read about (`S`) the spells on offer */
-function spellList(m: Mem, h: ServiceHost, member: number, browse: boolean) {
+function spellList(m: Mem, h: ServiceHost, member: number, browse: boolean, before: number[]) {
   const c = chr(member);
   let top = 0, offer = guildOffer(m, c, browse);
   const spellAt = (place: number) => u8(m, -0x427c + offer.school * 36 + place);
@@ -317,8 +317,8 @@ function spellList(m: Mem, h: ServiceHost, member: number, browse: boolean) {
   const clamp = () => { if (top > offer.places.length - 10) top = offer.places.length - 10; if (top < 1) top = 0; };
   const screen = (stage: 'spells' | 'spell', spell?: number): ServiceScreen => ({
     service: 'guild', stage, member, info: {
-      browse, ...(spell === undefined ? {} : { spell, price: price(spell) }),
-      spells: { top, total: offer.places.length, caster: offer.caster, more: offer.more, rows: offer.places.slice(top, top + 10).map(p => ({ spell: spellAt(p), price: price(spellAt(p)) })) },
+      browse, before, ...(spell === undefined ? {} : { spell, price: price(spell) }),
+      spells: { top, total: offer.places.length, caster: offer.caster, more: offer.more, none: offer.none, rows: offer.places.slice(top, top + 10).map(p => ({ spell: spellAt(p), price: price(spellAt(p)) })) },
     },
   });
   for (;;) {
@@ -330,7 +330,9 @@ function spellList(m: Mem, h: ServiceHost, member: number, browse: boolean) {
     else if (k >= 0x31 && k <= 0x39) row = k - 0x30;
     else if (k === 0x30) row = 10;
     else if (k === 12 || k === ESC) return;
-    else if (k === 13 || k === 0x53) { if (u8(m, -0x1c4)) top = Math.max(0, top - 10); else top += 10; clamp(); }
+    // (sic) Enter and `S` page back with the shift byte held and do nothing without it: the program's branch leads
+    // past the page forward
+    else if (k === 13 || k === 0x53) { if (u8(m, -0x1c4)) { top = Math.max(0, top - 10); clamp(); } }
     else if (k === 14 || k === 223) { top += 10; clamp(); }
     else if (k === 222) { top = Math.max(0, top - 10); clamp(); }
     if (!row || !offer.places.length || row > offer.places.length) continue;
@@ -353,16 +355,18 @@ function guild(m: Mem, h: ServiceHost, o: ServiceOpts) {
   if (!night(m)) { closed(m, h, DOOR[2]); return; }
   if (enter(h, 'guild')) {
     let member = 0;
+    // the column keeps the sum it was printed with: at the door, for another member, and after buying
+    let before = [m.r32(g(-0x1308))];
     for (;;) {
-      const k = h.key({ service: 'guild', stage: 'menu', member });
+      const k = h.key({ service: 'guild', stage: 'menu', member, info: { before } });
       const c = chr(member), belongs = () => !!m.r8(c + 0x38 + town(m));
       if (k === 0 || k === ESC) break;
-      if (k === 1 || k === 0x47) { if (belongs()) h.key({ service: 'guild', stage: 'about', member }); }
+      if (k === 1 || k === 0x47) { if (belongs()) h.key({ service: 'guild', stage: 'about', member, info: { before } }); }
       else if (k === 2 || k === 0x42) {
         if (castBlocked(m, c).blocked) h.say('blocked');
-        else if (belongs()) spellList(m, h, member, false);
-      } else if (k === 3 || k === 0x53) spellList(m, h, member, true);
-      else if (k >= 201 && k <= 208 && k - 201 < size(m)) member = k - 201;
+        else if (belongs()) { spellList(m, h, member, false, before); before = [m.r32(g(-0x1308))]; }
+      } else if (k === 3 || k === 0x53) spellList(m, h, member, true, before);
+      else if (k >= 201 && k <= 208 && k - 201 < size(m)) { member = k - 201; before = [m.r32(g(-0x1308))]; }
     }
     if (!o.noExitTime) h.time(0x3c);
   }

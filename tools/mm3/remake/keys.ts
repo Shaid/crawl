@@ -4,14 +4,16 @@ import { PAGE_ENTER } from '../member.ts';
 import { MOVE } from '../walk.ts';
 
 /** the program's dispatcher codes behind the letters of a fight */
-/** the keys of the member page's stat boxes, in the program's order */
-export const STAT_KEYS = [...'ABCDFGHJKLMNOPQRSTUV'].map(c => `Key${c}`);
+/** the keys of the member page's stat boxes, in the program's order (letters of ours; Q is the program's quick reference) */
+export const STAT_KEYS = [...'ABCDFGHJKLMNOPRSTUVW'].map(c => `Key${c}`);
 
 /** the keys of a command's screens, as the codes the program reads */
 function screenKey(kind: string, code: string): number | null {
   const digit = /^(?:Digit|Numpad)(\d)$/.exec(code)?.[1];
   const enter = code === 'Enter' || code === 'NumpadEnter';
   if (code === 'Escape') return 27;
+  // any key leaves these two
+  if (kind === 'info' || kind === 'reference') return 13;
   const member = /^F([1-8])$/.exec(code)?.[1];
   if (kind === 'items') {
     // Y and N answer the throw-away question; digits pick a row, F1-F8 a member
@@ -23,7 +25,7 @@ function screenKey(kind: string, code: string): number | null {
   if (kind === 'page' && STAT_KEYS.includes(code)) return STAT_KEYS.indexOf(code);
   if (kind === 'page') {
     // the boxes' cursor: left and right step a column, up and down a box; Enter opens the box it stands on
-    const keys: Record<string, number> = { KeyI: 73, KeyE: 69, ArrowLeft: 240, ArrowRight: 241, ArrowUp: 242, ArrowDown: 243 };
+    const keys: Record<string, number> = { KeyI: 73, KeyE: 69, KeyQ: 81, ArrowLeft: 240, ArrowRight: 241, ArrowUp: 242, ArrowDown: 243 };
     return member ? 200 + Number(member) : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : enter ? PAGE_ENTER : keys[code] ?? null;
   }
   if (kind === 'exchange') return member ? 200 + Number(member) : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : null;

@@ -4,10 +4,12 @@
  */
 import { buttonRects } from '../frame.ts';
 import type { SubScreen } from '../fight.ts';
-import { EXCHANGE_LIST, PAGE_LIST, exchangeWindow, pageWindow, statWindow, type MemberWords } from '../member-windows.ts';
+import { infoWindow } from '../info.ts';
+import { EXCHANGE_LIST, PAGE_LIST, exchangeWindow, pageWindow, referenceWindow, statWindow, type MemberWords } from '../member-windows.ts';
+import { itemWords } from './item-boxes.ts';
 import { g, type Mem } from '../rules-mem.ts';
 import type { ServiceWindow } from '../service-windows.ts';
-import { readList, type Box, type ListItem } from './boxes.ts';
+import { overlayString, readList, type Box, type ListItem } from './boxes.ts';
 import type { StatWords } from './statbox-text.ts';
 
 export interface MemberShown { boxes: Box[]; areas: { rect: [number, number, number, number]; code: number }[] }
@@ -33,7 +35,19 @@ function box(w: ServiceWindow, lists: Record<number, ListItem[]> = {}): Box {
 }
 
 /** the windows at a wait of the page; `null` for every other screen */
-export function memberShown(m: Mem, stat: StatWords, s: SubScreen): MemberShown | null {
+export function memberShown(m: Mem, stat: StatWords, s: SubScreen, exe?: Uint8Array): MemberShown | null {
+  if (s.screen === 'info' || s.screen === 'reference') {
+    if (!exe) return null;
+    const pointed = (p: number) => stat.names.get(p) ?? '';
+    let w: ServiceWindow;
+    if (s.screen === 'info') w = infoWindow(m, { string: at => overlayString(exe, 4, at), pointed });
+    else {
+      w = referenceWindow(m, { root: at => itemWords(exe).string(0, at), pointed });
+      // on a member's page the program's flag is set: the framed window over the page
+      if (s.page) w = { ...w, open: [...w.open.slice(0, 6), 0xfffd, 1] };
+    }
+    return { boxes: [box(w)], areas: [{ rect: ALL, code: 13 }] };
+  }
   if (s.screen !== 'page' && s.screen !== 'stat' && s.screen !== 'exchange') return null;
   const w = memberWords(stat);
   const page = box(pageWindow(m, w, s.member, s.screen === 'page' ? s.index ?? s.member : s.member), { [PAGE_LIST & 0xffff]: readList(m, PAGE_LIST, [VIEW_SHEET], () => ({}), 32) });

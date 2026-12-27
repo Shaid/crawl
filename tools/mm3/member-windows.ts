@@ -130,3 +130,40 @@ export function statWindow(m: Mem, w: MemberWords, data: BoxData, place: number,
 export function exchangeWindow(m: Mem, w: MemberWords): ServiceWindow {
   return { open: EXCHANGE_OPEN, texts: [cformat(w.string(EXCHANGE_FORMAT), [w.pointed(m.r32(g(-0x46b6))), w.list(EXCHANGE_LIST)])] };
 }
+
+export interface ReferenceWords {
+  /** a string of the root code */
+  root(at: number): string;
+  pointed(address: number): string;
+}
+const ROW_FORMAT = 0xa968, REFERENCE_FORMAT = 0xa9cf, ONE_DAY = 0xaa7c, MORE_DAYS = 0xaa7d, ROW = 100;
+
+/**
+ * The quick reference (`R+0xA698`): a row a member, composed at 100 bytes times its number as the program does it, so a
+ * longer row runs on into the next one's place and is printed with it. Compared with the program on made-up strings
+ * (rules_oracle/rules34.py).
+ */
+export function referenceWindow(m: Mem, w: ReferenceWords): ServiceWindow {
+  const count = m.r8(g(-0x1672)), buffer = new Array<string>(9 * ROW).fill('\0');
+  const letters = (table: number, i: number, n: number) => {
+    const s = w.pointed(m.r32(g(table) + 4 * i));
+    return Array.from({ length: n }, (_, k) => s.charCodeAt(k) || 0);
+  };
+  for (let n = 0; n < count; n++) {
+    const c = g(CHAR0) + n * CHAR_SIZE, cond = worstCondition(m, c);
+    let who = '';
+    for (let k = 0; k < 24; k++) { const ch = m.r8(c + k); if (!ch) break; who += String.fromCharCode(ch); }
+    const level = charLevel(m, c) & 0xffff, hp = s16(m.r16(c + 0x126)), sp = s16(m.r16(c + 0x128)), ac = armourClass(m, c, 0) & 0xffff;
+    const row = cformat(w.root(ROW_FORMAT), [n * 10 + 24, n + 1, who, ...letters(-0x483e, m.r8(c + 0x13), 3),
+      valueColour(level, m.r8(c + 0x23)), level, valueColour(hp, maxHp(m, c)), hp, valueColour(sp, maxSp(m, c)), sp,
+      valueColour(ac, armourClass(m, c, 1)), ac, m.r8(g(-0x42c0) + cond), ...letters(-0x47d2, cond, 4)]) + '\0';
+    for (let k = 0; k < row.length && n * ROW + k < buffer.length; k++) buffer[n * ROW + k] = row[k]!;
+  }
+  const all = buffer.join('');
+  // all eight places are printed, so what runs over from the last member's row shows again behind it
+  const rows = Array.from({ length: 8 }, (_, n) => all.slice(n * ROW, all.indexOf('\0', n * ROW)));
+  const days = Math.floor(Math.floor(m.r16(g(-0x1318)) / count) / 3);
+  const text = cformat(w.root(REFERENCE_FORMAT), [...rows, m.r32(g(-0x1308)), m.r32(g(-0x1304)), days, w.root(days === 1 ? ONE_DAY : MORE_DAYS)]);
+  // with the flag at `-0x35A0`: a frame, and what is under it saved; without it neither (the reference covers the view)
+  return { open: m.r16(g(-0x35a0)) ? [0, 0, 0x140, 0x92, 1, 0x11, 0xfffd, 1] : [0, 0, 0x140, 0x92, 1, 0x11, 0xffff, 0xffff], texts: [text] };
+}

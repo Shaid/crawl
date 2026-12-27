@@ -13,7 +13,9 @@ export interface StatWords { overlay: Uint8Array; names: Map<number, string>; aw
 /** the tables of pointers the boxes (and the spell that names monsters) take words from: place in the data segment, entries */
 const TABLES: [number, number][] = [[-0x478e, 20], [-0x44aa, 24], [-0x473e, 18], [-0x47d2, 16], [-0x4d46, 3], [-0x483e, 10], [-0x4792, 1], [-0x45a2, 20],
   // the member page's race, sex and alignment words and its title, and the question of exchanging places
-  [-0x4812, 6], [-0x47fa, 3], [-0x47ee, 7], [-0x4342, 2], [-0x46b6, 2]];
+  [-0x4812, 6], [-0x47fa, 3], [-0x47ee, 7], [-0x4342, 2], [-0x46b6, 2],
+  // the days' names, for the information screen
+  [-0x4422, 10]];
 
 export function statWords(exe: Uint8Array, data: Uint8Array, awards: Uint8Array): StatWords {
   const offsets = TABLES.flatMap(([at, n]) => Array.from({ length: n }, (_, i) => 0x7ffe + at + 4 * i));

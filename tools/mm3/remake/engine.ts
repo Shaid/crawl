@@ -322,7 +322,7 @@ function absent(st: Mm3State, turn: Turn, what: string) {
 /** what a command code of the program's dispatcher does in a fight here */
 /** the information screen's codes: the button (in a fight) and the key */
 const INFO = new Set([7, 73]);
-/** the quick reference (in a fight, code 8 or Q): our own layout of numbers the ported rules give; it takes no turn */
+/** the quick reference (code 8 or 81); our lines are for a host without the program's windows */
 const QUICK = new Set([8, 81]);
 const quickLines = (m: ImageMem) => Array.from({ length: m.r8(g(W.count)) }, (_, i) => {
   const c = chr(i), p = member(m, i);
@@ -358,8 +358,15 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
   // the program redraws while it waits, so the last command's splats are gone by the next key
   if (!sub) for (let i = 0; i < 8 && splashing(m); i++) compose(m);
   const inside = inFight(m);
-  if (inside && QUICK.has(code)) { st.window = quickLines(m); return; }
-  if (INFO.has(code)) { st.window = infoLines(st); return; }
+  // the information screen and the quick reference: a window that any key closes, and no turn taken
+  if (INFO.has(code) || QUICK.has(code)) {
+    const kind = INFO.has(code) ? 'info' : 'reference';
+    if (sub) { st.sub = null; return; }
+    const exe = st.world.sound?.exe;
+    const windows = memberShown(m, st.world.stat, { screen: kind }, exe);
+    st.sub = { code, keys: [], kind, lines: kind === 'info' ? infoLines(st) : quickLines(m), said: 0, ...(windows ? { shown: { ...windows, boxed: true, full: true } } : {}) };
+    return;
+  }
   const before = m.bytes.slice(), told = st.told, had = experience(m), keys = sub?.keys ?? [], pictures = st.pictures, kept = st.kept;
   let used = 0;
   const map = m.r8(g(W.map)), at = m.r16(g(W.x));
@@ -414,7 +421,7 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
     emit();
     // described before the memory goes back: the screen shows what the keys so far have done
     const s = e.screen;
-    const windows = s.screen === 'items' ? (page as ItemShown | null) : memberShown(m, st.world.stat, s);
+    const windows = s.screen === 'items' ? (page as ItemShown | null) : memberShown(m, st.world.stat, s, st.world.sound?.exe);
     const shown = windows ? { boxes: windows.boxes, areas: windows.areas, boxed: true, full: true } : null;
     // ours, for a host without the program's windows (and what a bot reads): the list of things stays under a notice
     const lines = subLines(st, s.screen === 'items' && (s.wait.want === 'message' || s.wait.want === 'confirm') ? { ...s, wait: { want: 'command', member: s.wait.member, page: s.wait.page, selected: -1, mark: -1 } } : s);
@@ -442,6 +449,8 @@ function subLines(st: Mm3State, s: SubScreen): string[] {
   const { m } = st;
   const cost = (who: number, spell: number) => { const c = spellCost(m, chr(who), spell); return `${c.sp} sp${c.gems ? `, ${c.gems} gems` : ''}`; };
   const action = (who: number) => ['attack', 'cast', 'block', 'run'][m.r8(chr(who) + 0x7c)] ?? 'nothing';
+  if (s.screen === 'info') return infoLines(st);
+  if (s.screen === 'reference') return quickLines(m);
   if (s.screen === 'exchange') return [`Change ${member(m, s.member).name}'s place with whose?`, '1-8 who   Esc leave'];
   if (s.screen === 'spell') {
     const spell = m.r8(chr(s.member) + 0x7b);
@@ -1043,9 +1052,9 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'a member\'s page', grade: 'harness', note: 'its keys; the layout and values shown are ours' },
   { area: 'casting outside a fight', grade: 'code', note: 'the spell handlers are verified' },
   { area: 'rest', grade: 'harness', note: 'what the monsters do during it is our wiring' },
-  { area: 'information screen: day, time, effects in force', grade: 'harness', note: 'labels and layout ours' },
+  { area: 'information screen: day, time, effects in force', grade: 'harness', note: 'the program\'s window' },
   { area: 'member page: exchanging places', grade: 'harness' },
-  { area: 'quick reference', grade: 'open', note: 'ours stands in' },
+  { area: 'quick reference', grade: 'harness', note: 'its window on made-up strings; the two click places are code grade' },
   { area: 'monsters\' shots and their volley', grade: 'code', note: 'routines harnessed on their own; missiles drawn as the composer lists them, how long a step shows is ours' },
   { area: 'spells that open a display of their own (two)', grade: 'harness', note: 'what they list; the windows are ours' },
   { area: 'member page: the page, its twenty stat boxes and the question of exchanging places', grade: 'harness', note: 'windows and words at every key wait against the program on made-up strings; icons, cursor, mark and click places are code grade; nothing compared with the running game' },
@@ -1053,7 +1062,7 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'the guarded halls\' next wave', grade: 'harness', note: 'the monsters; the reload of their pictures is code grade' },
   { area: 'the inn\'s roster screen and character creation: what each key does', grade: 'harness', note: 'whole screens with scripted keys; the pages are ours. Signing in writing the party into the roster is code grade' },
   { area: 'the windows of the map squares, the signs and the title', grade: 'harness', note: 'window open, frame and printer against the program on made-up text; not compared with the running game' },
-  { area: 'the windows of the town services (not the guild or the item screens)', grade: 'harness', note: 'words and windows at every key wait against the program on made-up strings; pictures and click areas are code grade' },
+  { area: 'the windows of the town services (not the item screens)', grade: 'harness', note: 'words and windows at every key wait against the program on made-up strings; pictures and click areas are code grade' },
   { area: 'the item screen: its page in every mode, the notices and questions over it, what an identified item does', grade: 'harness', note: 'words, windows, icons and click places against the program on made-up strings and tables; which wait shows what is code grade, and nothing is compared with the running game' },
   { area: 'menus and page layouts of the guild and casting screens', grade: 'open' },
   { area: 'music and effects: the player, the effect switch, the maps\' songs', grade: 'harness', note: 'audio.device requests and the player\'s memory; the four channels as we play them are code grade, not compared with a machine, and nobody has listened' },

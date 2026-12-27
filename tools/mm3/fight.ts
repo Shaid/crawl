@@ -48,7 +48,9 @@ export type SubScreen =
   /** the item screen of the fight's own use command (`OV7+0x0F1C(member, 7)`) */
   | { screen: 'items'; wait: ItemWait; mode?: ItemMode }
   | { screen: 'page'; member: number; place?: number; index?: number }
-  | { screen: 'exchange'; member: number; place?: number };
+  | { screen: 'exchange'; member: number; place?: number }
+  /** the information screen and the quick reference wait for a key; `page`: asked for from a member's page */
+  | { screen: 'info' } | { screen: 'reference'; page?: boolean };
 
 export interface FightHost {
   /** the program's redraw: the view flags again, then which monsters are seen and engaged */
@@ -249,7 +251,8 @@ export function itemHost(m: Mem, host: FightHost, engine: (anim: number) => void
 export function openMember(m: Mem, host: FightHost, who: number): void {
   memberPage(m, who, { ...itemHost(m, host, spellEngine(m, host)), page: (member, place, index) => host.nextKey({ screen: 'page', member, ...(place === undefined ? {} : { place }), ...(index === undefined ? {} : { index }) }),
     exchange: (member, place) => host.nextKey({ screen: 'exchange', member, ...(place === undefined ? {} : { place }) }),
-    stat: (member, box, place) => { host.nextKey({ screen: 'stat', member, box, ...(place === undefined ? {} : { place }) }); } });
+    stat: (member, box, place) => { host.nextKey({ screen: 'stat', member, box, ...(place === undefined ? {} : { place }) }); },
+    reference: () => { host.nextKey({ screen: 'reference', page: true }); } });
 }
 
 /** `R+0x1173A`: the use command. The turn is spent only when an item was used. */

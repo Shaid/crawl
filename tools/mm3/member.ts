@@ -1,6 +1,6 @@
 /**
  * A member's page `OV7+0x0A96(n)`: its keys (I or the fourth button the item screen `OV7+0x0F1C(member, 0)`, 1-8
- * another member, Esc out). The stat boxes (keys 0..19) are `rules7.ts` `statBox`; what stands on screen is `member-windows.ts`. The quick reference is not ported.
+ * another member, Esc out). The stat boxes (keys 0..19) are `rules7.ts` `statBox`; what stands on screen is `member-windows.ts`. The quick reference is `member-windows.ts` `referenceWindow`.
  */
 import { g, type Mem } from './rules-mem';
 import { CHAR0, CHAR_SIZE } from './rules';
@@ -16,6 +16,8 @@ export interface MemberHost extends ItemHost {
   items?(ch: number): { used: boolean; member: number };
   /** a stat box (`OV7+0x2F42`, keys 0..19); it waits for a key */
   stat?(member: number, box: number, place?: number): void;
+  /** the quick reference (`R+0xA698`), which waits for a key */
+  reference?(): void;
 }
 
 /** Enter on the page: the box the cursor stands on. The program's key reader answers it itself (`R+0x76CE`); 13 is box 13 here */
@@ -57,8 +59,8 @@ export function memberPage(m: Mem, who: number, host: MemberHost): void {
     }
     // the awards take the page's place, which is printed again after them
     if (k >= 0 && k < 20) { host.stat?.(c, k, place); if (k === 14) print(); continue; }
-    // the quick reference (ours is not the program's): the page is printed again after it
-    if (k === 81 || k === 21) { print(); continue; }
+    // the page is printed again after the quick reference
+    if (k === 81 || k === 21) { host.reference?.(); print(); continue; }
     if (k !== 73 && k !== 20) continue;
     m.w8(g(-0x104a), mode);
     // using from the page is barred in a fight

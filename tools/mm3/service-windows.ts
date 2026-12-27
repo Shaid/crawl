@@ -3,6 +3,7 @@
  * of options, the bank's second menu, the tavern's and the jester's windows. Every word is a format string of the user's
  * executable; compared with the program on made-up strings (rules_oracle/rules29.py).
  */
+import { cformat } from './cformat.ts';
 import { CHAR0, CHAR_SIZE } from './rules.ts';
 import { g, type Mem } from './rules-mem.ts';
 import { templeCosts, type ServiceScreen, type ServiceName } from './services.ts';
@@ -21,10 +22,16 @@ export interface ServiceWords {
   joke(i: number): string;
   /** what `%8x` prints for a draw list: our own name for it */
   list(disp: number): number;
+  /** a string of overlay 4 (the guild's spell list) and of the root code (the dialog) */
+  spellString(at: number): string;
+  root(at: number): string;
+  /** a spell's name, and a text of the guild's description file */
+  spell(n: number): string;
+  about(i: number): string;
 }
 
-/** the services whose windows these are; the guild's are not ported */
-export const WINDOWED: readonly ServiceName[] = ['bank', 'inn', 'tavern', 'temple', 'training', 'smithy', 'jester'];
+/** the services whose windows these are */
+export const WINDOWED: readonly ServiceName[] = ['bank', 'guild', 'inn', 'tavern', 'temple', 'training', 'smithy', 'jester'];
 /** the place number of each door: picture name, greeting and click areas go by it */
 export const PLACE: Partial<Record<ServiceName, number>> = { training: 0, smithy: 1, temple: 2, tavern: 3, inn: 4, guild: 5, bank: 6 };
 
@@ -36,7 +43,17 @@ export const AT = {
   tavernMenu: 0x1006, good: 0x15e3, drunk: 0x1622, drink: 0x1646,
   bank: 0xa26, bankSide: 0x706, amount: 0x757, bankAfter: 0x76b,
   talk: 0x25ea, jokeTitle: 0x2847, millions: 0x2662, plain: 0x266a, bankUpdate: 0x76b,
+  guildMember: 0xbb8, guildStranger: 0xc06, guild: 0xc2e,
 } as const;
+/** overlay 4's strings of the spell list (`+0xF5B6`, `+0xF178`) and the root's of the dialog (`R+0x8A40`) */
+export const LIST_AT = {
+  row: 0xf4f8, more: 0xf505, all: 0xf531, noCaster: 0xf55c, numbers: 0xfcab, gold: 0xfdaf, page: 0xfccb, about: 0xfdb4, offer: 0xfdda,
+} as const;
+export const DIALOG = 0x8bf8;
+export const SPELLS_A = -0x32ae, SPELLS_B = -0x32d6, ANSWERS = -0x2a72;
+const ABOUT = [0x5a, 0x2d, 0x82, 0x70, 1, 0x96, 4, 0x18];
+const SPELL_LIST = [0x1b, 6, 0xb4, 0x88, 1, 0x96, 0xffff, 1];
+const DIALOG_WIDE = [0x4b, 0x24, 0xaa, 0x7e, 1, 0x96, 4, 0x18];
 const BOTTOM = [0, 0x8f, 0x140, 0x38, 1, 0x96, 4, 0x18];
 const OPTIONS = [0xe2, 0, 0x5d, 0x92, 1, 0x96, 4, 0x18];
 const SIDE = [0xe2, 0x1a, 0x5d, 0x78, 1, 0x96, 4, 0x18];
@@ -60,7 +77,7 @@ function memberName(m: Mem, i: number): string {
   return s;
 }
 
-/** the windows of a wait; null where the program's are not ported (the guild, the item screen) */
+/** the windows of a wait; null where the program's are not ported (the item screen) */
 export function serviceWindows(m: Mem, s: ServiceScreen, w: ServiceWords): ServiceWindow[] | null {
   const fmt = (at: number, ...args: (string | number)[]) => sprintf(w.string(at), args);
   if (s.stage === 'door') {
@@ -104,7 +121,38 @@ export function serviceWindows(m: Mem, s: ServiceScreen, w: ServiceWords): Servi
       if (said === 'good' || said === 'drunk' || said === 'drink') return [page(w.string(AT[said]))];
       return [page(w.string(AT.tavernMenu)), bottom(w.tavern(s.info!.string!))];
     }
+    case 'guild': {
+      // membership is the character's byte for the town (`OV5+0xB4E`)
+      const member = m.r8(g(CHAR0) + s.member * CHAR_SIZE + 0x38 + m.r8(g(0xdb8))) !== 0;
+      const held = s.info!.before![0]!;
+      const menu = column(cformat(w.string(AT.guild), [w.list(COLUMN), member ? cformat(w.string(AT.guildMember), [name]) : cformat(w.string(AT.guildStranger), []), sum(held)]));
+      if (s.stage === 'menu') return [menu];
+      // `OV5+0x274E`: the guild of this map describes itself
+      if (s.stage === 'about') return [menu, { open: ABOUT, texts: [w.about(0x4c + m.r8(g(-0x1665)))] }];
+      const i = s.info!, list = spellListWindow(m, w, s);
+      // bought from, the column is closed first; read about, it stands under the list
+      const under = i.browse ? [menu, list] : [list];
+      if (s.stage === 'spells') return under;
+      const spell = w.spell(i.spell!), about = w.about(i.spell!).slice(0, 199);
+      const text = i.browse ? cformat(w.spellString(LIST_AT.about), [spell, about])
+        : cformat(w.root(DIALOG), [cformat(w.spellString(LIST_AT.offer), [about, spell, i.price!]), w.list(ANSWERS)]);
+      return [...under, { open: DIALOG_WIDE, texts: [text] }];
+    }
     case 'jester': return [{ open: TALK, texts: [fmt(AT.talk, w.string(AT.jokeTitle), w.joke(s.info!.string!), w.list(PICTURE))] }];
     default: return null;
   }
+}
+
+/** the spell list's window as the guild asks for it (`OV4+0xF5B6` with `+0xF178`): ten rows from the top one */
+export function spellListWindow(m: Mem, w: ServiceWords, s: ServiceScreen): ServiceWindow {
+  const list = s.info!.spells!;
+  const rows = list.rows.map(r => cformat(w.spellString(LIST_AT.row), [w.spell(r.spell), r.price]));
+  // with nothing to offer a line says why, and the column of row numbers is left out; one with no spell points is
+  // told so over the first row of the list, whatever stands in it, so scrolling down loses the line
+  if (!list.total && !list.none) rows[0] = w.spellString(list.more ? LIST_AT.more : LIST_AT.all);
+  if (!list.caster && !list.top) rows[0] = w.spellString(LIST_AT.noCaster);
+  const lines: (string | number)[] = [];
+  for (let k = 0; k < 10; k++) lines.push(0x1e, rows[k] ?? '');
+  return { open: SPELL_LIST, texts: [cformat(w.spellString(LIST_AT.page), [list.total ? w.spellString(LIST_AT.numbers) : '', w.list(SPELLS_A), w.list(SPELLS_B),
+    memberName(m, s.member), ...lines, w.spellString(LIST_AT.gold), m.r32(g(-0x1308))])] };
 }
