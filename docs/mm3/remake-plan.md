@@ -341,3 +341,11 @@ and four with made characters, before and after: identical output. `OV4+0xB90C` 
 page (45.13); it is not ported. Not done: that panel, the notices and askers of squares, rest, wages and the fight, a
 mouse control for the picture switch. Re-run `npm run mm3:extract`, then `mm3:extract:vga`.
 
+
+## Round 35 (2026-12-27): the control panel, the last notices, the picture button
+
+Done: the control panel with load, save, music, effects, delay, quit and the wizard's help (game-rules 45.13); the
+rest's windows, the hirelings' pay page and the notices that turn the party back (45.15); a button under the picture
+for the DOS pictures (the shell's `ViewSurface.switches`). Player bot, eight seeds of 6,000 keys, before and after: the
+same play; only the count of key waits rose (the new pages wait). Re-run `npm run mm3:extract` (the panel's buttons),
+then `mm3:extract:vga`.

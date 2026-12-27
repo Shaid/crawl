@@ -148,7 +148,8 @@ function playView(s: GameSession, f: Found) {
   const crtTitle = el('input', { type: 'checkbox', title: 'keep this display choice for this game only' });
   const crtKnobs = el('div', { class: 'knobs' }), crtNote = el('span', { class: 'tag' });
   const crtPanel = el('details', { class: 'display-box' }, el('summary', { textContent: 'display settings' }), el('div', { class: 'row' }, el('label', {}, crtTitle, 'this game only'), crtNote), crtKnobs);
-  const stage = host.wanted ? el('div', { class: 'stage' }, screen, viewNote, crtPanel, sideBox) : null;
+  const switchRow = el('div', { class: 'row title-switches' }); switchRow.hidden = true;
+  const stage = host.wanted ? el('div', { class: 'stage' }, screen, switchRow, viewNote, crtPanel, sideBox) : null;
   const coverage = el('details', { class: 'coverage' }, el('summary', { textContent: `Coverage: ${coverageSummary(rows)}` }), coverageBar(rows), coverageTable(rows));
   const slotsPanel = el('div', {}, el('h3', { textContent: 'Save slots' }), el('div', { class: 'row' }, name, save), slotBox, el('div', { class: 'row' }, el('span', { class: 'tag', textContent: 'Import:' }), imp));
   const info = el('div', { class: 'info' }, hud, el('h3', { textContent: 'Event log' }), log, el('p', { class: 'tag', textContent: hints.help ?? '' }), msg);
@@ -227,11 +228,26 @@ function playView(s: GameSession, f: Found) {
   screen.addEventListener('contextmenu', ev => ev.preventDefault());   // right button is a game button (Black Crypt: inventory / back)
   const blur = () => s.loop.releaseAll();
   window.addEventListener('keydown', down); window.addEventListener('keyup', up); window.addEventListener('blur', blur);
+  // the title's own switches (registry.ts `ViewSurface.switches`): rebuilt only when what they say changes; a press gives the keys straight back to the game
+  let switchesShown = '';
+  const showSwitches = () => {
+    const list = host.switches(), now = JSON.stringify(list);
+    if (now === switchesShown) return;
+    switchesShown = now; switchRow.hidden = !list.length;
+    switchRow.replaceChildren(...list.map(w => {
+      const b = el('button', { textContent: w.label, title: w.tip ?? '' });
+      b.setAttribute('aria-pressed', String(w.on));
+      b.onclick = () => { b.blur(); host.toggle(w.id); };
+      return b;
+    }));
+    fitPicture();
+  };
   let last = performance.now();
   const frame = (now: number) => {
     if (session !== s) { host.dispose(); crt.dispose(); audio.stop(); ro?.disconnect(); window.removeEventListener('resize', fitPicture); window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); return; }
     const dt = now - last; const n = s.update(dt); last = now;
     host.frame(dt, n);
+    showSwitches();
     const none = !debugViewsOn(store) || panelEmpty(side); if (sideBox.hidden !== none) sideBox.hidden = none;
     crt.render(cssSize.width, cssSize.height, window.devicePixelRatio || 1);   // every frame the view may have drawn (no-op while the display is off)
     if (host.error) viewNote.textContent = `3D view unavailable (text HUD only): ${host.error}`;

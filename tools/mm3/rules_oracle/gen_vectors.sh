@@ -122,3 +122,7 @@ PY
 # the roster screen and creation as their windows and draws
 .venv/bin/python rules39.py vectors/roster-windows.json.gz --n 30
 .venv/bin/python rules39.py generated/roster-windows.json.gz --n 200
+.venv/bin/python rules40.py vectors/control-panel.json.gz --n 300
+.venv/bin/python rules40.py generated/control-panel.json.gz --n 3000
+.venv/bin/python rules41.py vectors/notice-windows.json.gz --n 150
+.venv/bin/python rules41.py generated/notice-windows.json.gz --n 2000

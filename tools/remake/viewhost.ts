@@ -4,7 +4,7 @@
  * load / import / new game, then build a fresh one) and the fallback (no factory, or a factory that throws = text HUD only, reason in `error`).
  */
 import type { GameSession } from './session';
-import type { ViewContext, ViewSurface, SurfacePointer, SurfaceKey } from './registry';
+import type { ViewContext, ViewSurface, SurfacePointer, SurfaceKey, SurfaceSwitch } from './registry';
 
 /** A client (CSS pixel) position on an element with bounding rect `r` -> the picture's backing-store space (`w` x `h`, 320x200 for the shell canvas). */
 export function toSurface(r: { left: number; top: number; width: number; height: number }, clientX: number, clientY: number, w = 320, h = 200): { x: number; y: number } {
@@ -70,6 +70,12 @@ export class ViewHost {
   }
   /** the surface's hotspot at (x, y), null when there is none or the surface does not say */
   pick(x: number, y: number): unknown { return this.surface?.pick ? this.surface.pick(x, y) ?? null : null; }
+  /** the surface's own switches; none while there is no surface or it has none */
+  switches(): readonly SurfaceSwitch[] { return this.dead ? [] : this.surface?.switches?.() ?? []; }
+  toggle(id: string) {
+    if (this.dead || !this.surface?.toggle) return;
+    try { this.surface.toggle(id); } catch (err) { this.error = (err as Error).message ?? String(err); }
+  }
   /** the session ended */
   dispose() { this.dead = true; this.teardown(); }
 }

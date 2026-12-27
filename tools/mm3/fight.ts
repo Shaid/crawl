@@ -530,11 +530,11 @@ export function fightCommand(m: Mem, code: number, host: FightHost): FightStep {
   } else if (target !== null) {
     if (u8(m, target)) { w8(m, -0x3f2b, u8(m, target) - 1); w8(m, 0x715c, target === 0x1f73 ? 0 : target === -0x1ba ? 1 : 2); }
   } else { wait(m); return 'wait'; }
-  return afterCommand(m, host);
+  return endCommand(m, host);
 }
 
-/** `R+0x119BE` on */
-function afterCommand(m: Mem, host: FightHost): FightStep {
+/** `R+0x119BE` on: the round may be over, the fight may be */
+export function endCommand(m: Mem, host: FightHost): FightStep {
   if (roundOver(m)) {
     fill(m, 0x3312, 12);
     fill(m, 0x1f76, 12);

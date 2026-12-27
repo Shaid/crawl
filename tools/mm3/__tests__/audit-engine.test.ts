@@ -42,6 +42,9 @@ describe.skipIf(!present)('mm3 play audit fixes', () => {
     press(no as Mm3State, 'KeyN');
     expect(loaded!.engine.view(no as Mm3State).minutes).toBe(minutes);
     press(s, 'KeyY');
+    // the night's report waits for a key
+    expect(s.ask?.kind).toBe('key');
+    press(s, 'Space');
     expect(s.ask).toBeNull();
   });
 

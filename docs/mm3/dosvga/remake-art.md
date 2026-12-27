@@ -117,9 +117,9 @@ them too); only `flrelec.pic` fell back.
 
 ## In the shell
 
-Off by default. F9, or `?mm3art=vga`; kept in the title store (`art`). Without the DOS assets one status line names the
-command. There is **no mouse control**: the shell's place for a title's switches belongs to the shared screens, which MM3
-does not use, and `ctx.side` is shown with the debug views only.
+Off by default. F9, the button under the picture, or `?mm3art=vga`; kept in the title store (`art`). Without the DOS
+assets one status line names the command. The button comes from the shell's title-blind hook `ViewSurface.switches`
+(a title that gives none shows nothing).
 
 | Picture | Pictures used with the switch on |
 |---|---|

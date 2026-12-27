@@ -18,7 +18,7 @@ import { rest, stepTick, thievery, trapDamage } from '../rules4.ts';
 import { partySkill } from '../rules6.ts';
 import { cellAt, crossEdges, loadBlocks, walk, MOVE, W, type BlockHost, type WalkHost } from '../walk.ts';
 import { composeIndoor, composeOutdoor, drawList, redrawIndoor, redrawOutdoor, missileMark, missileOf, SHEET, type Draw } from '../view.ts';
-import { engaged, FIGHT, fightCommand, castOutside, openMember, itemHost, monstersAct, partyShoot, SHOOT_KEY, startFight, type FightEvent, type FightHost, type SubScreen } from '../fight.ts';
+import { engaged, FIGHT, fightCommand, castOutside, openMember, itemHost, monstersAct, partyShoot, SHOOT_KEY, startFight, endCommand, type FightEvent, type FightHost, type SubScreen } from '../fight.ts';
 import { itemScreen, type ItemHost, type ItemMode, type ItemMsg, type ItemWait } from '../items.ts';
 import { spellCost } from '../rules2.ts';
 import { dataHunkOf, dataStrings } from './data-hunk.ts';
@@ -28,6 +28,7 @@ import { serviceOfAsk } from './town.ts';
 import { toEntrance } from '../fight.ts';
 import { statLines, statWords, type StatWords } from './statbox-text.ts';
 import { arena } from '../arena.ts';
+import { DELAY, panelKey, wizardHelp, type PanelAt } from '../control-panel.ts';
 import { detectList, endingScore, hallWave, identify, payHirelings, saveParty, statBox } from '../rules7.ts';
 import { InnMem, ROSTER_AT, ROSTER_BYTES, runInn, type InnView, type InnWords } from './inn.ts';
 import { partyToRoster } from '../roster.ts';
@@ -39,6 +40,9 @@ import { overlayString, readList, type Box } from './boxes.ts';
 import type { TownShown } from './town-windows.ts';
 import { itemScreenPicture, type ItemShown } from './item-boxes.ts';
 import { memberShown } from './member-boxes.ts';
+import { restAsk, restDanger, restReport, turnedBack, wagesWindow } from '../notice-windows.ts';
+import { askShown, itemWords, windowBox } from './item-boxes.ts';
+import type { ServiceWindow } from '../service-windows.ts';
 import { screenWords, type InnPaper } from './inn-screen.ts';
 import { memberPage } from '../member.ts';
 import { castShown, panelBox } from './cast-boxes.ts';
@@ -53,7 +57,7 @@ export type Mm3Cmd = { kind: 'filmDone' } | { kind: 'move'; code: number } | { k
   /** the title's `Start a New Game` */
   | { kind: 'start' };
 /** a command of a fight stopped at one of its screens: the keys so far are played again from the memory before it */
-export interface Sub { code: number; keys: number[]; kind: SubScreen['screen']; lines: string[]; said: number; /** the program's window over our lines */ shown?: Shownwindows }
+export interface Sub { code: number; keys: number[]; kind: SubScreen['screen'] | 'control'; lines: string[]; said: number; /** the program's window over our lines */ shown?: Shownwindows; /** what the control panel waits on */ at?: PanelAt }
 /** a command waiting for input: `code` null = the arrival at the start square */
 /** the program's windows on screen (`boxes.ts`), and whether the text lines stand in them */
 export interface Shownwindows {
@@ -73,7 +77,9 @@ export interface Shownwindows {
   scene?: Mm3View['draws'] | undefined;
 }
 export interface Ask extends Shownwindows { code: number | null; answers: (number | string)[]; kind: AskKind; label: string; window: string[] }
-export type Mm3Event = { type: 'message'; text: string } | { type: 'sound'; n: number };
+export type Mm3Event = { type: 'message'; text: string } | { type: 'sound'; n: number }
+  /** a button of the control panel that the shell carries out: the switches, the save slots, leaving for the title */
+  | { type: 'panel'; what: 'effects' | 'music' | 'save' | 'load' | 'quit' };
 export interface Mm3State {
   world: Mm3World; m: ImageMem; log: string[]; ask: Ask | null; window: string[];
   /** the program's windows as they stand: shown, never read by a rule */
@@ -98,7 +104,7 @@ export interface Member { name: string; level: number; hp: number; sp: number; d
 /** the engaged monsters in the order the program letters them, whose turn it is and whom a blow goes to */
 /** what the strip and the list of names show of the party */
 export interface Shown { frame: Pick<Mm3View['frame'], 'strip' | 'portraits' | 'roster'>; party: Member[] }
-export interface FightView { screen: { kind: SubScreen['screen']; lines: string[] } | null; actor: number; target: number; foes: ({ name: string; health: 'full' | 'hurt' | 'low' } | null)[]; /** the program's panel, with the user's executable at hand */ panel: Box | null }
+export interface FightView { screen: { kind: Sub['kind']; lines: string[] } | null; actor: number; target: number; foes: ({ name: string; health: 'full' | 'hurt' | 'low' } | null)[]; /** the program's panel, with the user's executable at hand */ panel: Box | null }
 export interface Mm3View {
   /** missiles of the last command, one list per redraw, and a count that tells commands apart */
   flight: Draw[][]; turn: number;
@@ -122,7 +128,9 @@ export interface Mm3View {
   /** the town service on screen, for its song */
   service: ServiceSong | null;
   /** the screen a command is waiting at, in a fight or out of one */
-  screen: { kind: SubScreen['screen']; lines: string[] } | null;
+  screen: { kind: Sub['kind']; lines: string[] } | null;
+  /** the control panel while it is up */
+  control: { at: PanelAt; delay: number } | null;
   dark: boolean; party: Member[]; log: string[]; ask: { kind: AskKind; label: string } | null; window: string[];
   shown: Shownwindows;
   /** the sign over the view with the board it names */
@@ -344,23 +352,58 @@ const spellName = (st: Mm3State, spell: number) => st.world.spellNames[String(sp
 const experience = (m: ImageMem) => Array.from({ length: m.r8(g(W.count)) }, (_, i) => m.r32(chr(i) + 0x12c));
 /** the code our shell sends for resting out of a fight (the program's key R, which in a fight runs) */
 const REST_KEY = 82;
+/** the program's command 9: the control panel (a place on the view, or Tab) */
+const PANEL_CODE = 9;
+/** our own code for the wizard's help, carried out as a command of its own */
+const WIZARD = -9;
+const PANEL_LINES: Record<PanelAt, string[]> = {
+  buttons: ['Control panel: E effects, M music, D delay, L load, S save', 'Q quit, W the wizard\'s help; another key closes.'],
+  noLoad: ['No loading in a fight.'], noSave: ['No saving in a fight.'], noSaveHere: ['This place cannot be saved in.'], saved: ['The game is saved.'],
+  quit: ['Leave the game? (Y / N)'], wizard: ['Ask for the wizard\'s help? (Y / N)'],
+};
+const panelSub = (at: PanelAt): Sub => ({ code: PANEL_CODE, keys: [], kind: 'control', lines: PANEL_LINES[at], said: 0, at });
+
+/** one key on the control panel; what the shell must do goes out as events */
+function control(st: Mm3State, key: number, out: Mm3Event[]) {
+  const { m } = st, at = st.sub!.at!;
+  revision.set(st, (revision.get(st) ?? 0) + 1);
+  if (at === 'wizard' && (key === 0 || key === 89)) { st.sub = null; fight(st, WIZARD, out); return; }
+  const next = panelKey(m, at, key, {
+    words: PANEL_WORDS, game: '',
+    // which games there are is the shell's to know: it is asked to load, and offers its list
+    saves: () => 1, pick: () => true,
+    emit: op => {
+      if (op[0] === 'save') out.push({ type: 'panel', what: 'save' });
+      else if (op[0] === 'load') out.push({ type: 'panel', what: 'load' });
+      else if (op[0] === 'exit') out.push({ type: 'panel', what: 'quit' });
+    },
+  });
+  if (at === 'buttons' && (key === 0 || key === 69)) out.push({ type: 'panel', what: 'effects' });
+  if (at === 'buttons' && (key === 1 || key === 77)) out.push({ type: 'panel', what: 'music' });
+  st.sub = next && panelSub(next);
+}
+/** the rules of the panel are run here; its words are composed by the view, from the user's file */
+const PANEL_WORDS = { string: () => '', name: () => '', list: () => 0 };
+
 class NeedKey extends Error { readonly screen: SubScreen; constructor(screen: SubScreen) { super('a key is wanted'); this.screen = screen; } }
 
 /** one command of a fight, from the start or with the keys its screens have had so far */
 function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = null) {
   const { m } = st;
-  const events: Mm3Event[] = [];
+  const events: Mm3Event[] = [], told_lines = new Set<number>();
   const turn: Turn = {
-    say: text => { events.push({ type: 'message', text }); },
+    say: (text, quiet) => { if (quiet) told_lines.add(events.length); events.push({ type: 'message', text }); },
     ask: () => { throw new Error('no question in a fight'); },
+    page: shown => { found = { ...shown, boxed: true, full: true }; host.nextKey({ screen: 'key' }); found = null; },
     sound: n => events.push({ type: 'sound', n }),
     time: minutes => passTime(st, minutes, turn),
   };
   const emit = () => {
-    for (const e of events.slice(sub?.said ?? 0)) {
+    events.forEach((e, i) => {
+      if (i < (sub?.said ?? 0)) return;
       out.push(e);
-      if (e.type === 'message') st.log = [...st.log, e.text].slice(-LOG);
-    }
+      if (e.type === 'message') st.log = [...st.log, told_lines.has(i) ? TOLD + e.text : e.text].slice(-LOG);
+    });
   };
   revision.set(st, (revision.get(st) ?? 0) + 1);
   flights.delete(st.m);
@@ -411,7 +454,7 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
     },
     // the hand-out with full packs (`OV4+0x13FD0`, code): the item screen on the first member until room is made
     discard: () => {
-      turn.say('The packs are full, and there is something that must be taken.');
+      turn.say('The packs are full, and there is something that must be taken.', true);
       const was = m.r8(g(-0x104a));
       m.w8(g(-0x104a), 1);
       itemScreen(m, chr(0), 8, itemHost(m, host, () => {}, 8));
@@ -429,7 +472,14 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
   };
   let over = false;
   try {
-    if (inside) over = fightCommand(m, code, host) === 'over';
+    if (code === WIZARD) {
+      wizardHelp(m, { emit: op => {
+        if (op[0] === 'cue') turn.sound(op[1]);
+        else if (op[0] === 'tomap') load(op[1]);
+        else if (op[0] === 'entrance') toEntrance(m);
+      } });
+      if (inside) over = endCommand(m, host) === 'over';
+    } else if (inside) over = fightCommand(m, code, host) === 'over';
     else if (code === FIGHT.cast || code === 67) castOutside(m, host);
     else if (code === SHOOT_KEY) { partyShoot(m, host); host.time(); }
     else if (code >= 201 && code - 201 < m.r8(g(W.count))) openMember(m, host, code - 201);
@@ -593,7 +643,24 @@ class NeedInput extends Error {
 }
 
 /** what one command may ask the player and tell them */
-interface Turn { say(t: string): void; ask(kind: AskKind, label: string): number | string; sound(n: number): void; time(minutes: number): void }
+interface Turn {
+  /** `told`: the program's own window says it, so our line goes to the shell's log but is not drawn on the picture */
+  say(t: string, told?: boolean): void;
+  ask(kind: AskKind, label: string): number | string; sound(n: number): void; time(minutes: number): void;
+  /** a window of the program's over what stands, until a key */
+  page(shown: Page): void;
+}
+type Page = Pick<Shownwindows, 'boxes' | 'areas'>;
+/** marks a line of the log that the picture need not repeat (not seen as text, and kept in a saved game) */
+export const TOLD = '\u2063';
+const ANY_KEY: NonNullable<Page['areas']> = [{ rect: [0, 0, 320, 200], code: 13 }];
+
+/** say a line, and where the user's file is at hand show the program's notice for it and wait */
+function tell(st: Mm3State, turn: Turn, line: string, win: (w: ReturnType<typeof itemWords>) => ServiceWindow) {
+  const exe = st.world.sound?.exe;
+  turn.say(line, !!exe);
+  if (exe) turn.page({ boxes: [windowBox(win(itemWords(exe)))], areas: ANY_KEY });
+}
 
 /**
  * A member's page asked for on the roster screen (`OV3+0x776` calls `OV7+0x0A96`): the page and its boxes, the item
@@ -641,8 +708,8 @@ function boxHost(st: Mm3State, exe: Uint8Array): NonNullable<SquareIo['boxes']> 
       put([...boxes.slice(0, -1), { ...bottom, texts: [...bottom.texts, text], ...(lists ? { lists: { ...bottom.lists, ...lists } } : {}) }]);
     },
     service: (shown, alone) => { st.shown = { boxes: shown.boxes, screen: shown.screen, areas: shown.areas, boxed: alone }; },
-    // a notice of ours to dismiss, over lines of ours that stay
-    over: box => { st.shown = { ...st.shown, boxes: [...now(), box], boxed: false }; },
+    // a notice to dismiss, over what stands: any key or click closes it
+    over: box => { st.shown = { ...st.shown, boxes: [...now(), box], areas: ANY_KEY, boxed: st.shown.boxed ?? true }; },
     // the item screen's windows over what stands now; the returned call puts that back
     pages: () => {
       const under = st.shown;
@@ -689,7 +756,7 @@ function arrive(st: Mm3State, turn: Turn) {
       ...(world.sound ? { boxes: boxHost(st, world.sound.exe) } : {}),
       ending: () => finish(st, turn),
       discard: () => {
-        turn.say('The packs are full, and there is something that must be taken.');
+        turn.say('The packs are full, and there is something that must be taken.', true);
         const was = m.r8(g(-0x104a));
         m.w8(g(-0x104a), 1);
         let notes = '';
@@ -852,7 +919,13 @@ function command(st: Mm3State, code: number | null, answers: (number | string)[]
     return n;
   };
   const turn: Turn = {
-    say: text => { out.push({ type: 'message', text }); st.log = [...st.log, text].slice(-LOG); },
+    say: (text, quiet) => { out.push({ type: 'message', text }); st.log = [...st.log, quiet ? TOLD + text : text].slice(-LOG); },
+    page: page => {
+      const under = st.shown;
+      st.shown = { ...under, boxes: [...(under.boxes ?? []), ...(page.boxes ?? [])], areas: page.areas, boxed: true, full: true };
+      turn.ask('key', 'Press a key.');
+      st.shown = under;
+    },
     ask: (kind, label) => {
       if (used < answers.length) return answers[used++]!;
       throw new NeedInput(kind, label, st.window, { ...st.shown, scene: viewOf(st).draws });
@@ -897,7 +970,17 @@ function restParty(st: Mm3State, turn: Turn) {
   let refused = false;
   const calls = rest(m, {
     // a member below 1 in an attribute may die of it: the program asks first
-    ask: () => { refused = turn.ask('yesno', 'Some of the party may die in their sleep. Rest anyway? (Y / N)') === 0; return refused ? 0 : 1; },
+    ask: () => {
+      const exe = st.world.sound?.exe, under = st.shown;
+      if (exe) {
+        const asked = askShown(m, exe, restAsk(itemWords(exe)));
+        // the asker's two buttons answer as Y and N
+        st.shown = { ...under, boxes: [...(under.boxes ?? []), ...asked.boxes], areas: asked.areas?.map(a => ({ rect: a.rect, code: a.code ? 78 : 89 })), boxed: true, full: true };
+      }
+      refused = turn.ask('yesno', 'Some of the party may die in their sleep. Rest anyway? (Y / N)') === 0;
+      st.shown = under;
+      return refused ? 0 : 1;
+    },
     walk: [cellAt(m, m.r8(g(W.x)), m.r8(g(W.y)), 4)], yn: [], ticks: [],
     tick: () => {
       for (const [what, args] of stepTick(m)) {
@@ -911,10 +994,11 @@ function restParty(st: Mm3State, turn: Turn) {
     if (what === 'timepass') passTime(st, args[0] as number, turn);
     else if (what === 'b64a') endEffects(m, args[0] as number);
   }
-  if (calls.some(([what]) => what === 'sprintf')) turn.say(`The party rests and eats ${food - m.r16(g(-0x1318))} food.`);
+  const report = calls.find(([what]) => what === 'sprintf')?.[1];
+  if (report) tell(st, turn, `The party rests and eats ${food - m.r16(g(-0x1318))} food.`, w => restReport(w, report[2] === 0x1011c, report[3] as number));
   else if (refused) turn.say('The party stays awake.');
   else if (broken) turn.say('The rest is broken off!');
-  else turn.say('This is no place to rest, or too dangerous to try.');
+  else tell(st, turn, 'This is no place to rest, or too dangerous to try.', restDanger);
 }
 
 function passTime(st: Mm3State, minutes: number, turn: Turn) {
@@ -931,11 +1015,13 @@ function clockCalls(st: Mm3State, turn: Turn, calls: ReturnType<typeof timePasse
     // OV4+0xC704 at dawn: hirelings (roster numbers from 20) want their pay
     else if (what === 'c704') {
       const names = new Map(Array.from({ length: m.r8(g(W.count)) }, (_, i) => [m.r8(g(-0x1670) + i), member(m, i).name] as const));
-      for (const p of payHirelings(m)) {
-        const who = names.get(p.id) ?? 'A hireling';
-        if (p.how === 'paid') turn.say(`${who} takes ${p.price} gold in wages.`);
-        else if (p.how === 'left') turn.say(`There is not ${p.price} gold for ${who}'s wages: ${who} leaves.`);
+      const paid = payHirelings(m), exe = st.world.sound?.exe;
+      const rows = paid.map(p => ({ ...p, name: names.get(p.id) ?? 'A hireling' }));
+      for (const p of rows) {
+        if (p.how === 'paid') turn.say(`${p.name} takes ${p.price} gold in wages.`, !!exe);
+        else if (p.how === 'left') turn.say(`There is not ${p.price} gold for ${p.name}'s wages: ${p.name} leaves.`, !!exe);
       }
+      if (exe && rows.length) turn.page({ boxes: [windowBox(wagesWindow(itemWords(exe), rows))], areas: ANY_KEY });
     }
     else if (what === 'bfb2') m.w8(g(0x715e), m.r16(g(-0x131a)) >= 0x12c && m.r16(g(-0x131a)) < 0x4ec ? 0 : 1);
     else if (what === 'mapreset') restock(m);        // `R+0xC1E6`: the shops' shelves; no map file is touched
@@ -965,7 +1051,7 @@ function move(st: Mm3State, code: number, turn: Turn, out: Mm3Event[]) {
     thievery: who => thievery(m, chr(who)),
     level: who => charLevel(m, chr(who)),
     trap: (damage, kind, who) => { turn.say('A trap springs from the lock!'); trapDamage(m, damage, kind, who); },
-    message: () => turn.say('The way is still guarded.'),
+    message: id => tell(st, turn, 'The way is still guarded.', w => turnedBack(w, id as 'hall1' | 'hall2')),
     wave: second => {
       const types = second ? -0x3dcb : -0x3dce;
       for (let i = 0; i < 3; i++) {
@@ -1086,6 +1172,7 @@ export function viewOf(st: Mm3State): Mm3View {
     ground, draws: still ?? drawList(m), frames: still ? [still] : drawn.frames, flash: drawn.flash, flight: flights.get(m) ?? [], turn: flights.has(m) ? revision.get(st) ?? 0 : 0, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, film: st.film, title: st.title === true, lost: lost(m), inn, service: st.ask ? serviceOfAsk(st.ask.label) : null,
     pictures: st.pictures, dark: m.r8(g(0x21fb)) !== 0,
     party: now.party,
+    control: st.sub?.kind === 'control' ? { at: st.sub.at!, delay: m.r8(g(DELAY)) } : null,
     log: st.log, ask: st.ask && { kind: st.ask.kind, label: st.ask.label }, window: st.ask ? st.ask.window : st.window,
     shown: st.ask ?? st.sub?.shown ?? st.shown, sign: signOf(m, world.series(map)),
   };
@@ -1135,6 +1222,7 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'menus and page layouts of the guild and casting screens', grade: 'open' },
   { area: 'music and effects: the player, the effect switch, the maps\' songs', grade: 'harness', note: 'audio.device requests and the player\'s memory; the four channels as we play them are code grade, not compared with a machine, and nobody has listened' },
   { area: 'when songs change (services, party death), which fight and shop sounds reach the player', grade: 'code' },
+  { area: 'the control panel: keys, windows, the two questions and refusals, the wizard\'s help', grade: 'harness', note: 'whole runs on made-up strings; click places are code grade; load and save go to the shell\'s slots, leaving starts the title (ours)' },
   { area: 'copy protection', grade: 'open', note: 'not run' },
 ];
 
@@ -1170,6 +1258,7 @@ export function makeMm3Engine(json: WorldJson | null, clock: () => number = () =
         if (a) {
           const keyed = a.kind === 'svc' || a.kind === 'shop' || a.kind === 'inn' || a.kind === 'create';
           const v = a.kind === 'key' ? 13 : keyed && cmd.kind === 'pick' ? (cmd.who < 0 ? 27 : 201 + cmd.who)
+            : cmd.kind === 'fight' && a.kind === 'yesno' && [89, 78].includes(cmd.code) ? Number(cmd.code === 89)
             : cmd.kind === 'pick' && a.kind === 'pick' && cmd.who < st.m.r8(g(W.count)) ? cmd.who
             : cmd.kind === 'pick' && cmd.who < 0 ? (a.kind === 'text' ? '' : 0)
               : cmd.kind === 'yes' && a.kind === 'yesno' ? Number(cmd.yes)
@@ -1179,6 +1268,9 @@ export function makeMm3Engine(json: WorldJson | null, clock: () => number = () =
           st.ask = null;
           command(st, a.code, [...a.answers, v], out);
         } else if (lost(st.m)) continue;
+        // the control panel takes every key until it closes
+        else if (st.sub?.kind === 'control') { if (cmd.kind === 'fight') control(st, cmd.code, out); }
+        else if (cmd.kind === 'fight' && cmd.code === PANEL_CODE && st.film === null && !st.sub) { revision.set(st, (revision.get(st) ?? 0) + 1); st.sub = panelSub('buttons'); }
         // nothing else happens until the film has been seen
         else if (st.film !== null) { if (cmd.kind === 'filmDone') st.film = null; }
         else if (inFight(st.m)) {
@@ -1214,7 +1306,9 @@ export function makeMm3Engine(json: WorldJson | null, clock: () => number = () =
         runs.push([i, b64(a.subarray(i, j))]);
         i = j;
       }
-      return new TextEncoder().encode(JSON.stringify({ v: 6, roster: b64(st.roster), inn: st.inn, runs, log: st.log, ask: st.ask, window: st.window, shown: st.shown, kept: st.kept, told: st.told, sub: st.sub, film: st.film, pictures: st.pictures }));
+      return new TextEncoder().encode(JSON.stringify({ v: 6, roster: b64(st.roster), inn: st.inn, runs, log: st.log, ask: st.ask, window: st.window, shown: st.shown, kept: st.kept, told: st.told,
+        // the panel is never part of a saved game: the program saves from it and loads without it
+        sub: st.sub?.kind === 'control' ? null : st.sub, film: st.film, pictures: st.pictures }));
     },
     restore(world, bytes) {
       const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; runs: [number, string][]; log: string[]; ask: Ask | null; window: string[]; shown?: Shownwindows; kept: Record<string, string>; told?: string[]; sub?: Sub | null; film?: number | null; pictures: string[]; roster?: string; inn?: Mm3State['inn'] };

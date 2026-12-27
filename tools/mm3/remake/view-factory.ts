@@ -5,7 +5,7 @@ import { drawText, loadFont, textWidth, wrapText, type Font } from './font';
 import { faceFile, rectAt, viewAreaAt, type Rect } from '../frame';
 import { HIT_KEY } from '../roster';
 import { ATTRIBUTES, type InnView } from './inn';
-import type { Mm3View } from './engine';
+import { TOLD, type Mm3View } from './engine.ts';
 import { MM3_KEYMAP, panelKey } from './keys';
 import { Mm3Sound } from '../sound/director';
 import type { Mm3Event, Mm3State } from './engine';
@@ -17,6 +17,7 @@ import { paintBoxes, paintList as paintItems, paintPage, paintScreenText, type B
 import { diceStart, diceStep, type Die } from '../roster-windows.ts';
 import { AUTOSAVE } from '../../remake/slots.ts';
 import { VgaLayer } from './vga-layer.ts';
+import { controlShown } from './control-boxes.ts';
 
 /** the commands the nine buttons stand for outside a fight, as their keys (`OV4+0x7C52`) */
 const OUTSIDE = [...'SCRBDVMIQ'].map(c => c.charCodeAt(0));
@@ -57,18 +58,22 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       stream = ctx.audio.stream(sound, { tag: 'mm3', leadMs: 80, chunk: 1024 });
     } catch (e) { sound = null; ctx.setStatus(`No sound: ${(e as Error).message}`); }
   }
-  /** the program's two switches, as keys of ours: comma for the music, full stop for the effects */
-  const switchKey = (code: string) => {
-    if (!sound || (code !== 'Comma' && code !== 'Period')) return false;
-    const music = code === 'Comma' ? !sound.musicOn : sound.musicOn, effects = code === 'Period' ? !sound.effectsOn : sound.effectsOn;
-    sound.setSwitches(music, effects);
+  // the program's two switches, kept in the title's store (they stand with or without sound)
+  const musicOn = () => (sound ? sound.musicOn : ctx.store?.get('music') !== 'off');
+  const effectsOn = () => (sound ? sound.effectsOn : ctx.store?.get('effects') !== 'off');
+  const setSwitches = (music: boolean, effects: boolean) => {
+    sound?.setSwitches(music, effects);
     ctx.store?.set('music', music ? 'on' : 'off');
     ctx.store?.set('effects', effects ? 'on' : 'off');
     ctx.setStatus(`Music ${music ? 'on' : 'off'}, effects ${effects ? 'on' : 'off'}.`);
+  };
+  /** the switches as keys of ours: comma for the music, full stop for the effects */
+  const switchKey = (code: string) => {
+    if (code !== 'Comma' && code !== 'Period') return false;
+    setSwitches(code === 'Comma' ? !musicOn() : musicOn(), code === 'Period' ? !effectsOn() : effectsOn());
     return true;
   };
-  // the DOS version's pictures: off by default, F9, kept in the title's store. The shell has no place for a title's own
-  // switches outside the shared screens (`ctx.side` is shown with the debug views only), so there is no button.
+  // the DOS version's pictures: off by default, kept in the title's store; F9 or the switch the shell shows under the picture.
   const wanted = new URLSearchParams(globalThis.location?.search ?? '').get('mm3art') ?? ctx.store?.get('art');
   let artVga = wanted === 'vga', vga: VgaLayer | null = null, artMissing = false;
   const NO_ART = 'The DOS pictures are not there: run npm run mm3:extract:vga.';
@@ -239,6 +244,36 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
     if (title.end) { title = null; titleDue = false; last = ''; }
   };
 
+  // the control panel's buttons that are the shell's: the save slots (the program's files) and leaving
+  const gameTitle = () => ctx.store?.get(gameName()) || 'slot';
+  /** the games offered for loading while ours stands for the program's picker; null = not asked */
+  let picking: string[] | null = null;
+  const PICK = { x: 0x50, y: 0x1c, w: 0xb0, h: 0x78 };
+  const pickRects = (): Rect[] => (picking ?? []).map((_, i): Rect => [PICK.x + 8, PICK.y + 8 + i * 9, PICK.w - 16, 9]);
+  const panelLoad = (name: string) => {
+    picking = null;
+    last = '';
+    void ctx.loadSlot?.(name).then(ok => {
+      if (ok) { ctx.store?.set(gameName(), name); return; }
+      ctx.setStatus(`There is no saved game named ${name}.`);
+      // the program opens its panel again when no game was taken
+      ctx.command({ kind: 'fight', code: 9 });
+    });
+  };
+  const pickNone = () => { picking = null; last = ''; ctx.command({ kind: 'fight', code: 9 }); };
+  const panelEvent = (what: 'effects' | 'music' | 'save' | 'load' | 'quit') => {
+    last = '';
+    if (what === 'music') setSwitches(!musicOn(), effectsOn());
+    else if (what === 'effects') setSwitches(musicOn(), !effectsOn());
+    else if (what === 'quit') { picking = null; title = null; titleDue = true; }
+    else if (!ctx.saveSlot || !ctx.loadSlot) ctx.setStatus('There are no save slots here.');
+    else if (what === 'save') {
+      const name = gameTitle() || 'slot';
+      ctx.saveSlot(name);
+      ctx.setStatus(`Saved as ${name}.`);
+    } else picking = savedGames().slice(0, 9);
+  };
+
   const endFilm = () => {
     const was = film?.death;
     film = null; filming = false; last = '';
@@ -283,6 +318,11 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (e.type !== 'down' || e.button !== 'left') return;
       if (title || titleDue) { title?.click(e.x, e.y); return; }
       if (!v) return;
+      if (picking) {
+        const n = pickRects().findIndex(r => rectAt([r], e.x, e.y) === 0);
+        if (n >= 0) panelLoad(picking[n]!); else pickNone();
+        return;
+      }
       if (revealing) { revealAt = -Infinity; return; }
       if (filming) {
         const hit = filmButtons().find(([, r]) => rectAt([r], e.x, e.y) === 0);
@@ -306,14 +346,17 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const button = rectAt(v.frame.buttons, e.x, e.y);
       if (button >= 0) {
         if (button < 9) pressed = { button, until: performance.now() + 200 };
-        // in a fight the button's number is the command; outside one it stands for a letter (`OV4+0x7C52`)
-        const code = v.fight ? button : OUTSIDE[button];
+        // in a fight the button's number is the command; outside one it stands for a letter (`OV4+0x7C52`), but
+        // the tenth area, on the view, is the control panel in both
+        const code = v.fight || button === 9 ? button : OUTSIDE[button];
         if (code !== undefined) ctx.command({ kind: 'fight', code });
         return;
       }
       const move = v.fight ? 0 : viewAreaAt(e.x, e.y);
       if (move) ctx.command({ kind: 'move', code: move });
     },
+    switches: () => [{ id: 'art', label: artVga ? 'Pictures: DOS (F9)' : 'Pictures: Amiga (F9)', tip: 'switch between the Amiga and the DOS pictures', on: artVga }],
+    toggle(id) { if (id === 'art') toggleArt(); },
     // a typed answer is collected here and sent whole
     key(e) {
       if (e.code === 'F9' && !e.ctrl && !e.alt && !e.meta) {
@@ -327,6 +370,13 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         return true;
       }
       if (e.ctrl || e.alt || e.meta) return false;
+      if (picking) {
+        if (e.type !== 'down') return true;
+        const name = picking[Number(e.key) - 1];
+        if (name !== undefined) panelLoad(name);
+        else if (e.code === 'Escape') pickNone();
+        return true;
+      }
       if (filming) {
         if (e.type !== 'down') return true;
         if (e.code === 'Escape') endFilm();
@@ -368,6 +418,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         ctx.saveSlot?.(name);
         titleDue = false;
       }
+      for (const e of (frame?.events ?? []) as Mm3Event[]) if (e.type === 'panel') panelEvent(e.what);
       if (!v.lost) mourned = false;
       if (v.film === null && !v.lost) { filming = false; film = null; }
       else if (titleDue || title) { /* over */ }
@@ -402,7 +453,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const early = Math.floor((performance.now() - flashAt) / 200);
       const showing = flying ?? (early < v.flash.length ? v.flash[early]! : null);
       const step = v.frames.length > 1 ? Math.floor(performance.now() / 200) % v.frames.length : 0;
-      const last2 = v.log[v.log.length - 1] ?? '', said = `${v.log.length}:${last2}:${v.minutes}:${v.fight?.actor}`;
+      const last2 = v.log.filter(l => !l.startsWith(TOLD)).at(-1) ?? '', said = `${v.log.length}:${last2}:${v.minutes}:${v.fight?.actor}`;
       if (said !== spoken.said) spoken = { said, line: last2, until: performance.now() + REPORT_MS };
       const pages = v.shown.boxes?.find(b => b.reveal);
       const id = pages ? JSON.stringify(pages.texts) : '';
@@ -415,7 +466,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (inn?.dice && !dice) { dice = diceStart(); diceAt = performance.now(); }
       if (!inn?.raw) dice = null;
       if (dice && inn?.dice) while (performance.now() - diceAt >= DICE_MS) { diceStep(dice, inn.dice.wide, inn.dice.tall); diceAt += DICE_MS; if (performance.now() - diceAt > 2000) diceAt = performance.now(); }
-      const key = `${dice ? diceAt : 0}:${stands}:${dos ? 'D' : 'A'}${flying ? `m${at}` : showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
+      const key = `${picking ? 'P' : ''}${v.control ? `${musicOn()}${effectsOn()}` : ''}${dice ? diceAt : 0}:${stands}:${dos ? 'D' : 'A'}${flying ? `m${at}` : showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
       if (key === last) return;
       last = key;
       const list = { ...v, draws: showing ?? v.frames[step] ?? v.draws };
@@ -440,6 +491,11 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (full_) { /* no panel and no party on a full screen */ }
       else if (dos) dos.paint(screen, [...panelList, ...v.frame.strip], frameName);
       else paintList(screen, sheets, [...panelList, ...v.frame.strip], frameName);
+      // the control panel is composed here: its switches are the shell's
+      const panelState = v.control && (ctx.state() as Mm3State);
+      if (v.control && panelState && panelState.world.sound) {
+        v.shown = controlShown(panelState.m, panelState.world.sound.exe, { ...v.control, effects: effectsOn(), music: musicOn(), game: gameTitle() });
+      }
       const windows = boxArt(), own = windows && v.shown.boxed;
       const boxes = windows ? (v.shown.boxes ?? []).map(b => (b.reveal ? { ...b, texts: b.texts.slice(0, stands) } : b)) : [];
       // the faces, frames and pictures of the program's windows go to the same layer
@@ -518,7 +574,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       bottom = panel(v.lost ? [...lines, 'The party has fallen.'] : lines, bottom);
       if (report && !full && !lines.length && performance.now() < spoken.until) panel(wrapText(large, spoken.line, 206).slice(-2), 138);
       // our last two lines of the log stay off the view where the game's own windows or a sign stand
-      else if (!lines.length && !v.fight && !v.inn && !v.sign && !own) panel(v.log.filter(l => !l.startsWith('A sign: ')).slice(-2), 138);
+      else if (!lines.length && !v.fight && !v.inn && !v.sign && !own) panel(v.log.filter(l => !l.startsWith('A sign: ') && !l.startsWith(TOLD)).slice(-2), 138);
       if (boxes.length || promptedByGame) {
         // a typed answer goes on where the prompt ended, with a mark of ours for a cursor
         const top = boxes.length - 1;
@@ -534,6 +590,8 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         if (v.shown.prompt === 'any') hot.push({ rect: [0, 0, 320, 200], code: 'KeyY' });
         else for (const [i, code] of (['KeyY', 'KeyN'] as const).entries()) { const at = v.shown.inn?.answers?.[i] ?? v.frame.buttons[i]; if (at) hot.push({ rect: at, code }); }
       }
+      // the program's picker of saved games is not ported: our names in its frame
+      if (picking && windows) paintBoxes(screen, windows, [{ ...PICK, pen: 1, style: 4, frame: true, texts: [picking.map((name, i) => `${i + 1}  ${name.slice(0, 20)}`).join('\n')] }]);
       if (dos) dos.merge(screen, sheets.palette, image.data);
       else for (let i = 0; i < screen.length; i++) image.data.set([...(sheets.palette[screen[i]!] ?? [0, 0, 0]), 255], i * 4);
       c.putImageData(image, 0, 0);

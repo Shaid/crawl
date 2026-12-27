@@ -23,8 +23,8 @@ export async function openView(engine: ReturnType<typeof makeMm3Engine>, state: 
     store: { get: (k: string) => stored.get(k) ?? null, set: (k: string, v: string) => stored.set(k, v) } } as unknown as ViewContext);
   const step = (events: readonly unknown[] = []) => {
     const cmds = queue.splice(0);
-    const got = cmds.length ? engine.step(state, cmds as never) as unknown as { events?: unknown[] } : null;
-    surface.render(engine.view(state), { dtMs: 20, ticks: 1, events: got?.events ?? events });
+    const got = cmds.length ? engine.step(state, cmds as never) as unknown as unknown[] : null;
+    surface.render(engine.view(state), { dtMs: 20, ticks: 1, events: got ?? events });
   };
   /** the art loads by itself; wait for it before a test relies on it */
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };

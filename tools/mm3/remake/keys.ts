@@ -10,12 +10,17 @@ export const STAT_KEYS = [...'ABCDFGHJKLMNOPRSTUVW'].map(c => `Key${c}`);
 /** the keys of a command's screens, as the codes the program reads */
 function screenKey(kind: string, code: string): number | null {
   const digit = /^(?:Digit|Numpad)(\d)$/.exec(code)?.[1];
+  const member = /^F([1-8])$/.exec(code)?.[1];
   const enter = code === 'Enter' || code === 'NumpadEnter';
   if (kind === 'key') return 13;
   if (code === 'Escape') return 27;
+  // the control panel: its letters and the asker's Y and N; every other key closes it
+  if (kind === 'control') {
+    const letter = /^Key([A-Z])$/.exec(code)?.[1];
+    return letter ? letter.charCodeAt(0) : member ? 200 + Number(member) : digit !== undefined ? 48 + Number(digit) : enter ? 13 : code === 'Space' ? 32 : code === 'Tab' ? 9 : null;
+  }
   // any key leaves these two
   if (kind === 'info' || kind === 'reference') return 13;
-  const member = /^F([1-8])$/.exec(code)?.[1];
   if (kind === 'items') {
     // Y and N answer the throw-away question; digits pick a row, F1-F8 a member
     const keys: Record<string, number> = { KeyE: 69, KeyR: 82, KeyU: 85, KeyD: 68, KeyY: 89, KeyN: 78, PageUp: 242, PageDown: 243, Space: 13 };
@@ -50,6 +55,8 @@ export function panelKey({ ask, screen, fight }: KeyState, code: string): Mm3Cmd
   const cmd = (n: number | null): Mm3Cmd | null => (n === null ? null : { kind: 'fight', code: n });
   // a command's screen takes every key, so none of them walks or turns
   if (!ask && screen) return cmd(screenKey(screen, code));
+  // the program's key for its control panel
+  if (!ask && code === 'Tab') return cmd(9);
   // in a fight the letters are commands, not steps
   if (fight && !ask && code in FIGHT_KEYS) return cmd(FIGHT_KEYS[code]!);
   // out of a fight: C casts, R rests, F1-F8 or 1-8 open a member's page

@@ -42,6 +42,18 @@ const flush = () => new Promise(r => setTimeout(r, 0));
 const run = (s: GameSession, host: ViewHost, dt: number) => { const n = s.update(dt); host.frame(dt, n); return n; };
 
 describe('view surface', () => {
+  it('a surface\'s own switches are read and pressed through the host; a surface without them shows none', async () => {
+    const pressed: string[] = [];
+    const entry: EngineEntry = { ...base, hints: { ...base.hints, viewFactory: async () => ({ render: () => undefined, dispose: () => undefined, switches: () => [{ id: 'art', label: 'Pictures', on: pressed.length > 0 }], toggle: id => { pressed.push(id); } }) } };
+    const { host } = await open(entry);
+    expect(host.switches()).toEqual([]);                   // no surface yet
+    host.frame(0, 0); await flush();
+    host.toggle('art');
+    expect(pressed).toEqual(['art']); expect(host.switches()).toEqual([{ id: 'art', label: 'Pictures', on: true }]);
+    host.dispose(); expect(host.switches()).toEqual([]);
+    const plain = await open(withFactory({ made: [] })); plain.host.frame(0, 0); await flush();
+    expect(plain.host.switches()).toEqual([]); plain.host.toggle('art');
+  });
   it('is built once with the entry asset base, then called every frame with the current View; events arrive on tick frames only', async () => {
     const log: Log = { made: [] }; const { s, host } = await open(withFactory(log));
     expect(host.wanted).toBe(true);

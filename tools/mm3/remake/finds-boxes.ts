@@ -22,8 +22,9 @@ export interface FindsIo {
 }
 
 /**
- * The pause setting: the program waits half of it in redraws, once before a page and once after it, so a page stands
- * for two pauses before the next. How long a redraw took is not known.
+ * The control panel's delay setting (0 to 9): the program waits half of it in redraws (`R+0x7ABC`, only here), once
+ * before a page and once after it, so a page stands for two pauses before the next; at 0 or 1 there is no pause. How
+ * long a redraw took is not set by the program and is not known.
  */
 const PAUSE = -0x1662, REDRAW_MS = 100;
 
@@ -51,7 +52,7 @@ export function findsView(m: Mem, exe: Uint8Array | undefined, io: FindsIo): Loo
     page: (member, item) => { if (words) print(findsPage(m, words, member, item)); },
     end: () => {
       if (words) print(findsEnd(words));
-      put([], Math.max(1, m.r8(g(PAUSE)) >> 1) * 2 * REDRAW_MS);
+      put([], (m.r8(g(PAUSE)) >> 1) * 2 * REDRAW_MS);
       io.wait();
       if (words) io.show(under);
     },

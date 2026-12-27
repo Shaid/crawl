@@ -961,11 +961,11 @@ saves, loads and gets on. Two things it met were taken back to the program:
 | Item screen | `OV7+0x0F1C` | 0,0,140,6C and 0,65,140,2D | keys, buttons, rows | in (45.6) |
 | Member page, stat boxes, exchange of places | `OV7+0x0A96`, `+0x2F42`, `+0x2660` | 0,0,140,92; 8F wide boxes; 32,70,D8,24 | keys, places | in (45.7) |
 | Information page | `OV4+0xBE26` | 58,1C,A0, height by the effects | any key | in (45.8) |
-| Control panel (load, save, music, effects, delay, quit, the wizard's help) | `OV4+0xB90C` | 50,1C,B0,78 | keys, buttons | not ported (45.13) |
+| Control panel (load, save, music, effects, delay, quit, the wizard's help) | `OV4+0xB90C` | 50,1C,B0,78 | keys, buttons | in (45.13) |
 | Casting screen and the spells' own windows | `OV8` (about 10 calls) | E2,0,5D,92 and others | keys | in (45.11) |
 | Roster, creation | `OV3+0x776`, `OV6+0xA1C` | several | keys, places | in (45.14) |
-| Short notices (not enough, warnings, whom, hirelings' pay) | root `0xBEF6`, `OV4+0x808E`, `+0xB6F8`, `+0xC704`, `OV7` | 32,4C,D8,30 and near | key | item screen, not-enough, shut door and full packs in (45.5); the rest ours |
-| Confirm dialog | `R+0x8A40` | 4B,24,AA,7E or 63,3B,8A,52 | Y, N, Esc | the item screen's in (45.5); the other askers ours |
+| Short notices (not enough, warnings, whom, hirelings' pay) | root `0xBEF6`, `OV4+0x808E`, `+0xB6F8`, `+0xC704`, `OV7` | 32,4C,D8,30 and near | key | item screen, not-enough, shut door and full packs (45.5), rest, pay and turned back (45.15) in; dismissing a member and a few program-only messages have no counterpart |
+| Confirm dialog | `R+0x8A40` | 4B,24,AA,7E or 63,3B,8A,52 | Y, N, Esc | the item screen's (45.5), the control panel's (45.13) and the rest's (45.15) in |
 | Load-game picker, Corak's notes, memory and error screens, debug screens | root, `OV4+0xC068`, `+0xC9FA` | | | not ported |
 | Check out of the manual | `OV3+0x40` | | | left out on purpose, never read |
 
@@ -1067,14 +1067,31 @@ held. Click areas, the door picture and the button pictures are code grade.
 - Vectors: `rules_oracle/rules38.py`, `vectors/panel-windows.json.gz`: 300 panels, 150 quick screens (604 key waits), 0 different; the changed-string control fails on every one. No full set.
 - Port: `tools/mm3/panel-windows.ts`, `remake/cast-boxes.ts` (`panelBox`). Blows still have no window: the program holds no text for them; our message line stays. Whether block and run draw anything of their own was not traced.
 
-### 45.13 The control panel `OV4+0xB90C` (round 34, code, not ported)
+### 45.13 The control panel `OV4+0xB90C` (round 35)
 
-> **Correction:** sections 27 and 45.2 called this a character page. It is the program's control panel: a window at
-> (0x50,0x1C,0xB0,0x78) with the buttons of `cpanel.icn` for loading, saving, music, effects, the delay (0 to 9), quit,
-> and the wizard's help. Loading and saving are refused in a fight by a notice each; quit and the wizard's help ask
-> first (`R+0x8A40`). The wizard's help takes the party to the first town (the same map call as the Town Portal spell,
-> `OV4+0x97E6`) and takes one level from each member above level 1. The remake has no control panel: the panel button
-> that would open it does nothing (TODO `mm3-remake-control-panel`).
+> **Correction:** sections 27 and 45.2 called this a character page; round 34 read it from the code only.
+
+Ported in `tools/mm3/control-panel.ts`, drawn by `remake/control-boxes.ts`.
+
+- Window (0x50,0x1C,0xB0,0x78) with the buttons of `cpanel.icn`; click places from four data tables; a place's number
+  is its key, and E, M, D, L, S, Q, W stand for the seven. G and R leave it open (they belong to a hidden letter
+  sequence, which is not ported); every other key closes it.
+- Music and effects flip their switch and restart the song. The delay steps 0 to 9 and round.
+- Load and save are refused in a fight by a notice. Load with one saved game loads it, with more asks which, with none
+  closes the window and goes on waiting.
+- Save (`OV4+0x14B04` with argument 0): a map whose record byte `+0x30C` is zero refuses with a notice; else a window
+  says it is saving, then that the game is saved, and waits for a key. The inn's sign-in calls the same routine with
+  argument 1, which shows neither window and does not test the map: **the program has no sign-in message**.
+- Quit and the wizard's help ask first (`R+0x8A40`); only the two buttons, Y, N and Esc are taken. The wizard's help
+  plays cue 0x33, takes the party to map 1's entrance (the calls of the Town Portal spell) and takes one level from
+  each member above level 1.
+- The delay setting `A4-0x1662` is read by `R+0x7ABC` only (half the value, in view redraws, a key ends it), whose two
+  callers are in the finds hand-out. The length of a redraw is not set by the code.
+
+Compared (`rules40.py`, made-up strings and names): 300 committed and 3,000 generated whole runs (11,771 key waits in the
+larger set), 0 different, 0 without verdict; a changed string fails every run, a changed first key most. **harness**.
+The byte `A4-0x32DD` is not ported or compared. What the remake does with load, save (the shell's slots), quit (the
+title) and the switches is ours.
 
 ### 45.14 The roster screen and creation (round 34)
 
@@ -1095,4 +1112,18 @@ held. Click areas, the door picture and the button pictures are code grade.
   each also played in node: the save made in the browser restored to the same command state every time, no console
   error. It found nothing of ours to fix in these screens (the differences met first were the script's own: clicks
   below the visible page). Not covered by it: the guild, finds and locks (looked at earlier through the view host).
+
+### 45.15 Rest, pay and the places that turn the party back (round 35)
+
+- Rest (`R+0xFEA6`): three windows, the refusal (notice), the question when a member may die of it (asker) and the
+  night's report (notice with the food eaten). Hirelings' pay at dawn (`OV4+0xC704`): one page at (8,8,0xD8,0x84) with
+  a line for each, seven at most, then a key. Compared (`rules41.py`, made-up strings and names): 150 committed and
+  2,000 generated runs of each routine, windows and words equal at every key wait, 0 different; a changed string fails
+  every run that shows a window. **harness** (`tools/mm3/notice-windows.ts`).
+- The two guarded halls, the gate that asks for things before the ending, and the save refusal hand a string of overlay
+  4 to the notice routine: **code**.
+- In the engine these wait for a key as the program does. Our log line for them is marked and not drawn on the picture.
+- **Browser pass (round 35):** headless Chromium, keys and some clicks: control panel (both picture sets), the picture
+  button, rest report, guild door, finds, a chest's lock and an offered spell (the last two on made-up squares); no
+  console error. A door picked by walking into it still shows our own prompt and line.
 

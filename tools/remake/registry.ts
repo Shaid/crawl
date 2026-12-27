@@ -78,6 +78,7 @@ export interface SurfacePointer extends InputMods { type: 'down' | 'up' | 'move'
 export interface SurfaceKey extends InputMods { type: 'down' | 'up'; code: string; repeat: boolean; key?: string }
 
 /** What a view factory returns. */
+export interface SurfaceSwitch { id: string; label: string; tip?: string; on: boolean }
 export interface ViewSurface {
   /** once per animation frame. `view` = `engine.view(state)` now; `ticks` = engine ticks that ran since the last frame; `events` = their raw events (empty when none) */
   render(view: unknown, frame: { dtMs: number; ticks: number; events: readonly unknown[] }): void;
@@ -87,6 +88,9 @@ export interface ViewSurface {
   key?(e: SurfaceKey): boolean;
   /** optional: what is clickable at (x, y) in the frame last drawn (a title-defined hotspot, e.g. Black Crypt's region id), null = nothing; for debug overlays and tests */
   pick?(x: number, y: number): unknown;
+  /** optional: the title's own view switches (presentation only), read every frame; the shell shows a button for each under the picture and calls `toggle` when one is pressed */
+  switches?(): readonly SurfaceSwitch[];
+  toggle?(id: string): void;
   /** called exactly once when the session ends (back to the launcher), or when a slot / new game replaces the state; remove listeners and DOM the factory added */
   dispose(): void;
 }

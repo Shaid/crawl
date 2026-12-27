@@ -7,6 +7,7 @@ import { paintView, type SheetsJson } from '../remake/draw';
 import { g } from '../rules-mem';
 import { MOVE, setWall, W } from '../walk';
 import { EXE } from './retail';
+import { keyCommand } from '../remake/longplay';
 
 // these tests hold the thread for over a minute together: a pause after each lets the runner's messages through
 afterEach(() => new Promise<void>(done => { setImmediate(done); }));
@@ -159,6 +160,9 @@ describe.skipIf(!present)('mm3 shell engine', () => {
     st.m.w16(c + 0x126, 1);
     const food = st.m.r16(g(-0x1318));
     sends(st, [82]);
+    // the program's report of the night waits for a key
+    expect(st.ask?.kind).toBe('key');
+    engine.step(st, [keyCommand(engine.view(st), 'Space')!]);
     expect(engine.view(st).party[0]!.hp).toBeGreaterThan(1);
     expect(st.m.r16(g(-0x1318))).toBeLessThan(food);
   });

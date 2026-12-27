@@ -235,8 +235,8 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
     },
     // the program's notices wait for a key: those whose words are its own do so here
     say: (what, pool) => {
-      io.say(SAID[what]);
       const over = host.exe && notice(host.exe, service, what, pool, memberName(m, current?.member ?? 0));
+      io.say(SAID[what], !!over);
       if (!over) { notes.push(SAID[what]); return; }
       if (current) show(current);
       io.boxes?.over(over);
@@ -244,7 +244,7 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
     },
     time: host.time,
     endEffects: host.endEffects,
-    signedIn: () => { signed = { x: m.r8(g(-0x1667)), y: m.r8(g(-0x1666)) }; io.say('The party is signed in here. A day passes.'); },
+    signedIn: () => { signed = { x: m.r8(g(-0x1667)), y: m.r8(g(-0x1666)) }; io.say('The party is signed in here. A day passes.', !!host.exe); },
   });
   if (signed) {
     const at: { x: number; y: number } = signed;

@@ -12,6 +12,7 @@ import { trapDamage } from '../rules4.ts';
 import { compactPack, handOut, type LootView } from '../loot.ts';
 import { BOTTOM, cannotText, learnedText, lockText, nobodyText, offerText, type ReportWords } from '../learn-windows.ts';
 import { notice } from '../item-windows.ts';
+import { turnedBack } from '../notice-windows.ts';
 import { itemWords } from './item-boxes.ts';
 import { removeItem } from '../items.ts';
 import { eventActions } from '../rules5.ts';
@@ -27,7 +28,7 @@ export type AskKind = 'pick' | 'yesno' | 'text' | 'svc' | 'shop' | 'inn' | 'crea
 export interface SquareIo {
   /** an answer the player gave, or a request for one (throws) */
   ask(kind: AskKind, label: string): number | string;
-  say(text: string): void;
+  say(text: string, told?: boolean): void;
   /** the text window over the view: opened, added to */
   window(text: string, more: boolean): void;
   /** the program's own windows, when the host draws them: texts as the program composes them */
@@ -314,7 +315,12 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
         }
         case 'reward': takeFinds(m, io); return 0;
         case 'ebcc': return endingItems(m) ? 1 : 0;
-        case 'fbef6': io.say('Something is still missing: what is wanted here has not all been brought.'); return 0;
+        case 'fbef6': {
+          io.say('Something is still missing: what is wanted here has not all been brought.', !!boxes?.exe);
+          const n = boxes?.exe ? turnedBack(itemWords(boxes.exe), 'gate') : null;
+          if (n) { open(n.open as number[], n.texts[0]!); boxes!.print(n.texts[1]!); boxes!.prompt(true); io.ask('key', 'Press a key.'); boxes!.close(1); }
+          return 0;
+        }
         default:
           if (name === 'svc7' && io.arena) { io.arena(); return 0; }
           if (name.startsWith('svc')) return runTown(m, io, Number(name.slice(3)), { time: io.time, endEffects: io.endEffects, itemName: io.itemName, spellName: io.spellName, exe: io.boxes?.exe });

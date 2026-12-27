@@ -54,5 +54,7 @@ Item screen windows (`rules30.py OUT.json.gz [--n N]`, vectors `item-windows.jso
 
 Item screen page (`rules31.py OUT.json.gz [--n N]`, vectors `item-page.json.gz`): the screens of `rules13.py` with the page's own routines run and the window and icon calls recorded, `OV7+0x4E08` alone on random items, and `R+0x7712` on made-up click tables. Strings, names and the price tables are made up.
 - `rules37.py`: the casting screen `OV8+0x252E` whole, windows recorded (`vectors/cast-windows.json.gz`, 220 runs; 1,500 for `generated/`).
+- `rules40.py`: the control panel `OV4+0xB90C` whole with scripted keys (`vectors/control-panel.json.gz`, 300 runs; 3,000 for `generated/`); strings and names made up, files, songs, the map change and the save stubbed.
+- `rules41.py`: the rest's three windows (`R+0xFEA6`) and the hirelings' pay page (`OV4+0xC704`) whole (`vectors/notice-windows.json.gz`, 150 of each; 2,000 for `generated/`).
 - `rules38.py`: the fight panel `R+0x11B6E` and the quick fight options `R+0x1235C` (`vectors/panel-windows.json.gz`, 300 and 150).
 
