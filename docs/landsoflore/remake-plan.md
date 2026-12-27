@@ -503,6 +503,19 @@ Left, in order: its sound (score, effects, speech lines; which player its `.ADL`
 palette steps and fades as the program has them (the routines it shares with `MAIN.EXE` should get their vectors run on
 it first); a look at it beside the running program; a way back to a start screen.
 
+## Round 37: the closing program's sound and fades, and the end of a game (2026-12-27)
+
+Sound: the program uses the game's `ALFX.DRV` at 72 a second on its own score file, with one voice for sample files;
+`npm run lol:sound` makes its clips (`-- --finale-only` for them alone, seconds) and the player plays them. Its palette
+fades, stepped palette, cross fade and animations are ports compared with the program; the animations had been drawn
+wrongly since round 36 (differences shown as colours), found by looking at frames. After the closing program the game
+does not go on: the engine stops, `over` holds, an end screen stands until New game or a load
+(`__tests__/engine-finale.test.ts`, through the shell's session, view host and view). `npm run lol:extract` must be
+rerun. `dosvga/game-rules.md` § 4.25.
+
+Left: a look at it and a listen beside the running program (`lol-ending`); the sample volume against the score's level
+and the clock's rate are not established.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size

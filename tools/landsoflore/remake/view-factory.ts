@@ -3,7 +3,7 @@
  * from the engine's own draw list (`../view-draw.ts`) by the ports of the program's tile blitter, shape drawer and
  * shade tables (`../blit.ts`). The program's frame and panels are not drawn yet.
  */
-import { loadSounds, type LolMixer } from './sound';
+import { loadSounds, type FinaleSoundIndex, type LolMixer } from './sound';
 import { FinalePlayer, type FinaleJson } from './finale-view';
 import type { ViewContext, ViewSurface } from '../../remake/registry';
 import { blitTiles, drawItemShape, drawShape, SCREEN_H, SCREEN_W, shadeTables, type BlitShape, type Window } from '../blit';
@@ -405,32 +405,49 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
 };
   // the sounds: clips of `npm run lol:sound` on one stream; without them, or without an audio service, nothing
   let mixer: LolMixer | null = null, stream: { stop(): void } | null = null, gone = false;
-  if (ctx.audio?.stream) void loadSounds(`${ctx.assetBase}/sound`).then(m => {
+  const sounds: Promise<void> = !ctx.audio?.stream ? Promise.resolve() : loadSounds(`${ctx.assetBase}/sound`).then(m => {
     if (!m || gone) return;
     mixer = m;
     m.voices = ctx.store?.get('voices') !== 'off';
     // a new or loaded game: the program's loading of a level ends with the level's music (DS:0cf4); events from before
     // this surface are gone
     const tune = (ctx.state() as LolState).g.u16(0x0cf4);
-    m.music(tune);
+    if (!(ctx.state() as LolState).finished) m.music(tune);
     stream = ctx.audio!.stream(m, { tag: 'lol sound', leadMs: 60, chunk: 1024 });
     (globalThis as { __lolSound?: LolMixer }).__lolSound = m;         // the browser check looks here
   });
   // the closing program takes the whole picture and every key until it is left; it does not touch the game's state.
-  // Afterwards the game is shown again (the program would have ended here; the remake has no start screen to go to)
+  // Afterwards the game does not go on (the program leaves to DOS): an end screen of ours stands until the shell's
+  // "New game" or a load builds a new view
   let film: FinalePlayer | null = null, filming = false, filmed = false;
   const filmImage = pc.createImageData(320, 200);
   const startFinale = (e: Extract<LolEvent, { type: 'finale' }>) => {
     if (filming || filmed) return;                // the program ends at the first such call
     filming = filmed = true;
-    mixer?.music(0); mixer?.hush();
-    void get<FinaleJson>('finale.json').then(j => { if (!gone) film = new FinalePlayer(j, e); },
-      err => { filming = false; ctx.setStatus(String(err)); });
+    void (async () => {
+      await sounds;
+      // the closing program's own clips; without them it runs as with digital sound off
+      const index = mixer && await get<FinaleSoundIndex>('sound/finale/index.json').catch(() => null);
+      const json = await get<FinaleJson>('finale.json');
+      if (gone) return;
+      mixer?.stopAll();
+      film = new FinalePlayer(json, e, mixer && index && mixer.voices ? { index, mixer } : undefined);
+    })().catch(err => { filming = false; ctx.setStatus(String(err)); });
+  };
+  const ENDED = 'The game is finished. New game starts again; a save made earlier can be loaded.';
+  let told = false;
+  const endScreen = () => {
+    const k = ctx.canvas.width / 320;
+    c.fillStyle = '#000';
+    c.fillRect(0, 0, 320 * k, 200 * k);
+    c.fillStyle = '#ccc';
+    c.fillText('The end.', 144 * k, 96 * k);
+    if (!told) { told = true; mixer?.stopAll(); ctx.setStatus(ENDED); }
   };
   const filmFrame = (dtMs: number) => {
     if (!film) return;
     film.step(dtMs);
-    if (film.done) { film = null; filming = false; ctx.setStatus('The game is finished. New game starts again.'); return; }
+    if (film.done) { film = null; filming = false; return; }
     film.paint(filmImage.data);
     pc.putImageData(filmImage, 0, 0);
     const k = ctx.canvas.width / 320;
@@ -444,10 +461,12 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
         if (e.type === 'finale') startFinale(e);
       }
       if (filming) filmFrame(frameInfo?.dtMs ?? 0);
+      else if ((view as LolView).finished) endScreen();
       else draw(view);
     },
     pointer(e) {
       if (filming) { if (e.type === 'down') film?.key(13); return; }
+      if (told) return;
       const k = ctx.canvas.width / 320, x = Math.floor(e.x / k), y = Math.floor(e.y / k);
       mouse.x = x; mouse.y = y;
       if (e.type === 'down' && (reading || choosing || padAt(pad, x, y) || y >= 143 || paged || (out && x >= out.x && x < out.x + out.w && y >= out.y && y < out.y + out.h) || (x >= AT.x && y >= AT.y && x < AT.x + W && y < AT.y + H))) ctx.command({ kind: 'click', at: { x, y }, ...(e.button === 'right' ? { alt: true } : {}) });
@@ -458,6 +477,8 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
         if (e.type === 'down' && !e.repeat) film?.key(e.code === 'Escape' ? 0x1b : 13);
         return true;
       }
+      // the end screen: nothing for the game to take
+      if (told) return true;
       if (e.type !== 'down' || e.code !== 'KeyV' || e.ctrl || e.meta || e.alt) return false;
       if (e.repeat) return true;
       const on = ctx.store?.get('voices') === 'off';
@@ -466,6 +487,6 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
       ctx.setStatus(on ? 'voices on' : 'voices off');
       return true;
     },
-    dispose() { window.clearTimeout(playing); playing = 0; gone = true; stream?.stop(); },
+    dispose() { window.clearTimeout(playing); playing = 0; gone = true; mixer?.stopAll(); stream?.stop(); },
   };
 }

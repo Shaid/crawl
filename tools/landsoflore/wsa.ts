@@ -7,12 +7,13 @@ import { decompressLCW } from '../eotb/lcw.ts';
 
 export interface Wsa { x: number; y: number; width: number; height: number; palette: Uint8Array | null; /** the pictures, colour 0 where nothing was drawn */ frames: Uint8Array[] }
 
-/** `1e76:0029`: the difference is XOR-ed onto the picture */
-export function xorDelta(out: Uint8Array, d: Uint8Array): void {
+/** `1e76:0029`: the difference is XOR-ed onto the picture (`copy`: its bytes are written as they are, what it skips stays) */
+export function xorDelta(out: Uint8Array, d: Uint8Array, copyOnly = false): void {
   let at = 0, to = 0;
   const word = () => d[at++]! | (d[at++]! << 8);
-  const fill = (n: number) => { const v = d[at++]!; while (n--) out[to++]! ^= v; };
-  const copy = (n: number) => { while (n--) out[to++]! ^= d[at++]!; };
+  const put = copyOnly ? (v: number) => { out[to++] = v; } : (v: number) => { out[to++]! ^= v; };
+  const fill = (n: number) => { const v = d[at++]!; while (n--) put(v); };
+  const copy = (n: number) => { while (n--) put(d[at++]!); };
   while (at < d.length) {
     const c = d[at++]!;
     if (c === 0) fill(d[at++]!);

@@ -73,6 +73,8 @@ export type LolEvent = { type: 'blocked' } | { type: 'sound'; id: number; volume
   | { type: 'finale'; champion: number; difficulty: number };
 
 export interface LolView {
+  /** the closing program has been started (`LolState.finished`) */
+  finished: boolean;
   level: number; wallSet: string; block: number; x: number; y: number; facing: number;
   /** level 11 while a freeze lasts: the view's colours are the icy ones (`2d1b:0112`) */
   frozen: boolean;
@@ -142,6 +144,9 @@ export interface LolState {
   tim: TimRun;
   /** which of the four champions leads the party; -1 until chosen (any other command takes the first) */
   champion: number;
+  /** script function 105 has run. The program's process is then replaced by the closing program's, so nothing here moves
+   * or sounds any more; only a new or an earlier saved game goes on */
+  finished: boolean;
   /** a healing waits for the member to be chosen; who cast last */
   pick: boolean; caster: number;
   /** the spell picture recorded last, and the tick it was recorded in (not saved) */
@@ -225,6 +230,7 @@ function scriptHost(s: LolState): ScriptHost {
     finale: () => {
       const flags = s.g.f16(0x363b), champion = flags === 0xfff7 ? 1 : flags === 0xfffb ? 3 : flags === 0xffff ? 2 : 0;
       s.events.push({ type: 'finale', champion, difficulty: (s.g.u16(0x7fda) & 0x30) >> 4 });
+      s.finished = true;
     },
   };
 }
@@ -649,7 +655,7 @@ function makeState(world: LolWorld): LolState {
   const { ds, fs } = loadSegments(world.exe);
   const g = new LolRules({ call: host(() => st) }, ds, fs);
   const st: LolState = { world, level: 0, wallSet: '', g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, clock: 0, due: [...MONSTER_TIMERS.first], effectsDue: 0, flyDue: 0, camp: null, missing: {}, told: new Set(), kept: {}, pending: null,
-    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, champion: -1, pick: false, spell: null, caster: 0, tim: emptyTimRun(), compass: newCompass(), compassOps: [], pointer: null, page: -1 };
+    shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, champion: -1, pick: false, spell: null, caster: 0, finished: false, tim: emptyTimRun(), compass: newCompass(), compassOps: [], pointer: null, page: -1 };
   return st;
 }
 
@@ -1240,7 +1246,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       // events of the start (before the first tick) reach the shell with the first tick
       if (s.tick > 0) s.events = [];
       s.tick++;
-      if (s.champion >= 0 && partyLost(s.g)) return s.events;
+      if (s.finished || (s.champion >= 0 && partyLost(s.g))) return s.events;
       const lost = (): LolEvent[] => {
         if (s.champion >= 0 && partyLost(s.g)) s.events.push({ type: 'music', track: LOST_MUSIC });
         return s.events;
@@ -1249,6 +1255,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         // while the party rests, anything the player does gets it up and does nothing else
         const resting = !!s.camp, woken = resting && cmds.length > 0;
         for (const given of resting ? [] : cmds) {
+          if (s.finished) break;
           let c = given;
           if (s.champion < 0) {
             // the choice the program gets from its opening (made there by a picture; here by a line of the remake)
@@ -1363,6 +1370,8 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
           flags: s.g.u16(0x806a), window: s.g.u16(0x7fd6), facing: s.g.u16(L.dir) & 3, now: s.tick * TIM_TICKS, language: 0, needle: needleTable(s.world.exe),
         });
         if (ops.length) s.compassOps = ops;
+        // the closing program was started by a command: nothing else of this tick happens
+        if (s.finished) return s.events;
         const tim = s.held?.tim;
         if (tim && !s.talk.pages.length) {               // the printer holds the script while there is more to read
           s.tim.now += TIM_TICKS;
@@ -1373,7 +1382,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         if (s.camp) { if (resting) campTick(s, woken); return lost(); }
         if (!s.held && !s.talk.pages.length && s.tick - s.doorsAt >= DOOR_TICKS) { s.doorsAt = s.tick; s.g.doorTimer(); }
         // monsters wait while text, a question or a shop is in front, and until a champion is chosen (ours)
-        if (s.champion >= 0 && !s.held && !s.talk.pages.length && !s.g.fs[SCENE] && !(s.g.u16(0x7fd6) & 2)) runTimers(s);
+        if (s.champion >= 0 && !s.finished && !s.held && !s.talk.pages.length && !s.g.fs[SCENE] && !(s.g.u16(0x7fd6) & 2)) runTimers(s);
       } catch (e) {
         s.events.push({ type: 'error', text: e instanceof Error ? e.message : String(e) });
       }
@@ -1401,7 +1410,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         return out;
       });
       return {
-        level: s.level, wallSet: s.wallSet, block, x: block & 31, y: block >> 5, facing: g.u16(L.dir) & 3,
+        finished: s.finished, level: s.level, wallSet: s.wallSet, block, x: block & 31, y: block >> 5, facing: g.u16(L.dir) & 3,
         tiles: tileLayers(g.ds), ops: drawn, compass: g.u16(0x806a) & 0x4000 ? s.compassOps.slice() : [], pad: padButtons(exe), hasCompass: !!(g.u16(0x806a) & 0x4000),
         label: s.tim.label === null ? null : exitLabel(s, s.tim.label),
         spells: s.champion < 0 ? [] : [0, 1, 2, 3].flatMap(i => {
@@ -1424,7 +1433,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 5, pick: s.pick, caster: s.caster, page: s.page, set: s.wallSet, scene: s.g.fs[SCENE], layout: [s.g.fs[0x45], s.g.fs[0x46], s.g.fs[0x47], s.g.fs[0x48]], words: [s.g.u16(0x20d5), s.g.u16(0x2794), s.g.u16(0x2796), s.g.u16(0x20d1)], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), looks: LOOKS.map(([a, n]) => b64(s.g.fs.slice(a, a + n))), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters), ...(k.flying ? [b64(k.flying)] : [])] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, fly: b64(s.g.ds.subarray(FLYING, FLY_END)), flyDue: s.flyDue, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
+        v: 5, ...(s.finished ? { finished: true } : {}), pick: s.pick, caster: s.caster, page: s.page, set: s.wallSet, scene: s.g.fs[SCENE], layout: [s.g.fs[0x45], s.g.fs[0x46], s.g.fs[0x47], s.g.fs[0x48]], words: [s.g.u16(0x20d5), s.g.u16(0x2794), s.g.u16(0x2796), s.g.u16(0x20d1)], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), looks: LOOKS.map(([a, n]) => b64(s.g.fs.slice(a, a + n))), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters), ...(k.flying ? [b64(k.flying)] : [])] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, fly: b64(s.g.ds.subarray(FLYING, FLY_END)), flyDue: s.flyDue, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
@@ -1462,6 +1471,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       // loading the level above ran its set-up scripts again: their text is dropped, the saved box put back
       s.talk = j.talk ?? emptyTalk(); s.held = j.held ?? null; s.tim = j.tim ?? emptyTimRun(); s.shade = j.shade ?? s.shade;
       s.champion = j.champion ?? 0;
+      s.finished = !!(j as { finished?: boolean }).finished;
       s.pick = !!(j as { pick?: boolean }).pick; s.caster = (j as { caster?: number }).caster ?? 0;
       s.g.fs[SCENE] = j.scene ?? 0;
       // the scene's panel layout, the fade word and the cursors of functions 136 and 157
@@ -1477,7 +1487,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       s.events = [];
       return s;
     },
-    over(s) { return s.champion >= 0 && partyLost(s.g); },
+    over(s) { return s.finished || (s.champion >= 0 && partyLost(s.g)); },
     coverage(): CoverageRow[] {
       return [
         { area: 'steps, turns, passability', grade: 'harness' },

@@ -4,7 +4,10 @@ user's files and stay in gitignored build/.
 
   <python with unicorn> capture.py <driver> <jobs.json> <out dir>
 
-jobs.json: [[name, adl file, sound number, seconds, loops], ...]. Writes each distinct stream of writes once, as
+jobs.json: [[name, adl file, sound number, seconds, loops, volume?, then?], ...]. `volume` is the loudness the program
+asks for (255 when left out; null: it plays the program as it stands, as the closing program does with its score).
+`then` is [sound number, tick]: a second sound played at that tick with loudness 0, as the closing program fades its
+score (`155b9`, code). Writes each distinct stream of writes once, as
 <out>/<hash>.bin (tick u32, register u8, value u8), and <out>/index.json ({rate, sounds: {name: {hash, ticks, channel,
 priority, level, loop}}}); a sound number that names no program is left out. With `loops`, a piece that does not end is
 looked at for the period of its writes: `loop` is the tick it goes back to, and the stream is cut after one period.
@@ -47,6 +50,14 @@ class Driver:
             self.reg = value & 0xff
         elif port == 0x389:
             self.writes.append((self.tick, self.reg, value & 0xff))
+
+    def play(self, program, volume):
+        channel, priority, level = (self.call(0, True, bx=9, ax=program, dx=k) & 0xff for k in (0, 1, 3))
+        if volume is not None and channel != 9:
+            self.call(0, True, bx=10, ax=program, dx=3, cx=0x3f - (((0x3f - level) * volume >> 8) & 0xff) & 0xff)
+            self.call(0, True, bx=10, ax=program, dx=1, cx=priority * volume >> 8)
+        self.call(0, True, bx=6, ax=program)
+        return channel, priority, level
 
     def busy(self):
         """any of the ten channel records (their addresses stand at 696h) still has a program to read (+3)"""
@@ -108,7 +119,9 @@ def main():
     out = Path(sys.argv[3])
     out.mkdir(parents=True, exist_ok=True)
     index, failed, files = {}, [], {}
-    for name, path, number, seconds, loops in jobs:
+    for name, path, number, seconds, loops, *more in jobs:
+        volume = more[0] if more else 255
+        then = more[1] if len(more) > 1 else None
         file = files.get(path) or files.setdefault(path, Path(path).read_bytes())
         program = struct.unpack_from('<H', file, 2 * number)[0]
         if program == 0xffff:
@@ -118,12 +131,10 @@ def main():
         try:
             d.call(0, True, bx=3)
             d.call(0, True, bx=4, ax=0, dx=DATA)
-            channel, priority, level = (d.call(0, True, bx=9, ax=program, dx=k) & 0xff for k in (0, 1, 3))
-            if channel != 9:
-                d.call(0, True, bx=10, ax=program, dx=3, cx=0x3f - (((0x3f - level) * 0xff >> 8) & 0xff) & 0xff)
-                d.call(0, True, bx=10, ax=program, dx=1, cx=priority * 0xff >> 8)
-            d.call(0, True, bx=6, ax=program)
+            channel, priority, level = d.play(program, volume)
             for d.tick in range(int(seconds * RATE)):
+                if then and d.tick == then[1]:
+                    d.play(struct.unpack_from('<H', file, 2 * then[0])[0] & 0xff, 0)
                 d.call(3, False)
                 if d.tick > 8 and not d.busy():
                     break

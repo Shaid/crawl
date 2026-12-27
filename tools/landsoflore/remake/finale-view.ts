@@ -1,8 +1,12 @@
 /**
- * Draws the closing program's requests (`../finale.ts`) on eight pages of 320 x 200 palette numbers. The requests are
- * the program's (harness); what each looks like here is the remake's reading and is not compared: the page pairs, the
- * stepped fades and palette bumps, colour 0 of an animation as see-through, the scaling, and the cross fade, which is
- * not done (the new picture appears when the program's wait is over). Sounds and music are not played.
+ * Draws the closing program's requests (`../finale.ts`) on eight pages of 320 x 200 palette numbers, and plays its
+ * sounds through the shell's mixer. The requests are the program's (harness); so are its palette fades, the palette
+ * that moves a step at a time, the cross fade (`../finale-fade.ts`, harness) and the animations' frames
+ * (`../finale-anim.ts`, harness). The rest of what each request looks and sounds like is the remake's reading and is not
+ * compared: the page pairs, the scaling, the sample volume, the straight line of the score's fade, and a tick of 1/60 s.
+ *
+ * With sounds made (`npm run lol:sound`) it runs as the program does with digital sound on: the lines are spoken, in
+ * the time the script gives them, and most subtitles are not printed. Without them it runs with digital sound off.
  *
  * Escape leaves (the remake's own: the program has no way out before its last wait); any other key skips the
  * scrolling text, as in the program, and at the last picture starts the whole thing again, as in the program.
@@ -13,12 +17,19 @@ import { decodeKyraBitmap } from '../kyra-bitmap';
 import { drawText, packedString, parseFont, textWidth, type Font } from '../text';
 import { decodeWsa, type Wsa } from '../wsa';
 import { decodeShp } from './shp';
+import { PageWsa } from '../finale-anim';
+import { blendPage, fade, fadeRate, fadeStep } from '../finale-fade';
+import type { FinaleSoundIndex, LolMixer } from './sound';
 
 export interface FinaleJson {
   data: FinaleData; windows: number[][]; colours: { intro: number[]; credits: number[] };
   files: Record<string, string>; font: string;
 }
 
+/** the made clips and what plays them */
+export interface FinaleSound { index: FinaleSoundIndex; mixer: Pick<LolMixer, 'tune' | 'fadeTune' | 'voice' | 'cue' | 'stopAll' | 'preload'> }
+
+/** a tick of the program's clock. Hypothesis: 1/60 s (the spoken lines then fit the script's waits between them) */
 const W = 320, H = 200, PAGE = W * H, TICK = 1000 / 60;
 const s16 = (n: number) => (n << 16) >> 16;
 /** the table the program hands its drawer for the figures (DS:306c): every colour itself, 255 nothing */
@@ -35,30 +46,40 @@ export class FinalePlayer {
   private readonly env;
   private readonly pages = Array.from({ length: 4 }, () => new Uint8Array(PAGE));
   /** the colours shown, and the ones the program calls the screen's and the work palette; 6 bits a gun */
-  private readonly shown = new Float32Array(768);
+  private readonly shown = new Uint8Array(768);
   private readonly palettes = { screen: new Uint8Array(768), work: new Uint8Array(768), black: new Uint8Array(768), zero: new Uint8Array(768) };
   private monsters = new Uint8Array(0);
   private readonly fonts: { intro: Font; credits: Font };
   private font: 'intro' | 'credits' = 'intro';
   private logic = 0;
-  private readonly anims: Wsa[] = [];
+  private readonly anims: (Wsa & { onPage: PageWsa | null })[] = [];
   private shapeFiles = new Map<string, BlitShape[]>();
   private saved: Uint8Array | null = null;
   /** ticks still to pass before the next request */
   private wait = 0;
   private spare = 0;
-  private fading: { to: Uint8Array; left: number } | null = null;
+  private fading: Generator<number, void, void> | null = null;
+  private table: Uint8Array | null = null;
+  /** the sample file in each of the program's slots, and the piece now playing */
+  private readonly slots = new Map<number, string>();
+  private score = -1;
+  private readonly sound: FinaleSound | undefined;
   private answer = 0;
   private asking = false;
   private pressed: number | null = null;
 
-  constructor(json: FinaleJson, setup: { champion: number; difficulty: number }) {
+  constructor(json: FinaleJson, setup: { champion: number; difficulty: number }, sound?: FinaleSound) {
     this.json = json;
+    this.sound = sound;
+    if (sound) {
+      const i = sound.index;
+      sound.mixer.preload([...Object.values(i.samples), ...Object.values(i.score).map(x => x.clip), ...Object.values(i.effects)]);
+    }
     for (const [n, d] of Object.entries(json.files)) this.files.set(n, bytes(d));
     this.fonts = { intro: parseFont(this.file(json.data.files.font)), credits: parseFont(bytes(json.font)) };
     const texts = () => this.file(json.data.files.texts);
     this.env = {
-      ...setup, digital: false, now: 0, data: json.data,
+      champion: setup.champion, difficulty: setup.difficulty, digital: !!sound && Object.keys(sound.index.samples).length > 0, now: 0, data: json.data,
       exists: (n: string) => this.files.has(n.toUpperCase()),
       script: (n: string) => this.file(n), text: (n: string) => this.file(n),
       string: (n: number) => packedString(texts(), n) ?? new Uint8Array(0),
@@ -81,8 +102,13 @@ export class FinalePlayer {
 
   /** a key: 27 leaves at once */
   key(code: number): void {
-    if (code === 0x1b) this.done = true;
+    if (code === 0x1b) this.leave();
     else this.pressed = code;
+  }
+
+  private leave(): void {
+    this.done = true;
+    this.sound?.mixer.stopAll();
   }
 
   /** runs the program for this much time */
@@ -95,23 +121,28 @@ export class FinalePlayer {
   }
 
   private tick(): void {
-    if (this.fading) {
-      const { to } = this.fading, left = this.fading.left;
-      for (let i = 0; i < 768; i++) this.shown[i] = this.shown[i]! + (to[i]! - this.shown[i]!) / left;
-      if (!--this.fading.left) this.fading = null;
+    if (this.wait) {
+      // a fade's waits are the program's clock running while it stands in the routine
+      if (this.fading) this.env.now++;
+      if (--this.wait) return;
     }
-    if (this.wait) { this.wait--; return; }
+    if (this.fading) {
+      for (let r = this.fading.next(); !r.done; r = this.fading.next()) if ((this.wait = r.value) > 0) return;
+      this.fading = null;
+    }
     // requests take no time of their own: run on until one waits
-    for (let n = 0; n < 100_000 && !this.wait && !this.done; n++) {
+    for (let n = 0; n < 100_000 && !this.wait && !this.fading && !this.done; n++) {
       if (this.asking) {
         if (this.pressed === null) return;
         this.answer = this.pressed; this.pressed = null; this.asking = false;
       }
       const r = this.run.next(this.answer);
-      if (r.done) { this.done = true; return; }
+      if (r.done) { this.leave(); return; }
       this.answer = 0;
       this.apply(r.value);
     }
+    // a fade starts in the tick that asks for it
+    if (this.fading && !this.wait) this.tick();
   }
 
   private page(n: number): Uint8Array { return this.pages[n >> 1]!; }
@@ -124,7 +155,7 @@ export class FinalePlayer {
     }
   }
 
-  private show(colours: Uint8Array): void { this.shown.set(colours); this.fading = null; }
+  private show(colours: Uint8Array): void { this.shown.set(colours); }
 
   private apply(r: Req): void {
     const [op, ...a] = r;
@@ -133,30 +164,42 @@ export class FinalePlayer {
     switch (op) {
       case 'tick': this.wait = 1; break;
       case 'delay': this.wait = n(0); break;
-      case 'fade': this.fading = { to: pal(0), left: Math.max(1, n(1)) }; this.wait = n(1); this.env.now += n(1); break;
+      case 'fade': this.fading = fade(this.shown, pal(0).slice(), n(1)); break;
       case 'palette': this.show(pal(0)); break;
       case 'loadPalette': this.palettes.screen.set(this.file(name(0)).subarray(0, 768)); break;
       case 'blackScreenPalette': this.palettes.screen.fill(0); break;
       case 'lastColourBlack': this.palettes.screen.fill(0, 0x2fc, 0x2ff); break;
       case 'copyPalette': this.palettes.screen.set(this.monsters.subarray(3 * n(0), 3 * (n(0) + n(2))), 3 * n(1)); break;
       case 'load': if (name(0) === this.json.data.files.palette) this.monsters = this.file(name(0)).slice(); break;
-      // the palette that moves a step at a time: the step and the time between are ours (rate 1, one channel step)
       case 'bumpRate': {
-        let most = 0;
-        for (let i = 0; i < 768; i++) most = Math.max(most, Math.abs(this.shown[i]! - this.palettes.screen[i]!));
-        this.answer = 1 | (Math.max(1, Math.trunc((n(1) << 8) / Math.max(1, Math.round(most)))) & 0xffff) << 16;
+        const rate = fadeRate(this.shown, pal(0), n(1));
+        this.answer = rate.step | (rate.time << 16);
         break;
       }
-      case 'bump': {
-        let left = 0;
-        for (let i = 0; i < 768; i++) {
-          const d = this.palettes.screen[i]! - this.shown[i]!;
-          this.shown[i] = this.shown[i]! + Math.max(-n(0), Math.min(n(0), d));
-          if (this.shown[i] !== this.palettes.screen[i]) left = 1;
-        }
-        this.answer = left;
+      case 'bump': this.answer = fadeStep(this.shown, this.palettes.screen, n(0)) ? 1 : 0; break;
+      case 'readTable': {
+        const t = this.files.get(name(0).toUpperCase());
+        this.table = t && t.length >= 0x10000 ? t : null;
         break;
       }
+      // the picture waiting on page 4 is mixed into page 2, which the next request shows
+      case 'blend': if (this.table) blendPage(this.page(4), this.page(2), this.table); break;
+      case 'loadScore': this.score = -1; this.sound?.mixer.tune(null); this.sound?.mixer.cue(null); break;
+      case 'playScore': {
+        const piece = this.sound?.index.score[n(0)];
+        this.score = n(0);
+        this.sound?.mixer.tune(piece?.clip ?? null, piece?.loop ?? null);
+        break;
+      }
+      case 'stopScore': this.score = -1; this.sound?.mixer.tune(null); break;
+      // how long the driver takes; without that number the piece ends at once
+      case 'fadeScore': this.sound?.mixer.fadeTune(this.sound.index.score[this.score]?.fade ?? 0); break;
+      case 'effect': case 'playSound': this.sound?.mixer.cue(this.sound.index.effects[n(0)] ?? null); break;
+      case 'stopEffect': this.sound?.mixer.cue(null); break;
+      case 'loadSample': this.slots.set(n(0), name(1).toUpperCase()); break;
+      case 'freeSample': this.slots.delete(n(0)); break;
+      case 'playSample': this.sound?.mixer.voice(this.sound.index.samples[this.slots.get(n(0)) ?? ''] ?? null, Math.min(1, n(2) / 255)); break;
+      case 'stopSample': case 'stopSpeech': this.sound?.mixer.voice(null); break;
       case 'clearPage': this.page(n(0)).fill(0); break;
       case 'copyPage': this.copy(n(0) * 8, n(1), n(2) * 8, n(3), n(4) * 8, n(5), this.page(n(6)), this.page(n(7))); break;
       case 'copyRect': this.copy(s16(n(0)), s16(n(1)), s16(n(2)), s16(n(3)), n(4), n(5), this.page(n(6)), this.page(n(7))); break;
@@ -184,7 +227,8 @@ export class FinalePlayer {
       }
       case 'openAnim': {
         const w = decodeWsa(this.file(name(0)));
-        this.anims.push(w);
+        // how 2: without a picture of its own, the differences go straight onto the page (the only way this program opens them)
+        this.anims.push({ ...w, onPage: n(2) === 2 ? new PageWsa(this.file(name(0))) : null });
         if (n(1) && w.palette) this.palettes.screen.set(w.palette);
         this.answer = this.anims.length;
         break;
@@ -195,6 +239,7 @@ export class FinalePlayer {
       case 'animY': this.answer = this.anims[n(0) - 1]?.y ?? 0; break;
       case 'animFrame': {
         const w = this.anims[n(0) - 1];
+        if (w?.onPage) { w.onPage.frame(this.page(n(4)), n(1), s16(n(2)), s16(n(3))); break; }
         const frame = w?.frames[n(1) % Math.max(1, w.frames.length)];
         if (!w || !frame) break;
         const to = this.page(n(4)), x0 = s16(n(2)) + w.x, y0 = s16(n(3)) + w.y;
@@ -246,7 +291,7 @@ export class FinalePlayer {
     const screen = this.pages[0]!;
     for (let i = 0; i < PAGE; i++) {
       const c = 3 * screen[i]!;
-      for (let k = 0; k < 3; k++) { const v = this.shown[c + k]!; rgba[4 * i + k] = (v * 4) + (v / 16); }
+      for (let k = 0; k < 3; k++) { const v = this.shown[c + k]! & 63; rgba[4 * i + k] = (v << 2) | (v >> 4); }
       rgba[4 * i + 3] = 255;
     }
   }

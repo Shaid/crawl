@@ -6,13 +6,17 @@
  * needs the Python venv of tools/mm2/rules_oracle), made into sound by our OPL2 model (never compared with a chip).
  * Output is derived from the user's files and stays in gitignored public/assets; the remake is silent without it.
  *
+ * The closing program's sounds (`finale.ts`) are made too, into `sound/finale/`; `-- --finale-only` makes only those
+ * (`--no-finale` leaves them out).
+ *
  * The effects the driver plays are the ones of the `.ADL` file that is loaded, the level's while music is on, so they
  * are made for every file the music list names and for `LORESFX.ADL`; equal ones share a clip.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { Opl2, RATE } from '../../eotb/sound/opl2.ts';
+import { capture, CLIP_RATE, clipAt, renderClip, type Job } from './fm.ts';
+import { renderFinale } from './finale.ts';
 import { wavBytes } from '../../remake/audio.ts';
 import { readPak } from '../pak.ts';
 import { effectPriority, MUSIC_FIRST, musicList, sampleName, vocRaw, vocSamples, wav8 } from './tables.ts';
@@ -22,9 +26,10 @@ import type { LolSoundIndex, LolSpeechIndex } from '../remake/sound.ts';
 const root = resolve(import.meta.dirname, '../../..');
 const data = join(root, 'data/landsoflore/dosvga'), cache = join(root, 'build/cache/landsoflore/sound');
 const out = join(root, 'public/assets/landsoflore/dosvga/engine/sound');
-/** FM clips are stored at half the chip's rate */
-const CLIP_RATE = Math.round(RATE / 2), EFFECT_SECONDS = 8, MUSIC_SECONDS = 360, ENDLESS_SECONDS = 120;
-const args = process.argv.slice(2), voices = !args.includes('--no-voices'), rest = !args.includes('--voices-only');
+const EFFECT_SECONDS = 8, MUSIC_SECONDS = 360, ENDLESS_SECONDS = 120;
+const args = process.argv.slice(2), finaleOnly = args.includes('--finale-only');
+const voices = !args.includes('--no-voices') && !finaleOnly, rest = !args.includes('--voices-only') && !finaleOnly;
+const closing = finaleOnly || (!args.includes('--no-finale') && !args.includes('--voices-only'));
 
 mkdirSync(cache, { recursive: true });
 mkdirSync(out, { recursive: true });
@@ -59,8 +64,6 @@ function speech(): void {
   console.log(`${files} recorded lines (${(bytes / 1e6).toFixed(0)} MB), ${passed} files passed over, ${unsorted} out of order`);
 }
 
-interface Captured { hash: string; ticks: number; channel: number; priority: number; level: number; loop: number | null; cut: boolean }
-
 function effectsAndMusic(): void {
   const exe = new Uint8Array(readFileSync(join(data, 'MAIN.EXE')));
   execFileSync('7z', ['e', '-y', `-o${cache}`, join(data, 'GAME.DAT'), 'DATA/DRIVERS.PAK'], { stdio: 'ignore' });
@@ -80,8 +83,7 @@ function effectsAndMusic(): void {
     index.effects[id] = { priority: effectPriority(exe, id), ...(sample ? { sample } : {}) };
   }
 
-  /** [name, ADL file, sound number, seconds, loops] */
-  const jobs: [string, string, number, number, number][] = [];
+  const jobs: Job[] = [];
   const list = musicList(exe), files = [...new Set(list.map(m => m.file)), 'LORESFX.ADL'].filter(f => existsSync(join(data, f)));
   const key = (f: string) => f.replace(/^LORE|\.ADL$/g, '');
   for (const file of files) for (let id = 0; id < MUSIC_FIRST; id++) jobs.push([`e:${key(file)}:${id}`, join(data, file), id, EFFECT_SECONDS, 0]);
@@ -92,31 +94,13 @@ function effectsAndMusic(): void {
     if (!pieces.has(name)) { pieces.add(name); jobs.push([name, join(data, m.file), m.sound, MUSIC_SECONDS, 1]); }
   });
 
-  writeFileSync(join(cache, 'jobs.json'), JSON.stringify(jobs));
-  execFileSync(join(root, 'tools/mm2/rules_oracle/.venv/bin/python'), [join(import.meta.dirname, 'capture.py'), join(cache, 'ALFX.DRV'), join(cache, 'jobs.json'), cache], { stdio: 'inherit' });
-  const captured = JSON.parse(readFileSync(join(cache, 'index.json'), 'utf8')) as { rate: number; sounds: Record<string, Captured> };
-
-  /** samples of the chip per tick, then halved */
-  const at = (tick: number) => Math.floor(Math.floor(tick * RATE / captured.rate) / 2);
-  const render = (s: Captured, ticks: number): Float32Array => {
-    const w = readFileSync(join(cache, `${s.hash}.bin`)), chip = new Opl2(), clip: number[] = [];
-    let p = 0, pair: number | null = null, made = 0;
-    for (let tick = 0; tick < ticks; tick++) {
-      for (; p < w.length && w.readUInt32LE(p) <= tick; p += 6) chip.write(w[p + 4]!, w[p + 5]!);
-      for (const end = Math.floor((tick + 1) * RATE / captured.rate); made < end; made++) {
-        const v = chip.sample();
-        if (pair === null) pair = v;
-        else { clip.push(pair + v); pair = null; }
-      }
-    }
-    return Float32Array.from(clip);
-  };
-
+  const captured = capture(join(cache, 'ALFX.DRV'), jobs, cache);
+  const at = (tick: number) => clipAt(tick, captured.rate);
   const clips = new Map<string, { clip: Float32Array; loop: number | null } | null>();
   let peak = 0, looped = 0, endless = 0;
   for (const s of Object.values(captured.sounds)) {
     if (clips.has(s.hash)) continue;
-    let clip = render(s, s.cut ? Math.min(s.ticks, ENDLESS_SECONDS * captured.rate) : s.ticks), loudest = 0;
+    let clip = renderClip(cache, s, captured.rate, s.cut ? Math.min(s.ticks, ENDLESS_SECONDS * captured.rate) : s.ticks), loudest = 0;
     for (const v of clip) loudest = Math.max(loudest, Math.abs(v));
     if (loudest < 1e-3) { clips.set(s.hash, null); continue; }         // nothing is heard of it
     let end = clip.length;
@@ -150,4 +134,5 @@ function effectsAndMusic(): void {
 
 if (rest) { rmSync(join(out, 'index.json'), { force: true }); effectsAndMusic(); }
 if (voices) speech();
-else rmSync(join(out, 'speech.json'), { force: true });
+else if (!finaleOnly) rmSync(join(out, 'speech.json'), { force: true });
+if (closing) renderFinale(root);

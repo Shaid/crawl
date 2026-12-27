@@ -879,8 +879,39 @@ argument and jumps to the next instruction, so it always fades; opening an anima
 slot's handle as it was. Its first frame is drawn at opening only with flag 4.
 
 **Routines shared with `MAIN.EXE`** (code; equal by masked machine-code search): the animation open / frame / close,
-palette fade and bump, data loading, shape drawing, text printing and width, string unpacking, page copy. Their vectors
-were **not** run on this program.
+palette fade and bump, data loading, shape drawing, text printing and width, string unpacking, page copy. Run on this
+program on `MAIN.EXE`'s vectors (`rules_oracle/finalefade.py`): the picture difference routine, 300 of 300 equal, and
+the two string expanders, 300 of 300 equal (its letter tables stand elsewhere). The text and shape drawers' vectors were
+not run on it.
+
+**Palettes, cross fade, animations** (`finale-fade.ts`, `finale-anim.ts`; **harness**, same file, made-up input).
+- `e856`: with the largest distance of a gun `m`, the time between steps in 256ths of a tick is `(ticks << 8) / m`,
+  at most 0x7fff; time and step are then raised together while the step is not above `m` and the time is under a tick.
+- `e91e` moves every gun by the step, not past its target; the fade `e79d` waits after each step that moved something,
+  for the whole ticks of the running sum (150 rates, 150 steps, 57 whole fades equal, 3 without verdict; the null
+  controls change the expected side).
+- The cross fade (`8a2a`, custom function 5) makes every pixel `table[new * 256 + old]`, three times, 10 ticks apart,
+  then shows the new picture (20 pages equal). The tables are 64 KiB `.TAB` files beside the program, not in its
+  archives; `lol:extract` takes them.
+- Every animation of the closing script is opened with flag 2: no picture of its own, each difference is XOR-ed
+  straight onto the page, over the still picture there; a first frame of the file's own is written as it is unless the
+  file's flag 2 asks for XOR. Frames are walked one difference at a time, the short way round when the file has a
+  difference back to its first (120 made-up files, 796 frames, equal). Round 36 had drawn them from a blank buffer,
+  which showed the differences as colours.
+
+**Sound** (`sound/finale.ts`, `remake/finale-view.ts`).
+- The driver table holds `ALFX.DRV` with the extension `ADL` at 72 a second, as `MAIN.EXE`'s does, and the file is the
+  same (**code**; bytes compared). The script loads one score file and plays pieces by number from it; over the four
+  champions it asks for sample files and pieces, no FM effect (**harness**: the port's requests with digital sound on).
+- Fading the score (`155b9`) plays the file's program 1 with loudness 0; the driver then stays busy 2.3 s (**code**;
+  the length from the driver run offline). A score is played as it stands, without the loudness adjustment (**code**,
+  `155fb`).
+- One sample voice: a new sample ends the one playing (`157cd`, **code**). **The program does not wait for a line**:
+  the routines that tell whether a sample plays are called only from the streaming refill and the play routines (a
+  census of far and near calls), and the waits are the script's own. With digital sound on, subtitles without the
+  0x8000 mark are not printed and custom function 13 does not wait (**harness**, round 36).
+- A tick of the program's clock is taken as 1/60 s (**hyp**: each of the recorded lines in a row is shorter than the
+  script's wait after it at that rate, by little).
 
 **Comparison** (`rules_oracle/finale.py`, `__tests__/finale.test.ts`). The program's own code from `4a9f` under Unicorn
 with every library call recorded as a request. 60 made-up cases (names, tables, script, text invented): 60 equal as
@@ -888,15 +919,20 @@ request lists, 252,864 requests (a case that runs past 6,000 requests is compare
 harness's heap ran out). On the user's files: 4 champion / difficulty / sound settings, about 290,000 requests each,
 equal by digest. Controls: a wrong champion differs in 51 of 60, the subtitle switch in 52, an extra clock step in 60,
 and a changed expected argument fails at that request. Not compared: what the stubbed calls do (pixels, palettes,
-sound), real clock rate, the answers (widths, sizes, palette-step rate) which the harness chooses.
+sound), real clock rate, the answers (widths, sizes, palette-step rate) which the harness chooses. The whole
+comparison of round 37's ports with their routines is the section above.
 
-**In the remake** (code and our own reading). `lol:extract` copies the program's files, window table and text colours
-to the gitignored `finale.json`. The shell plays the requests over the whole picture; Esc leaves at any time (the
-remake's own), other keys and clicks act as the program's keys, and the game is shown again afterwards (the program
-would have ended; there is no title screen to return to, and the engine's game goes on behind). Ours: page pairs, fade
-and palette-bump steps, colour 0 of an animation as see-through, scaling; the cross fade is not done; **no sound, music
-or speech**, so it runs as with digital sound off (subtitles printed). Looked at from node frames; in the browser only
-the first scene and leaving, from a view built by hand, not by finishing a game. Not compared with the running program.
+**In the remake.** `lol:extract` copies the program's files, blend tables, window table and text colours to the
+gitignored `finale.json`; `lol:sound` makes its clips into `sound/finale/`. With the clips the player runs as with
+digital sound on, without them as with it off. The shell plays the requests over the whole picture; Esc leaves at any
+time (the remake's own), other keys and clicks act as the program's keys. Afterwards the game does not go on: function
+105 sets `finished`, the engine does nothing more, `over` holds (no autosave of it), and an end screen of ours stands
+until New game or a load. A save made earlier loads and plays; one made after the end stays ended.
+(`__tests__/engine-finale.test.ts` goes this way through the shell's session, view host and the title's view, with
+keys; its page and network are stand-ins.) Ours: page pairs, scaling, sample volume, the score at 0.6 of its peak,
+the straight line of the score's fade. Looked at from node frames and nothing was listened to. In a headless browser
+the player module ran for some seconds with real audio and no errors; a game was not finished there. Not compared with
+the running program.
 
 ## 5. Clocks
 

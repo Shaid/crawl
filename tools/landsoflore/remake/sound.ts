@@ -26,8 +26,15 @@ export type LolSoundEvent =
   | { type: 'speech'; level: number; id: number; ch: number }
   | { type: 'hush' };
 
+/** the closing program's clips (`sound/finale.ts`): its score by number, effects, and its sample files by name */
+export interface FinaleSoundIndex {
+  score: Record<number, { clip: string; loop?: number; /** seconds the driver takes to fade it */ fade?: number }>;
+  effects: Record<number, string>;
+  samples: Record<string, string>;
+}
+
 export interface Clip { pcm: Float32Array; rate: number }
-interface Playing { clip: Clip; at: number; gain: number; priority: number; loop: number | null }
+interface Playing { clip: Clip; at: number; gain: number; priority: number; loop: number | null; /** gain lost each second */ falling?: number }
 
 const s8 = (v: number) => (v << 24) >> 24;
 /** the sample volume of the options, at which a sample asked for at full loudness plays unattenuated */
@@ -133,6 +140,48 @@ export class LolMixer {
     });
   }
 
+  // the closing program's requests: it has one piece, one sample voice and the driver's effects, and none of the game's
+  // lists or priorities are asked (its own clips, `FinaleSoundIndex`)
+
+  /** fetch before it is needed, so that a sound starts when it is asked for */
+  preload(files: Iterable<string>): void { for (const f of files) void this.clip(f); }
+
+  private start(file: string, gain: number, loop: number | null, hold: (p: Playing | null) => void, still: (p: Playing) => boolean): void {
+    const playing: Playing = { clip: { pcm: new Float32Array(0), rate: 1 }, at: 0, gain, priority: 0xff, loop };
+    hold(playing);
+    void this.clip(file).then(clip => { if (!clip) { if (still(playing)) hold(null); return; } playing.clip = clip; this.note(file); });
+  }
+
+  /** silences everything */
+  stopAll(): void {
+    this.hush();
+    this.piece = null; this.wanted = '';
+    this.samples.fill(null); this.channels.fill(null);
+  }
+
+  tune(file: string | null, loop: number | null = null): void {
+    this.piece = null; this.wanted = file ?? '';
+    // the FM clips are scaled to their own peak: held below it so that the voice over them is not cut off (ours)
+    if (file) this.start(file, 0.6, loop, p => { this.piece = p; }, p => this.piece === p);
+  }
+
+  /** the piece falls silent over this many seconds (a straight line: ours; the program's driver has its own shape) */
+  fadeTune(seconds: number): void {
+    if (this.piece) this.piece.falling = this.piece.gain / Math.max(0.01, seconds);
+  }
+
+  /** the one sample voice: a new sample ends the one playing; null stops it */
+  voice(file: string | null, gain = 1): void {
+    this.samples.fill(null);
+    if (file) this.start(file, gain, null, p => { this.samples[0] = p; }, p => this.samples[0] === p);
+  }
+
+  /** an effect of the closing program's score file; null stops it */
+  cue(file: string | null, gain = 1): void {
+    this.channels.fill(null);
+    if (file) this.start(file, gain, null, p => { this.channels[0] = p; }, p => this.channels[0] === p);
+  }
+
   hush(): void { this.spoken++; this.lines = []; this.line = null; this.lineStarting = false; }
 
   /** is a line being said or waiting */
@@ -145,6 +194,7 @@ export class LolMixer {
       const { pcm } = v.clip, step = v.clip.rate / rate;
       if (!pcm.length) return true;                      // still loading
       for (let i = 0; i < left.length; i++, v.at += step) {
+        if (v.falling !== undefined && (v.gain -= v.falling / rate) <= 0) return false;
         if (v.at >= pcm.length - 1) {
           if (v.loop === null) return false;
           const back = Math.min(pcm.length - 2, v.loop * v.clip.rate);
