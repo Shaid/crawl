@@ -229,10 +229,13 @@ export interface BlockHost {
   maze(id: number): Uint8Array;
   /** party quest flag `id` */
   flag(id: number): boolean;
+  /** the loaded blocks are written back before others are read (`R+0x7EDC`, the loader's first call) */
+  keep?(): void;
 }
 
 /** `OV4+0x9618`: load map `id` as block 0 with its north / east / north-east neighbours */
 export function loadBlocks(m: Mem, id: number, h: BlockHost): void {
+  h.keep?.();
   m.w8(g(0x6fdd), 0xff);
   for (let i = 0; i < 4; i++) m.w8(g(W.blockIds + i), 0);
   m.w8(g(-0x33a2), 0);

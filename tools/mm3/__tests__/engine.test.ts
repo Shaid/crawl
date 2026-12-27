@@ -233,15 +233,16 @@ describe.skipIf(!present)('mm3 engine: squares run their scripts', () => {
     console.log('mm3 loader: maps', maps, 'monsters', monsters, 'objects', objects);
     expect(monsters).toBeGreaterThan(100);
     expect(objects).toBeGreaterThan(100);
-    // change one monster's hit points, leave, come back
+    // change one monster's hit points, leave, come back: the program writes places only, so it is whole again
     const first = st.world.bins.keys().next().value!;
     enterMap(st, first, at);
+    const whole = st.m.r16(g(0x1492));
     st.m.w16(g(0x1492), 1);
     const places = () => Array.from({ length: st.m.r8(g(0x3344)) }, (_, i) => st.m.r16(g(-0x1042) + 12 * i)).join();
     const before = places();
     enterMap(st, at, first);
     enterMap(st, first, at);
-    expect(st.m.r16(g(0x1492))).toBe(1);
+    expect(st.m.r16(g(0x1492))).toBe(whole);
     expect(places()).toBe(before);
   });
 

@@ -320,8 +320,7 @@ object and monster slots; `8AEE` also counts the monsters on the party's square 
 (root `+0x11A44`) reads before going on (code; not ported).
 
 In the remake, monsters do not move (`R+0x98CA` is not ported), a monster on the party's square is only named once, and
-what a map held is kept by the engine when the party leaves and put back on return. The program's own map state save
-(before the loader, `A4-0x3398`) is not ported, so this is our rule, as is emptying that store at the program's map reset.
+what a map held was kept by a rule of the remake (the program's own save of it has since been ported, section 42).
 
 ## 24. The sprite painter `R+0x2398` (2026-12-26)
 
@@ -796,7 +795,10 @@ made up. Each of the nine units has at least one null control that differs.
   + minutes of the time played, and the program returns to the ending film (`OV2+0x2BA`, section 41) and then the
   title picture and menu.
 
-**In the remake, ours:** the time played is not kept (the score's time part is only what a saved game holds), the
+The time played is `A4-0x1300` plus the seconds since the session's start (`R+0x6900`); the save (`R+0x7B0E`) stores
+the sum and starts the session again (read). The remake counts it the same way by the wall clock (2026-12-27).
+
+**In the remake, ours:** the
 game goes on where the party stands instead of at the title menu (the film has since been ported, section 41), the arena's
 question and words, the windows of the two spells, the letters for the twenty boxes, and the reload of a second wave's pictures
 when a map is entered again. Spell-driven map changes (returning to the entrance, travel to another map, the rest of
@@ -840,13 +842,34 @@ console of six keys compared with numbers in the code), and prints five pages fr
 |---|---|---|
 | the order of every request (pictures, redraws, fades, texts, sounds, samples, waits, keys, random numbers) | harness | `rules_oracle/rules23.py`, `finale.ts`: 60 made-up cases, 30,746 requests (16 give up at the console), and 24 cases on the user's numbers by digest, 41,245 requests; no case without verdict; null controls (two constants, the step, the score, the last request) |
 | the two painters on the film's pictures: `R+0x1F64` (redraw over a kept rectangle), `R+0x2398` | harness | `rules_oracle/rules24.py`: 170 made-up sheets and all 366 frame paints of the user's pictures, by pixels |
-| the window printer's new line: 9 pixels down, 7 while the word `A4-0x35A2` is set (the film sets it for its pages); no new line once the window is full (`R+0x11CC`) | code | read |
-| fades (16 steps), the printer's wrapping, sample playback, how long a redraw takes | code / hyp | the remake's own; not compared |
+| the window printer `R+0x3BC`: line breaks, a space counted as 4, runs' places, new line (10: a row and a pixel, two rows less while `A4-0x35A2` is set, none once the window is full), home (13 in a window of style -4), left and centred | harness | `rules_oracle/rules26.py`, `printer.ts`: 536 made-up runs of 600 (64 did not return in the instruction budget: no verdict), no difference; null controls (window width, the flag). Right-aligned, tab, line position, sprites and justification not compared |
+| fades (16 steps), sample playback, how long a redraw takes | code / hyp | the remake's own; not compared |
 
-One page of the user's text is a line longer than the window by this rule, so its last two lines share a row in the
-remake; whether the running game shows the same is not checked.
+All five pages fit their window (looked at). An earlier overrun was the remake's own: it read code 13 as a new line.
 
 In the remake (`remake/film.ts`, `view-factory.ts`): `Mm3State.film` holds the score until the film has been seen (also
 over a save); other commands wait. The files come from `film.json` (`npm run mm3:extract`, names read from the user's
 executable). Ours: the console's six buttons for the mouse, Escape to leave the film, the mute switches stay as the
 player set them (the program turns both on), and play goes on afterwards because the title picture and menu are not in.
+
+## 42. What is kept of a map (2026-12-27)
+
+Before it loads another map, and at its save, the program writes into its working directory (`OV4+0x14992`, only with a
+map loaded and `A4-0x3398`, which starts as 1): the square events as they stand (`maze<map>.evt`), the loaded maze
+blocks (`R+0x7EDC`, `maze<id>.dat`; the block loader `OV4+0x9618` calls it first too) and the placement file with the
+monsters' and objects' places written over it (`maze<map>.bin`). Monsters' hit points are not written. The restock
+routine `R+0xC1E6` touches no map file.
+
+| What | Grade | Evidence |
+|---|---|---|
+| which files, which bytes (`keep.ts`) | harness | `rules_oracle/rules25.py`: 80 made-up states, 254 writes, none without a write in 10; null controls (a monster's place, a block byte) |
+| when it is written | code | the two callers of `+0x14992`, the three of `R+0x7EDC` |
+
+What it changes for the player, against the remake before: an event a script has used up stays used when the party
+comes back; a square changed in a maze block stays changed; a slain monster stays slain and others and objects stay
+where they were left (as before); a wounded monster is whole again (before, it stayed wounded); and nothing returns at
+the restock (before, the remake brought every map back then).
+
+Ours: monsters that a fight added beyond the placement file's own are not written (the program would write their places
+over the file's end mark; not run). Saves from before hold only the monsters' and objects' arrays, which are still put
+back once.

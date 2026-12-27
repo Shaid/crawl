@@ -11,7 +11,8 @@ import { filmData, finale, type FilmClock, type FilmData, type Rect, type Reques
 import { paintCell, prepare } from '../paint.ts';
 import { codeHunks } from '../sound/tables.ts';
 import { dataStrings } from './data-hunk.ts';
-import { drawText, textWidth, wrapText, type Font } from './font.ts';
+import { drawText, textWidth, type Font } from './font.ts';
+import { printWindow, type PrintFont, type PrintWindow } from '../printer.ts';
 
 export interface FilmSound {
   song(name: string): void;
@@ -158,38 +159,20 @@ export class FilmPlayer {
   private flip() { this.cur ^= 1; }
   private copy() { this.pages[this.cur]!.set(this.shown); }
 
-  /** the program's printer, for the codes the film's strings hold: fonts, centring, colour, place, new line */
+  /** the program's printer (`printer.ts`); the captions' places (9, 11) are set here, outside its comparison */
   private print(text: string, tight: boolean) {
-    const page = this.pages[this.cur]!, win = this.window;
-    const left = win?.x ?? 0, right = left + (win?.w ?? 320);
-    let font = this.host.large, pen = win?.pen ?? 25, centre = false, margin = win ? left + 8 : 0, top = win ? win.y + 8 : 0;
-    let line = '';
-    // the program's new line `R+0x11CC` (read): a row and a pixel down, two rows less while the film's flag is set,
-    // and not at all once the window is full, so that what is left over is written on the last line
-    const down = () => {
-      if (win && win.y + win.h - 9 <= top + font.baseline + font.ysize) return;
-      top += font.ysize + (tight ? -1 : 1);
+    const page = this.pages[this.cur]!, fonts = { 1: this.host.large, 2: this.host.small };
+    const face = (f: Font): PrintFont => ({ height: f.ysize, baseline: f.baseline, width: s => textWidth(f, s) });
+    const draw = (win: PrintWindow, part: string) => {
+      for (const [x, y, which, pen, run] of printWindow(part, win, { 1: face(fonts[1]), 2: face(fonts[2]) }, 1, tight)) drawText(page, fonts[which], x, y - fonts[which].baseline, run, pen);
     };
-    const flush = () => {
-      if (!line) return;
-      const width = centre ? 2 * Math.min(margin - left, right - margin) - 5 : right - margin - 5;
-      wrapText(font, line, width).forEach((part, i) => {
-        if (i) down();
-        drawText(page, font, centre ? margin - (textWidth(font, part) >> 1) : margin, top, part, pen);
-      });
-      line = '';
-    };
-    for (let i = 0; i < text.length; i++) {
-      const c = text.charCodeAt(i), number = (n: number) => { const v = Number(text.slice(i + 1, i + 1 + n)); i += n; return v || 0; };
-      if (c === 1 || c === 2) { flush(); font = c === 1 ? this.host.large : this.host.small; }
-      else if (c === 3) { flush(); centre = text[++i] === 'c'; if (centre) margin = left + ((right - left) >> 1); }
-      else if (c === 9) { flush(); margin = left + number(3); }
-      else if (c === 11) { flush(); top = (win?.y ?? 0) + number(3); }
-      else if (c === 12) { flush(); if (text[i + 1] === 'd') { pen = win?.pen ?? 25; i++; } else pen = number(2); }
-      else if (c === 13 || c === 10) { flush(); down(); }
-      else if (c >= 32) line += text[i];
-    }
-    flush();
+    const win = this.window ?? { x: 0, y: 0, w: 320, h: 200, pen: 25 };
+    // a caption is one line: font, centring, colour, then tab and line, which place it
+    // eslint-disable-next-line no-control-regex -- the program's own control codes
+    const at = /^([\x01\x02])\x03c\x0c(\d\d)\t(\d{3})\x0b(\d{3}) ?([^]*)$/.exec(text);
+    if (!at) { draw(win, text); return; }
+    const [, which, pen, tab, row, words] = at, f = fonts[which!.charCodeAt(0) as 1 | 2];
+    drawText(page, f, Number(tab) - (textWidth(f, words!) >> 1), Number(row), words!, Number(pen));
   }
   private words(id: string): string {
     const format = this.cstring(0x140);

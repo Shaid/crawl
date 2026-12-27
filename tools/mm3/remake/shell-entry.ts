@@ -14,7 +14,7 @@ export const mm3Entry: EngineEntry = {
   dataDirs: ['mm3/amiga'],
   assetBase: '/assets/mm3/amiga/engine',
   engine: makeMm3Engine(null),
-  bind: async assets => makeMm3Engine(await assets.json<WorldJson>('world.json') ?? null),
+  bind: async assets => makeMm3Engine(await assets.json<WorldJson>('world.json') ?? null, () => Math.floor(Date.now() / 1000)),
   hints: {
     keymap: MM3_KEYMAP,
     help: 'Mouse: click the view to walk and turn, a portrait for that member, the nine buttons for their commands; questions of ours show key buttons (a typed answer needs the keyboard). Keys: W/S step, A/D sidestep, Q/E or the left and right arrows turn, Space waits a moment. Walking into a locked door lets one member try the lock: 1-8 choose, Esc leaves it. Squares run their scripts: answer with Y or N, a number key, or type and press Enter. Out of a fight: C cast, R rest, I information, F1-F8 or 1-8 a member\'s page (E changes places; I items: 1-9 pick, E wear, R off, U use, D drop, F1-F8 give). In a fight: U use an item, A attack, F quick action, B block, R run, C cast, O choose the quick action, Q quick reference, 1-3 choose the target, arrows turn. Town doors open the smithy (B buy, I sell / repair / identify; 1-9 pick, W A M shelves), the guild (at night; members buy spells), training, temple, bank, inn and tavern: the letters each screen names, F1-F8 or 1-8 who, Esc leaves. Comma turns the music off and on, full stop the effects. On a member page the letters A-V open its boxes. Signing in at an inn opens the roster, where characters are made. The ending film plays when the game is won: its console takes six keys, Escape leaves it. Not in yet: the title screen. Needs npm run mm3:extract.',

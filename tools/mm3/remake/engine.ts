@@ -32,6 +32,7 @@ import { detectList, endingScore, hallWave, identify, payHirelings, saveParty, s
 import { InnMem, ROSTER_AT, ROSTER_BYTES, runInn, type InnView, type InnWords } from './inn.ts';
 import { partyToRoster } from '../roster.ts';
 import { loadSquareData } from '../events.ts';
+import { keepBlocks, keepMap, type MapFiles } from '../keep.ts';
 import { flagSet, loadMap } from '../rules4.ts';
 import { runSquare, type AskKind, type SquareIo } from './squares.ts';
 
@@ -52,8 +53,8 @@ export interface Mm3State {
   roster: Uint8Array;
   /** the roster screen or creation page a question is asked on */
   inn: (InnView & { shown: Shown }) | null;
-  /** what a map left behind held, put back on return (ours: the program's own map state save is not ported) */
-  kept: Record<number, string>;
+  /** the files of the working directory that play has changed (`keep.ts`) */
+  kept: Record<string, string>;
   /** what a fight has already said is not in the remake: each once a game */
   told: string[];
   sub: Sub | null;
@@ -124,11 +125,13 @@ function makeWorld(files: FileSet, j: WorldJson): Mm3World {
 }
 
 const image = (world: Mm3World) => { const m = new ImageMem(); m.bytes.set(world.data); return m; };
-const blockHost = (st: { world: Mm3World; m: ImageMem }): BlockHost => ({
-  maze: id => st.world.mazes.get(id) ?? new Uint8Array(0x340),
+const blockHost = (st: { world: Mm3World; m: ImageMem; kept?: Mm3State['kept'] }): BlockHost => ({
+  maze: id => (st.kept ? fileOf(st as Mm3State, `d${id}`, st.world.mazes.get(id)) : st.world.mazes.get(id)) ?? new Uint8Array(0x340),
+  // nothing is written before a map has been loaded (a new game)
+  keep: () => { if (st.kept && st.m.r32(g(0xcb6))) keepBlocks(st.m, mapFiles(st as Mm3State, st.m.r8(g(0xdb8)))); },
   flag: id => flagSet(st.m, g(-0x12fc), id),
 });
-const loadSquares = (st: Mm3State, map: number) => loadSquareData(st.m, st.world.events.get(map) ?? new Uint8Array(0), st.world.texts.get(map) ?? new Uint8Array(0));
+const loadSquares = (st: Mm3State, map: number) => loadSquareData(st.m, fileOf(st, `e${map}`, st.world.events.get(map)) ?? new Uint8Array(0), st.world.texts.get(map) ?? new Uint8Array(0));
 
 /** the data segment with the three files the loader reads laid beside it */
 const STAGE = 0x40000000;
@@ -149,21 +152,51 @@ function staged(m: ImageMem, files: Uint8Array[]): { mem: Mem; loads: [number, n
   return { mem, loads: files.map((f, i) => [STAGE + at[i]!, f.length]) };
 }
 
-/** A4 ranges a map keeps while the party is elsewhere: the monsters' arrays, then the objects with their count */
+/**
+ * The working directory's files as play has changed them (`keep.ts`, the program's `mm3.cur`): `e<map>` the square
+ * events, `d<id>` a maze block, `b<map>` the placement file. A plain number is what a save from before this held.
+ */
+const fileOf = (st: Mm3State, key: string, shipped: Uint8Array | undefined) => (st.kept[key] !== undefined ? unb64(st.kept[key]!) : shipped);
+const putFile = (st: Mm3State, key: string, bytes: Uint8Array) => { st.kept = { ...st.kept, [key]: b64(bytes) }; };
+const mapFiles = (st: Mm3State, map: number): MapFiles => ({
+  events: (_, bytes) => putFile(st, `e${map}`, bytes),
+  block: (id, bytes) => { if (id) putFile(st, `d${id}`, bytes); },
+  placement: () => fileOf(st, `b${map}`, st.world.bins.get(map)) ?? new Uint8Array(0),
+  setPlacement: (_, bytes) => { if (bytes.length) putFile(st, `b${map}`, bytes); },
+});
+
+/** what the program writes of the map it leaves */
+function keepSquares(st: Mm3State, map: number) {
+  const { m } = st, count = m.r8(g(0x1f72)), file = st.world.bins.get(map) ?? new Uint8Array(0);
+  // ours: monsters that a fight added beyond the file's own are not written (the program would write them over the
+  // file's end mark and what follows it)
+  let records = 0;
+  while (3 * records < file.length && file[3 * records] !== 0xff) records++;
+  m.w8(g(0x1f72), Math.min(count, records));
+  keepMap(m, mapFiles(st, map), map);
+  m.w8(g(0x1f72), count);
+}
+
+/** a save from before the files held what a map left: the monsters' and objects' arrays, put over what was loaded */
 const MONSTERS = [0xf42, 0xdee, 0x11ea, 0x1096, 0x188e, 0x133e, 0x1492, 0x173a];
-const keptRanges = (m: ImageMem): [number, number][] => [
-  ...MONSTERS.map((d): [number, number] => [d, 2 * m.r8(g(0x1f72))]),
-  [-0x1042, 12 * m.r8(g(0x3344)) + 12],
-];
+function olderKept(st: Mm3State, map: number) {
+  const { m } = st, old = st.kept[map];
+  if (old === undefined) return;
+  const b = unb64(old);
+  m.w8(g(0x1f72), b[0]!);
+  m.w8(g(0x3344), b[1]!);
+  let at = 2;
+  for (const [d, n] of [...MONSTERS.map(d => [d, 2 * b[0]!] as const), [-0x1042, 12 * b[1]! + 12] as const]) { m.put(d, b.subarray(at, at + n)); at += n; }
+  const rest = { ...st.kept };
+  delete rest[map];
+  st.kept = rest;
+}
 
 /** the program's map change: keep what the old map held, then its loader places the new map's monsters and objects */
 export function enterMap(st: Mm3State, map: number, from: number | null) {
   const { m, world } = st;
-  if (from !== null) {
-    const parts = [new Uint8Array([m.r8(g(0x1f72)), m.r8(g(0x3344))]), ...keptRanges(m).map(([d, n]) => m.bytes.subarray(g(d) - g(-0x7ffe), g(d) - g(-0x7ffe) + n))];
-    st.kept = { ...st.kept, [from]: b64(Uint8Array.from(parts.flatMap(p => [...p]))) };
-  }
-  const files = [world.bins.get(map), world.events.get(map), world.texts.get(map)].map(f => f ?? new Uint8Array(0));
+  if (from !== null) keepSquares(st, from);
+  const files = [fileOf(st, `b${map}`, world.bins.get(map)), fileOf(st, `e${map}`, world.events.get(map)), world.texts.get(map)].map(f => f ?? new Uint8Array(0));
   // a map with no placement file has nobody and nothing on it
   if (!files[0]!.length) files[0] = new Uint8Array(7).fill(0xff);
   const { mem, loads } = staged(m, files);
@@ -183,21 +216,7 @@ export function enterMap(st: Mm3State, map: number, from: number | null) {
   for (let i = 0; i < 5; i++) m.w32(g(0xc4a) + 4 * i, sheetMark(0xc4a + 4 * i));
   for (let i = 0; i < 3; i++) m.w32(g(0xc5e) + 4 * i, sheetMark(0xc5e + 4 * i));
   m.w32(g(0xcaa), sheetMark(0xcaa));
-  const kept = st.kept[map];
-  if (kept) {
-    const b = unb64(kept);
-    m.w8(g(0x1f72), b[0]!);
-    m.w8(g(0x3344), b[1]!);
-    let at = 2;
-    for (const [d, n] of keptRanges(m)) { m.put(d, b.subarray(at, at + n)); at += n; }
-    // ours: a hall whose next wave has come keeps that wave's pictures
-    if (m.r8(g(0x241)) === 0x16) {
-      for (let i = 1; i < Math.min(56, m.r8(g(0x1f72))); i++) {
-        const group = m.r16(g(0x11ea) + 2 * i), type = m.r16(g(0x173a) + 2 * i);
-        if (group < 3 && (type === m.r8(g(-0x3dce) + group) || type === m.r8(g(-0x3dcb) + group))) st.pictures[5 + group] = world.monsterPictures[String(type)] ?? '';
-      }
-    }
-  }
+  olderKept(st, map);
   loadSquares(st, map);
 }
 
@@ -594,8 +613,7 @@ function finish(st: Mm3State, turn: Turn) {
   saveAtSignIn(st);
   m.w8(g(-0x1664), 1);
   m.w8(g(-0x1663), 1);
-  // the program adds the time played to the score; the remake does not keep it
-  const score = endingScore(m, m.r32(g(-0x1300)));
+  const score = endingScore(m, secondsPlayed(st));
   m.w32(g(-0x35a6), score);
   // the program shows the film and then its title screen, which the remake lacks: play goes on here (ours)
   st.film = score;
@@ -612,6 +630,19 @@ export function putOnMap(st: Mm3State, map: number): void {
   m.w8(g(W.outdoors), isOutdoor(map) ? 1 : 0);
   enterMap(st, map, from);
 }
+
+/**
+ * The time played, as the program keeps it (read): the seconds in `A4-0x1300` plus those of the running session
+ * (`R+0x6900`); its save adds them up and starts the session again (`R+0x7B0E`). Wall clock, so the state holds only
+ * what has been saved; the session's start is not state. Without a clock (tests) no time passes.
+ */
+const sessions = new WeakMap<Mm3State, { now: () => number; since: number }>();
+const startSession = (st: Mm3State, now: () => number) => { sessions.set(st, { now, since: now() }); };
+export function secondsPlayed(st: Mm3State): number {
+  const s = sessions.get(st);
+  return (st.m.r32(g(PLAYED)) + (s ? Math.max(0, s.now() - s.since) : 0)) >>> 0;
+}
+const PLAYED = -0x1300;
 
 export function newGame(world: Mm3World, seed: number): Mm3State {
   const m = image(world);
@@ -740,7 +771,7 @@ function clockCalls(st: Mm3State, turn: Turn, calls: ReturnType<typeof timePasse
       }
     }
     else if (what === 'bfb2') m.w8(g(0x715e), m.r16(g(-0x131a)) >= 0x12c && m.r16(g(-0x131a)) < 0x4ec ? 0 : 1);
-    else if (what === 'mapreset') { st.kept = {}; restock(m); }        // `R+0xC1E6`: the shops' shelves
+    else if (what === 'mapreset') restock(m);        // `R+0xC1E6`: the shops' shelves; no map file is touched
     else if (what === 'flag') { const at = (args[0] as number) + ((args[1] as number) >> 3); m.w8(at, m.r8(at) & ~(0x80 >> ((args[1] as number) & 7))); }
   }
 }
@@ -882,7 +913,7 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'outdoor view: ground, scenery, objects and monsters as a draw list, painted', grade: 'harness', note: 'spell effects other than missiles are not drawn' },
   { area: 'fights out of doors', grade: 'harness', note: 'the fight engine compared on outdoor maps too' },
   { area: 'map loader: monsters and objects placed, the object a chest lock names', grade: 'harness' },
-  { area: 'monsters and objects kept when a map is left', grade: 'code', note: 'ours; the program\'s map state save is not ported' },
+  { area: 'what is kept of a map that is left', grade: 'harness', note: 'events, maze blocks, monsters\' and objects\' places; when it happens is read' },
   { area: 'objects in the view, their places and animation', grade: 'harness', note: 'the rate the frames change at is ours' },
   { area: 'monsters seen and drawn in the indoor view', grade: 'harness' },
   { area: 'missiles of shots and spells in both views', grade: 'harness', note: 'draw lists on made-up state and pixels on the user\'s maps' },
@@ -891,7 +922,7 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'square events: scripts, their field tests, gifts and takes', grade: 'harness', note: 'runner and field routines; how the engine answers their calls is code grade' },
   { area: 'town services: smithy (buy, sell, repair, identify), guild, training, temple, bank, inn, tavern, jester, shop restocking', grade: 'harness', note: 'whole screens with keys; the pages are ours, and after signing in the party walks out again' },
   { area: 'the arena', grade: 'harness', note: 'the routine whole; its question and words are ours' },
-  { area: 'the ending: the item test and the score', grade: 'harness', note: 'the party saved, marked and scored; the time played is not in the score' },
+  { area: 'the ending: the item test and the score', grade: 'harness', note: 'the party saved, marked and scored, the time played in it (wall clock; its keeping is read, not run)' },
   { area: 'the ending film', grade: 'harness', note: 'the list of requests and the two painters; the printer, fades, waits and sound on screen are read, not compared; the title screen after it is not in' },
   { area: 'a speaker\'s yes / no question', grade: 'code' },
   { area: 'fight: attack, block, run, target, turn, round order, the monsters\' turns', grade: 'harness', note: 'whole made-up fights; screen and sound are our own' },
@@ -916,7 +947,7 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'copy protection', grade: 'open', note: 'not run' },
 ];
 
-export function makeMm3Engine(json: WorldJson | null): Engine<Mm3World, Mm3State, Mm3Cmd, Mm3Event, Mm3View> {
+export function makeMm3Engine(json: WorldJson | null, clock: () => number = () => 0): Engine<Mm3World, Mm3State, Mm3Cmd, Mm3Event, Mm3View> {
   return {
     id: 'mm3',
     timing: { tickMs: 100, mode: 'turn' },
@@ -928,7 +959,7 @@ export function makeMm3Engine(json: WorldJson | null): Engine<Mm3World, Mm3State
       if (!json) throw new Error('MM3 assets are missing: run `npm run mm3:extract`');
       return makeWorld(files, json);
     },
-    newGame: (world, seed) => newGame(world, seed),
+    newGame: (world, seed) => { const st = newGame(world, seed); startSession(st, clock); return st; },
     step(st, cmds) {
       const out: Mm3Event[] = [];
       for (const cmd of cmds) {
@@ -968,7 +999,11 @@ export function makeMm3Engine(json: WorldJson | null): Engine<Mm3World, Mm3State
     save(st) {
       // only what differs from the program's data segment as loaded
       const runs: [number, string][] = [];
-      const a = st.m.bytes, base = st.world.data;
+      // as the program's save does, the time of this session goes into the saved count (the state itself keeps its own)
+      const banked = st.m.r32(g(PLAYED));
+      st.m.w32(g(PLAYED), secondsPlayed(st));
+      const a = st.m.bytes.slice(), base = st.world.data;
+      st.m.w32(g(PLAYED), banked);
       for (let i = 0; i < a.length;) {
         if (a[i] === (base[i] ?? 0)) { i++; continue; }
         let j = i + 1;
@@ -979,7 +1014,7 @@ export function makeMm3Engine(json: WorldJson | null): Engine<Mm3World, Mm3State
       return new TextEncoder().encode(JSON.stringify({ v: 6, roster: b64(st.roster), inn: st.inn, runs, log: st.log, ask: st.ask, window: st.window, kept: st.kept, told: st.told, sub: st.sub, film: st.film, pictures: st.pictures }));
     },
     restore(world, bytes) {
-      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; runs: [number, string][]; log: string[]; ask: Ask | null; window: string[]; kept: Record<number, string>; told?: string[]; sub?: Sub | null; film?: number | null; pictures: string[]; roster?: string; inn?: Mm3State['inn'] };
+      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; runs: [number, string][]; log: string[]; ask: Ask | null; window: string[]; kept: Record<string, string>; told?: string[]; sub?: Sub | null; film?: number | null; pictures: string[]; roster?: string; inn?: Mm3State['inn'] };
       if (s.v !== 5 && s.v !== 6) throw new Error(`MM3 save version ${s.v}`);
       const m = image(world);
       for (const [at, data] of s.runs) m.bytes.set(unb64(data), at);
@@ -988,7 +1023,9 @@ export function makeMm3Engine(json: WorldJson | null): Engine<Mm3World, Mm3State
       for (const d of Object.values(SHEET)) m.w32(g(d), sheetMark(d));
       const roster = s.roster ? unb64(s.roster) : rosterOf(world);
       if (!s.roster) partyToRoster(new InnMem(m, roster), ROSTER_AT);      // saves from before the roster: the shipped one, the party written into it
-      return { world, m, roster, inn: s.inn ?? null, log: s.log, ask: s.ask, window: s.window, kept: s.kept, told: s.told ?? [], sub: s.sub ?? null, film: s.film ?? null, pictures: s.pictures };
+      const st: Mm3State = { world, m, roster, inn: s.inn ?? null, log: s.log, ask: s.ask, window: s.window, kept: s.kept, told: s.told ?? [], sub: s.sub ?? null, film: s.film ?? null, pictures: s.pictures };
+      startSession(st, clock);
+      return st;
     },
     coverage: () => COVERAGE,
   };

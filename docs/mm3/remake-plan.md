@@ -232,6 +232,12 @@ from a headless browser run (wrong answers to the console until it gives up; Esc
 only in the node test. Not heard. Not done this round: the death scene, the time played, the program's keeping of a
 map's state, the title picture and menu.
 
+## Round 23 (2026-12-27): time played, what is kept of a map
+
+The time played is in the score (game-rules section 39); a map left behind is kept as the program keeps it (section 42);
+the window printer is ported (section 41). The title picture and menu are sized, not ported; the death scene is not
+looked at.
+
 ## Order of work to a finished game
 
 Found by going through the ports' host calls and the event commands of the user's maps (106 maze records), not by

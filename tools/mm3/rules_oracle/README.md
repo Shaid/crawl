@@ -37,3 +37,6 @@ Smaller routines (`rules22.py OUT.json.gz --n N`): ending gate and score, hireli
 Ending film (`rules23.py made|retail OUT.json.gz [--n N]`): the film run whole as a trace of requests; `made` patches every
 number `finale.ts` reads with made-up ones (committed), `retail` keeps digests (generated/; `MM3_FILM_DUMP` writes full
 traces, only under the gitignored build/). Its pictures (`rules24.py made|film OUT.json.gz`): both painters by pixels.
+
+Map keeping (`rules25.py OUT.json.gz --n N`): what `OV4+0x14992` writes of a map, on made-up state. Window printer
+(`rules26.py OUT.json.gz --n N`): `R+0x3BC` whole on made-up text and widths, every `Text` call recorded.
