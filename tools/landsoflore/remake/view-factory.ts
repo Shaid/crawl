@@ -279,19 +279,25 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
     const pixels = composeView(v, set, decos);
     for (let y = 0; y < H; y++) screen.set(pixels.subarray(y * W, (y + 1) * W), (AT.y + y) * SCREEN_W + AT.x);
   };
-  const show = (screen: Uint8Array, set: Paint, tone = 0) => {
+  // (`2d1b:0112`: while level 11 is frozen, colours 0 to 127 come from a file of their own)
+  let wasFrozen = false;
+  const show = (screen: Uint8Array, set: Paint, tone = 0, flash = 0, frozen = wasFrozen) => {
+    const ice = frozen ? text.ice : undefined;
+    const wall = (n: number): number[] => ice ? [0, 1, 2].map(k => Math.round((ice[3 * n + k]! * 255) / 63)) : set.palette[n] ?? [0, 0, 0];
     const img = pc.createImageData(320, 200), k = ctx.canvas.width / 320;
     for (let i = 0; i < screen.length; i++) {
       const inView = i % 320 >= AT.x && i % 320 < AT.x + W && i < 320 * H;
       // the program has one palette: the wall set's below 128, the play picture's from there, wherever they are drawn
       // (a spell picture puts its own colours in the view and see-through colours on the panels)
       const n = screen[i]!;
-      let rgb = n < 128 && (inView || n) ? set.palette[n] ?? [0, 0, 0] : colour(n);
+      let rgb = n < 128 && (inView || n) ? wall(n) : colour(n);
       // a spell turns the colours below 128 to blue (`2d1b:015f`: no red, green the mean, blue twice it)
       if (tone && n < 128) {
         const mean = Math.trunc((rgb[0]! + rgb[1]! + rgb[2]!) / 3), to = [0, mean, Math.min(255, 2 * mean)];
         rgb = rgb.map((c, k) => Math.round(c + (to[k]! - c) * tone));
       }
+      // (`0845:0f86`: colours 2 to 127, the bits of the flash brought half way to full, the others halved)
+      if (flash && n > 1 && n < 128) rgb = rgb.map((c, k) => flash & (1 << k) ? c + ((255 - c) >> 1) : c - (c >> 1));
       img.data.set([...rgb, 255], 4 * i);
     }
     pc.putImageData(img, 0, 0);
@@ -307,10 +313,12 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
     const art = fresh && v.spell ? spellArt() : null;
     if (!art || !before || v.page) return false;
     const frames = spellFrames(v.spell!, art, { before, view: s => viewInto(s, latest!, set), panel: (s, p) => composePanels(s, [p], faces, frame.shapes, font), tlc: v.ghost ?? null, palette: screenPalette(set) });
-    let i = 0;
+    // the colours change while the view is blue: before that the old ones, after it the new
+    let i = 0, turned = false;
     const next = () => {
       const f = frames[i++]!;
-      show(f.screen, set, f.tone);
+      turned ||= f.tone === 1;
+      show(f.screen, set, f.tone, f.flash, turned ? v.frozen : wasFrozen);
       if (i < frames.length) { playing = window.setTimeout(next, f.ticks * 1000 / 60); return; }
       playing = 0;
       draw(latest!);
@@ -336,10 +344,15 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
       return;
     }
     if (spellRuns(v, set)) return;
+    wasFrozen = v.frozen;
     before = screenOf(v, set);
     const pixels = composeView(v, set, decos);
     const img = s.createImageData(W, H);
-    for (let i = 0; i < W * H; i++) img.data.set([...(set.palette[pixels[i]!] ?? [0, 0, 0]), 255], 4 * i);
+    const icy = v.frozen ? text.ice : undefined;
+    for (let i = 0; i < W * H; i++) {
+      const n = pixels[i]!;
+      img.data.set([...(icy && n < 128 ? [0, 1, 2].map(k => Math.round((icy[3 * n + k]! * 255) / 63)) : set.palette[n] ?? [0, 0, 0]), 255], 4 * i);
+    }
     s.putImageData(img, 0, 0);
     const k = ctx.canvas.width / 320;
     c.imageSmoothingEnabled = false;

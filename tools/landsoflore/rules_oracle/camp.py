@@ -86,7 +86,6 @@ def main():
                      ('0845:090f', 1)):
         e.stub(where, None, n, None)
     e.stub(addr_of('2d22:0034'), None, 2, None)
-    e.stub(addr_of('2d1b:0061'), None, 0, None)
 
     out, lost, seen = [], 0, {}
     for k in range(int(sys.argv[1]) if len(sys.argv) > 1 else 300):
@@ -109,6 +108,16 @@ def main():
             struct.pack_into('<H', r, 0x42, rnd.choice([0, 0, 0, 3]))
             e.poke('fs', RECORDS + 0x82 * m, r)
         e.poke('ds', 0x1f3a, [rnd.choice([0, 1])])
+        # marks on some squares, and made-up wall tables, for what resting does to them (`2d1b:0be7`)
+        marked = rnd.sample(range(1024), 24)
+        for wall in range(8):
+            e.poke('ds', 0x53be + wall, [rnd.choice([0, 0, 0, 1])])
+            e.poke('ds', 0x536e + wall, [rnd.choice([0, 0, 0, 1])])
+        for b in range(1024):
+            e.uc.mem_write(DS * 16 + 0x8203 + 10 * b + 9, b'\0')
+        for b in marked:
+            e.poke('ds', 0x8203 + 10 * b, [rnd.randrange(8) for _ in range(4)])
+            e.poke('ds', 0x8203 + 10 * b + 9, [rnd.choice([0, 0x10, 0x10, 0x10, 0x40, 0x80, 0x90, 0x50, 0xc0, 0x21])])
         e.poke('ds', 0x20d3, struct.pack('<H', rnd.getrandbits(1)))
         e.poke('ds', 0x7fd6, struct.pack('<H', rnd.choice([0, 2, 4])))
         e.poke('ds', 0x384c, struct.pack('<I', ticks[0]))
@@ -144,7 +153,8 @@ def main():
         out.append(dict(wakes=wakes, stirs=stirs, passes=runs, sha=hashlib.sha1(text.encode()).hexdigest(), i=[p for p in e.inputs if p[0] != 'buf'],
                         w=[['fs', RECORDS, bytes(e.uc.mem_read(fs + RECORDS, 4 * 0x82)).hex()],
                               ['ds', 0x20d3, bytes(e.uc.mem_read(DS * 16 + 0x20d3, 2)).hex()],
-                              ['ds', 0x7fd6, bytes(e.uc.mem_read(DS * 16 + 0x7fd6, 2)).hex()]],
+                              ['ds', 0x7fd6, bytes(e.uc.mem_read(DS * 16 + 0x7fd6, 2)).hex()],
+                              *[['ds', 0x8203 + 10 * b + 9, bytes(e.uc.mem_read(DS * 16 + 0x8203 + 10 * b + 9, 1)).hex()] for b in marked]],
                         start=start))
     save('camp', out, lost)
     print('calls', seen)

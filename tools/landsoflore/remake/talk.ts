@@ -8,7 +8,7 @@ import type { EmcState } from '../emc.ts';
 import type { LolRules } from '../rules.ts';
 import { openPrinter, packedString, parseFont, printText, unpackString, type Font, type TextWindow } from '../text.ts';
 
-export interface TextAssets { global: Uint8Array; levels: Record<number, Uint8Array>; font: Uint8Array; /** the play screen's 256 colours, VGA 6-bit */ palette: Uint8Array }
+export interface TextAssets { global: Uint8Array; levels: Record<number, Uint8Array>; font: Uint8Array; /** the play screen's 256 colours, VGA 6-bit */ palette: Uint8Array; /** the frozen swamp's colours 0 to 127, VGA 6-bit */ ice?: Uint8Array }
 
 export interface BoxLine { t: number[]; x: number; y: number; fg: number; bg: number }
 export interface Buttons { labels: number[][]; selected: number }

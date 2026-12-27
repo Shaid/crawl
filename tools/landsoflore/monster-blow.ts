@@ -18,7 +18,7 @@ export interface BlowHost extends TurnHost {
   kindByte(kind: number, at: number): number;
   /** `07bc:044c` */
   deleteItem(item: number): void;
-  /** `2d1b:0043`: the end of the eighth timed effect (not ported) */
+  /** `2d1b:0043`: the end of the eighth timed effect (`thaw`) */
   timedEnd?(member: number): void;
   /** `067a:027f`: a sound at a place */
   soundAt?(id: number, block: number): void;
@@ -170,10 +170,10 @@ export function fallDown(g: TurnMemory, m: number, why: number): void {
 
 /** `0bbc:0365`: the marks and the timed effects of the kinds from `first` to `last` end */
 export function endKinds(g: TurnMemory, m: number, first: number, last: number): void {
-  const clear = [0x4, 0, 0x40, 0x80, 0x100];
+  const clear = [0x4, 0, 0x40, 0x80, 0x100, 0, 0x1000];
   for (let kind = first; kind <= last; kind++) {
     if (kind === 2) w(g, at(m) + 0x42, 0);
-    else flag(g, m, 0, clear[kind - 1]);
+    else flag(g, m, 0, clear[kind - 1] ?? 0);
     if (kind === 1) w(g, at(m) + 0x44, 0);
     for (let i = 0; i < 5; i++) if (s8(g.f8(at(m) + 0x7d + i)) === kind) { g.fw8(at(m) + 0x7d + i, 0); g.fw8(at(m) + 0x78 + i, 0); }
   }
@@ -320,12 +320,18 @@ function carry(g: TurnMemory, a: number, item: number): void {
   w(g, link, item); w(g, ITEMS + 16 * item, 0);
 }
 
-/** `2d00:0025` +0x007b: a condition takes hold of a member, by a chance in a hundred */
-function afflict(g: TurnMemory, m: number, kind: 0x40 | 0x80, unless: number, chance: number): void {
-  if (!(g.f16(at(m)) & 1) || g.f16(at(m)) & unless) return;
-  if (s16(g.roll(1, 100)) > chance) return;
+/** `2d00:0025` +0x007b: a condition takes hold of a member, by a chance in a hundred. 1 when it did; with the lowest
+ *  bit of `show` the member's panel is redrawn and the answer is 0, as the program has it */
+export function afflict(g: TurnMemory, m: number, kind: number, unless: number, chance: number, show = 0): number {
+  if (!(g.f16(at(m)) & 1) || g.f16(at(m)) & unless) return 0;
+  if (s16(g.roll(1, 100)) > s16(chance)) return 0;
   if (kind === 0x40) { timed(g, m, 3, 0x10, true); flag(g, m, 0x40); }
-  else if (!wears(g, m, 0xe1)) { flag(g, m, 0x80); timed(g, m, 4, 10, true); }
+  else if (kind === 0x80) {
+    if (wears(g, m, 0xe1)) return 0;
+    flag(g, m, 0x80); timed(g, m, 4, 10, true);
+  } else if (kind === 0x1000) { flag(g, m, 0x1000); timed(g, m, 7, 0x78, true); }
+  else return 0;
+  return show & 1 ? 0 : 1;
 }
 
 /** `0d6c:0acc`: what a kind's blow may do besides */

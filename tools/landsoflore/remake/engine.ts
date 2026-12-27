@@ -24,7 +24,7 @@ import { drawItems, drop, placeOf, pickAt, pickDraws, pickUp, placeInLevel, plac
 import { drawItemShape, SCREEN_H, SCREEN_W } from '../blit.ts';
 import { newCompass, swingCompass, type Compass, type CompassOp } from '../compass.ts';
 import { chosenSpell, closeList, itemFunction, learnSpell, magicButton, newList, pickMember, pickNone, spellTable, strengthButton, within, type MagicHost, type Spell } from '../magic.ts';
-import { breakIce, lightOut } from '../spells.ts';
+import { breakIce, thaw } from '../spells.ts';
 import { healTables, healTint, wsaHead, type PicCall } from '../spell-picture.ts';
 import { BUTTON as BUTTON_BOX, buttonPlaces, textWidth, type Spacing } from '../text.ts';
 import { addMember, removeMember, startGoods, clearItems, drawPanel, makeItem, ITEMS, ITEM, ITEM_COUNT, panelPlaces, partySize, partyTables, record, RECORD, RECORDS, type PanelOp } from '../party.ts';
@@ -65,6 +65,8 @@ export type LolEvent = { type: 'blocked' } | { type: 'sound'; id: number } | { t
 
 export interface LolView {
   level: number; wallSet: string; block: number; x: number; y: number; facing: number;
+  /** level 11 while a freeze lasts: the view's colours are the icy ones (`2d1b:0112`) */
+  frozen: boolean;
   /** the view's two layers of tile words (the walls, then the backdrop) and what is drawn over them, in order */
   tiles: Uint16Array; ops: ViewOp[];
   /** the level's tables for see-through monsters */
@@ -853,7 +855,7 @@ function fighting(s: LolState): FlyHost {
     attackScript: (m, item, target, wait) => itemScript(s, m, item, 0x400, target, wait),
     blockBlow: (block, member, item, target, wait) => runScript(s, block, 0x400, item, member, target, wait),
     barrier: () => breakIce(g, magic(s)),
-    timedEnd: () => lightOut(g, magic(s)),
+    timedEnd: () => thaw(g, magic(s)),
   };
   return h;
 }
@@ -992,7 +994,10 @@ function itemNative(k: number, s: LolState, e: EmcState): number | null {
   if (k === 75) { companion(s, e.sarg(0)); return 1; }
   if (k === 120) { learnSpell(s.g, e.arg(0), id => magicLine(s, id)); return 1; }
   // a thing's own script heals, changes a thing, casts, asks a price or looks beside a block (harness)
-  if (k === 97 || k === 171 || k === 173 || k === 84 || k === 167) return itemFunction(s.g, k, i => e.arg(i), magic(s));
+  // 176 (0fbe:2f7d) flashes the view in a colour, 184 (0fbe:336f) redraws it (both code: picture only)
+  if (k === 176) { magic(s).picture!.out(['flash', e.arg(0)]); return 0; }
+  if (k === 184) return 1;
+  if ([62, 97, 115, 150, 158, 167, 170, 171, 173, 84].includes(k)) return itemFunction(s.g, k, i => e.arg(i), magic(s));
   // a wait that a key or click cuts short, some of them without any other end: here it has come at once (ours; the
   // words stay in the text window)
   if (k === 129) return 1;
@@ -1258,6 +1263,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
           const n = g.u8(0x81f2 + i), r = n === 0xff ? undefined : spellsOf(exe)[n];
           return r ? [{ text: [...getString(g, s.world.text, s.level, r.name)], selected: g.u8(0x7fd9) === i }] : [];
         }),
+        frozen: s.level === 11 && !!(s.g.u16(0x8080) & 4),
         spell: s.spell ? { n: s.spell.n, calls: s.spell.calls, panels: s.spell.panels, tint: healTint(exe) } : null,
         pick: s.pick, choose: s.champion < 0 ? champions(exe).map(n => [...n]) : null, panels: panels(s), page: pageView(s), row: drawRow(g, hand(s)), hand: itemIcon(g, g.u16(HAND), hand(s)),
         money: { amount: s16(g.u16(MONEY)), piles: [0, 1, 2, 3, 4].map(i => (g.u8(PILES + i) << 24) >> 24) },
@@ -1332,7 +1338,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         { area: 'things on the floor, in the hand and in the inventory row', grade: 'harness', note: 'lists, drawing, picking up and putting down; which click area is tried first is read from the code' },
         { area: 'things in flight (thrown, shot, moved by scripts)', grade: 'harness', note: 'flight, what stops it, landing and who is struck; the click areas that throw are read from the code' },
         { area: 'the party\'s attack, death of monsters, experience', grade: 'harness', note: 'with made-up weapon scripts; the user\'s ITEM.INF is run in play but not compared; the click areas and the mark of a blow are read from the code' },
-        { area: 'magic', grade: 'harness', note: 'the panel\'s buttons, costs, spells 0, 1, 2, 5, 6 and 7 and the healing\'s choice; other spells are not ported; spell pictures play but are not compared by pixels' },
+        { area: 'magic', grade: 'harness', note: 'the panel\'s buttons, costs, spells 0 to 2 and 4 to 9 and the healing\'s choice; spell 3 is not ported; spell pictures play but are not compared by pixels' },
         { area: 'shops, sound', grade: 'open' },
       ];
     },

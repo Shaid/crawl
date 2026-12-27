@@ -8,7 +8,7 @@ import type { Wsa } from '../wsa';
 import type { LolView } from './engine';
 
 export interface SpellArt { sparks: [Wsa, Wsa]; heal: BlitShape[]; small: BlitShape[]; /** by file name, as a `load` call says it */ file?(name: string): Wsa | null | undefined }
-export interface SpellFrame { screen: Uint8Array; ticks: number; /** how far the view's colours are turned to blue, 0 to 1 */ tone?: number }
+export interface SpellFrame { screen: Uint8Array; ticks: number; /** how far the view's colours are turned to blue, 0 to 1 */ tone?: number; /** a flash: the red, green and blue bits brightened */ flash?: number }
 export interface SpellStage {
   /** the screen before the cast, as colour numbers (not changed) */
   before: Uint8Array;
@@ -38,6 +38,14 @@ export function spellFrames(spell: NonNullable<LolView['spell']>, art: SpellArt,
     for (let row = 0; row < h; row++) for (let col = 0; col < w; col++) r[row * w + col] = from[(y + row) * SCREEN_W + x + col] ?? 0;
     return r;
   };
+  // the program draws into a hidden page and copies one rectangle to the screen: the picture's own size at the place
+  // given, not moved by the file's offset (`0845:0d5e`, code). It does not cut at the view's edge
+  const shown = (front: Uint8Array, under: Uint8Array, x: number, y: number, w: number, h: number): void => {
+    for (let i = 0; i < front.length; i++) {
+      const px = i % SCREEN_W, py = (i - px) / SCREEN_W;
+      if (px < x || px >= x + w || py < y || py >= y + h) front[i] = under[i]!;
+    }
+  };
   spell.calls.forEach((call: PicCall, at) => {
     const [op, ...a] = call as [string, ...number[]];
     if (op === 'keep') kept.set(front);
@@ -45,6 +53,13 @@ export function spellFrames(spell: NonNullable<LolView['spell']>, art: SpellArt,
     else if (op === 'page') current = page(a[0]!);
     else if (op === 'view') { stage.view(front); clean = null; }
     else if (op === 'wait') out.push({ screen: front.slice(), ticks: a[0]!, tone });
+    else if (op === 'frame') {                          // one frame over the clean view, three ticks (spells 8 and 9)
+      const w = loaded, under: Uint8Array = (clean ??= front.slice()), frame = w?.frames[a[0]! % w.frames.length];
+      front.set(under);
+      if (w && frame) blitFrame(front, frame, w.width, w.height, a[1]! + w.x, w.y, stage.tlc);
+      shown(front, under, 0x70, 0, 0xb0, 0x78);        // the program copies the view's rectangle
+      out.push({ screen: front.slice(), ticks: 3, tone });
+    } else if (op === 'flash') out.push({ screen: front.slice(), ticks: 4, tone, flash: a[0]! });
     else if (op === 'load') loaded = art.file?.(String(a[0]));
     else if (op === 'tone') toneTo = String(a[0]) === 'blue' ? 1 : 0;
     else if (op === 'fade') {
@@ -61,6 +76,7 @@ export function spellFrames(spell: NonNullable<LolView['spell']>, art: SpellArt,
         if (frame) {
           front.set(under);
           blitFrame(front, frame, w.width, w.height, x + w.x, y + w.y, stage.tlc);
+          shown(front, under, x, y, w.width, w.height);
           out.push({ screen: front.slice(), ticks: Math.max(1, ticks), tone });
         }
         if (up ? ++f >= to : --f < to) break;

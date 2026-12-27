@@ -55,6 +55,7 @@ function differs(exe: Uint8Array, c: Case, twist?: (g: LolRules) => void): boole
   const faces = [0, 1, 2, 3].map(m => 0x362d + 0x82 * m);
   // the records but their damage mark, which the stand-in for the monsters' turn sets by its own number
   return faces.some(a => Array.from({ length: 0x82 }, (_, k) => a + k).some(o => o !== a + 0x42 && o !== a + 0x43 && g.fs[o] !== want.fs[o]))
+    || Array.from({ length: 1024 }, (_, b) => 0x8203 + 10 * b + 9).some(o => g.ds[o] !== want.ds[o])
     || (g.u16(0x20d3) !== (want.ds[0x20d3]! | (want.ds[0x20d4]! << 8))) || (g.u16(0x7fd6) !== (want.ds[0x7fd6]! | (want.ds[0x7fd7]! << 8)));
 }
 
@@ -65,6 +66,7 @@ describe.skipIf(!existsSync(EXE))('the camp', () => {
     expect(all.map((c, i) => [i, differs(exe(), c)]).filter(([, d]) => d)).toEqual([]);
   });
   it.each([
+    ['other walls about the marked squares', (g: LolRules) => { for (let w = 0; w < 8; w++) g.ds[0x536e + w] ^= 1; }],
     ['three more hit points to reach', (g: LolRules) => { for (let m = 0; m < 4; m++) g.fs[0x362d + 0x82 * m + 0x3b] += 3; }],
     ['a fast machine taken for a slow one', (g: LolRules) => { g.ds[0x1f3a] ^= 1; }],
   ] as const)('null control: %s differs', (_, twist) => {

@@ -7,10 +7,11 @@
  */
 import { reach } from './attack.ts';
 import { heal } from './camp.ts';
+import { monsterAt } from './monsters.ts';
 import { healTables, sparkPicture, type Picture, type WsaHead } from './spell-picture.ts';
 import type { TurnMemory } from './monster-turn.ts';
-import { changePoints, endKinds, experience, harmOne, hurt, timed } from './monster-blow.ts';
-import { spell2, spell5, spell6, type SpellHost } from './spells.ts';
+import { afflict, changePoints, endKinds, experience, harmOne, hurt, timed } from './monster-blow.ts';
+import { spell2, spell4, spell5, spell6, spell8, type SpellHost } from './spells.ts';
 
 /** the party's memory, with the C library's dice (`0000:0a6a`) */
 export type Mem = TurnMemory & { rand(): number };
@@ -84,7 +85,34 @@ export function itemFunction(g: Mem, k: number, a: (i: number) => number, h: Mag
   if (k === 173) return cast(g, s16(a(0)), a(1), s16(a(2)), h) ? 1 : 0;
   if (k === 84) return cannot(g, a(0), s16(a(1)), a(2), h) ? 1 : 0;
   if (k === 167) return neighbour(g, a(0), a(1));
+  if (k === 62) return 0;                                  // `0fbe:1515` answers nothing
+  if (k === 115) { endKinds(g, a(0), s16(a(1)), s16(a(2))); return 1; }
+  if (k === 150) return monsterAfter(g, a(0), a(1));
+  if (k === 158) {
+    const m = a(0), kind = a(1), took = afflict(g, m, kind, a(2), a(3), a(4));
+    // (the line for poison: flags tell it took when the answer is 0 because of the redraw)
+    if (kind === 0x80 && g.f16(at(m)) & 0x80 && (took || a(4) & 1)) h.message(0x4021);
+    return took;
+  }
+  if (k === 170) {                                         // `2cef:02ef`: all hit points back, and the poison ends
+    const m = a(1), p = at(m);
+    h.cry?.(0x49);
+    if (g.f16(p) & 1) { heal(g, m, 1, true); w(g, p + 0x39, g.f16(p + 0x3b)); }
+    endKinds(g, m, 4, 4);
+    return 1;
+  }
   return null;
+}
+
+/** `0fbe:2a1f`: the first monster of a square after `before` (-1: from the start of the square), or -1 */
+function monsterAfter(g: Mem, block: number, before: number): number {
+  const next = (id: number) => g.f16(id & 0x8000 ? monsterAt(id & 0x7fff) : ITEMS + 16 * id);
+  let id = s16(before) === -1 ? g.u16(BLOCKS + 10 * block + 4) : next(before | 0x8000);
+  for (let n = 0; id && n < 1000; n++) {
+    if (id & 0x8000) return id & 0x7fff;
+    id = next(id);
+  }
+  return 0xffff;
 }
 
 /** `0845:1280`: true, with the line said, when the member cannot pay */
@@ -162,6 +190,8 @@ export function cast(g: Mem, caster: number, spell: number, power: number, h: Ma
   if (r.fn === 0) spark(g, who, strength, h);
   else if (r.fn === 1) { if (strength < 3) { h.message(0x4040); h.pick(); } else healing(g, -1, strength, h); }
   else if (r.fn === 2) spell2(g, who, strength, h);
+  else if (r.fn === 4) spell4(g, strength, h);
+  else if (r.fn === 8) spell8(g, h);
   else if (r.fn === 5) spell5(g, who, strength, h);
   else if (r.fn === 6) spell6(g, who, strength, h);
   // (number 7 has no routine in the program's table: it is paid for and nothing happens)

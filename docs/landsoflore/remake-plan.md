@@ -198,6 +198,25 @@ round for two or three; (3) one shared routine for the flying pictures, after wh
 - Harness: a new spell needs its unit in `units` in `turns.py`, its drawing callees stubbed, its tables made up, and
   its words of the data segment added to the compared parts.
 
+## Round 26: spells and what things do (2026-12-27)
+
+- Done: spells 4, 8 and 9 with their pictures; script functions 62, 115, 150, 158, 170, 176, 184; level 11's freeze
+  drawn; marks ageing with rest; a spell picture's rectangle (rules § 4.19). Re-run `npm run lol:extract`.
+- Two faults of ours fixed: the camp had left out a call, and the magic harness had stopped exercising the choice of
+  who is healed (its committed vectors were older than the fault, so the test still passed).
+- Every function named by the things' own script now answers (probed by calling each once).
+- Left: spell 3; the picture of function 170; the line said when a monster's blow poisons.
+
+### Spell 3: notes for whoever takes it
+
+Unit `2d03` (2,495 bytes; entry `2d03:002a>009e`, one more entry `>0649`), reached through `0043>0244`. Read in outline
+only: it uses three screen pages, saves and restores the pointer (`19c9`), runs level scripts itself (`0845:1343`,
+twice), launches and deletes a flying thing (`07bc:012d`, `07bc:044c`), places and harms (`070c:06a3`, `07f5`),
+allocates memory (`203b:0007`) and reads two files or shapes (`2ded`, `2d46`). So it is not one picture and one harm:
+expect the flying records, the block script and a picture of its own. For the harness add the unit to `units` in
+`turns.py`, stub its drawing and allocation, give its tables made-up numbers, add its data words to the compared
+parts, and add 3 to `SPELLS` (the made-up list holds seven entries). One round for it alone.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size

@@ -25,9 +25,9 @@ export interface SetJson { numTiles: number; palette: [number, number, number][]
 export const vmpWords = (b: string) => { const a = unb64(b); return Uint16Array.from({ length: a.length >> 1 }, (_, i) => a[2 * i]! | (a[2 * i + 1]! << 8)); };
 
 /** the strings of the game and of each level (packed), the dialogue font and the play screen's colours */
-export interface TextJson { global: string; levels: Record<string, string>; font: string; palette: string }
+export interface TextJson { global: string; levels: Record<string, string>; font: string; palette: string; ice?: string }
 export const parseText = (j: TextJson): TextAssets => ({
-  global: unb64(j.global), levels: Object.fromEntries(Object.entries(j.levels).map(([n, d]) => [n, unb64(d)])), font: unb64(j.font), palette: unb64(j.palette),
+  global: unb64(j.global), levels: Object.fromEntries(Object.entries(j.levels).map(([n, d]) => [n, unb64(d)])), font: unb64(j.font), palette: unb64(j.palette), ice: j.ice ? unb64(j.ice) : undefined,
 });
 
 /** files by name (the timed scripts and their pictures) */

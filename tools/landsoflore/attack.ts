@@ -13,7 +13,7 @@ export interface AttackHost extends BlowHost {
   attackScript(member: number, item: number, target: number, wait: number): void;
   /** `0845:1343`: the script of the party's block, told of the blow */
   blockBlow(block: number, member: number, item: number, target: number, wait: number): void;
-  /** `2d1b:0052` +0x0a2b: the wall ahead takes the blow instead (not ported) */
+  /** `2d1b:0052` +0x0a2b: the mark on the square ahead takes the blow instead (`breakIce`) */
   barrier?(): void;
 }
 

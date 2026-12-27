@@ -89,6 +89,21 @@ function monsters(h: CampHost): void {
   h.turn(0); h.turn(1); h.doors(); h.flying();
 }
 
+/** `2d1b:0be7`: what resting does to the marks of the squares. A mark that stops a spell (0x10) goes, and leaves
+ *  another (0x40) when both of the first two sides are clear; that one goes at the next rest, as does 0x80 alone */
+export function ageMarks(g: TurnMemory): void {
+  for (let b = 0; b < 1024; b++) {
+    const at = 0x8203 + 10 * b, mark = g.u8(at + 9);
+    const clear = (side: number) => {
+      const wall = (g.u8(at + side) << 24) >> 24;
+      return !g.u8((0x53be + wall) & 0xffff) && !g.u8((0x536e + wall) & 0xffff);
+    };
+    if (mark & 0x10) g.w8(at + 9, mark & 0xef | (clear(0) && !(mark & 0x80) && clear(1) ? 0x40 : 0));
+    else if (mark & 0x40) g.w8(at + 9, mark & 0xbf);
+    else if (mark & 0x80) g.w8(at + 9, mark & 0x7f);
+  }
+}
+
 /** one pass of the loop; true when the rest is over (`campEnd` then) */
 export function campPass(g: TurnMemory, c: CampState, h: CampHost): boolean {
   const fast = g.u8(FAST) !== 0;
@@ -98,6 +113,7 @@ export function campPass(g: TurnMemory, c: CampState, h: CampHost): boolean {
       monsters(h);
       if (g.u16(WAKE)) break;
     }
+    ageMarks(g);
   } else {
     for (let i = 0; i < (fast ? 8 : 4); i++) {
       monsters(h);

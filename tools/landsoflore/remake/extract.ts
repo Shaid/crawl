@@ -81,6 +81,8 @@ writeFileSync(join(out, 'text.json'), JSON.stringify({
   global: b64(pak('STARTUP.PAK').get('LANDS.ENG')!), levels: strings, font: b64(general.get('FONT9PN.FNT')!),
   /** the play picture's own 256 colours, VGA 6-bit */
   palette: b64(general.get('PLAYFLD.CPS')!.subarray(10, 10 + 768)),
+  // the colours level 11 takes while a freeze lasts (`2d1b:00b2` reads the first 384 bytes of this file)
+  ice: b64(general.get('SWAMPICE.COL')!.subarray(0, 384)),
 }));
 // the timed scripts and their picture animations, from the levels' `Oxx` archives
 const scenes = execFileSync('7z', ['l', '-ba', iso], { encoding: 'utf8' }).split('\n').map(l => l.trim().split(/\s+/).pop()!).filter(n => /^DATA\/O\d+[A-Z]\.PAK$/.test(n));
@@ -88,7 +90,7 @@ ensureExtracted(iso, CACHE_DIR, scenes);
 const tims: Record<string, string> = {};
 for (const scene of scenes) for (const [name, data] of readPak(readFileSync(join(CACHE_DIR, scene)))) if (/\.(TIM|WSA|CPS)$/.test(name)) tims[name] = b64(data);
 // the spells' animations go with them
-for (const name of ['SPARK1.WSA', 'SPARK2.WSA', 'SNOW.WSA', 'ICE.WSA', 'SHATTER.WSA', ...[1, 2, 3, 4].flatMap(n => [`MISTS${n}.WSA`, `LITNING${n}.WSA`])]) tims[name] = b64(general.get(name)!);
+for (const name of ['SPARK1.WSA', 'SPARK2.WSA', 'SNOW.WSA', 'ICE.WSA', 'SHATTER.WSA', 'HAND.WSA', 'FOG.WSA', ...[1, 2, 3, 4].flatMap(n => [`MISTS${n}.WSA`, `LITNING${n}.WSA`])]) tims[name] = b64(general.get(name)!);
 writeFileSync(join(out, 'tim.json'), JSON.stringify(tims));
 const backdrop = (name: string) => {
   for (const p of [general, pak('STARTUP.PAK')]) { const f = p.get(name); if (f) return f; }

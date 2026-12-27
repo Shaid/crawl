@@ -5,7 +5,7 @@
  * named here by their numbers. Their numbers for harm are read from the program's tables at load.
  */
 import { dropCarried, moveMonster, monsterAt, setState } from './monsters.ts';
-import { fall } from './monster-turn.ts';
+import { ahead as movedOn, fall } from './monster-turn.ts';
 import { experience, harmOne, hurt, timed } from './monster-blow.ts';
 import type { FlyHost } from './flying.ts';
 import type { Mem } from './magic.ts';
@@ -14,7 +14,7 @@ import type { Picture } from './spell-picture.ts';
 export interface SpellHost extends FlyHost {
   /** the pictures' calls: `load` a file, `anim` from, to, ticks, x, y, restore (of the file loaded last), `fade` ticks,
    *  and ours, for the player of the pictures: `tone` (which palette the fade goes to), `view` (draw it again),
-   *  `keep` and `back` (the screen as it was), `sound` */
+   *  `keep` and `back` (the screen as it was), `sound`. Also `frame` number, x: one frame of the file loaded last */
   picture?: { out: Picture };
   /** frames of an animation file, as its head says */
   frames?(name: string): number;
@@ -85,7 +85,8 @@ export function breakIce(g: Mem, h: SpellHost): void {
 }
 
 /** `2d1b:03a5`, spell 2: cold harm to the square ahead, at the highest strength to each monster by dice, with a mark
- *  left on the square when nobody there survives. On level 11 it also lights the level for a while */
+ *  left on the square when nobody there survives. On level 11 (a swamp) it also freezes the level for a while: the palette changes to the icy one
+ *  (`2d1b:0112`), and nothing else reads the bit */
 export function spell2(g: Mem, caster: number, power: number, h: SpellHost): void {
   if (g.u8(LEVEL) === 0x0b && !(g.u16(MARKS) & 4)) {
     g.w16(MARKS, g.u16(MARKS) | 4);
@@ -112,8 +113,8 @@ export function spell2(g: Mem, caster: number, power: number, h: SpellHost): voi
   if (left) breakIce(g, h);
 }
 
-/** `2d1b:078f`: the light of the eighth timed effect goes out */
-export function lightOut(g: Mem, h: SpellHost): void {
+/** `2d1b:078f`: the eighth timed effect ends and the swamp thaws */
+export function thaw(g: Mem, h: SpellHost): void {
   g.w16(MARKS, g.u16(MARKS) & ~4);
   if (g.u8(LEVEL) === 0x0b) fade(h, 40, 'normal');
 }
@@ -144,4 +145,62 @@ export function spell6(g: Mem, caster: number, power: number, h: SpellHost): voi
   out(h, 'back', 0);
   harmBlock(g, ahead(g), caster, g.u16(0x0c8a + 2 * power), 5, h);
   g.w16(0x7fb6, 1);
+}
+
+/** `0845:0cf7` with a side and a mask: a marked square, or a wall on that side of one of those kinds */
+const sideBlocks = (g: Mem, block: number, dir: number, mask: number) =>
+  !!(g.u8(BLOCKS + 10 * block + 9) & ICE) || !!(g.u8((0x531e + s8(g.u8(BLOCKS + 10 * block + (dir ^ 2)))) & 0xffff) & mask);
+
+/** `2d15:0027`, spell 4. The two lower strengths push the monsters of the square ahead one square on, when nothing
+ *  stands there; the two higher ones harm them, with no caster */
+export function spell4(g: Mem, power: number, h: SpellHost): void {
+  const row = 0x0a54 + 4 * power;
+  out(h, 'keep');
+  out(h, 'load', 'hand.wsa');
+  h.cry?.(0xad);
+  out(h, 'anim', 0, 10, 3, 0x70, 0, 0);
+  h.cry?.(0x97);
+  out(h, 'anim', g.u16(row), g.u16(row + 2), 3, 0x70, 0, 0);
+  h.cry?.(0x12);
+  out(h, 'anim', 10, 0, 3, 0x70, 0, 0);
+  out(h, 'back', 0);
+  const near = ahead(g);
+  if (power < 2) {
+    const beyond = (near + g.u16(0x2236 + 2 * g.u16(DIR))) & 0x3ff;
+    if (sideBlocks(g, beyond, 0, 4) || first(g, beyond) & 0x8000) return;
+    h.redraw?.(near);
+    let id = first(g, near);
+    for (let n = 0; id & 0x8000 && n < 60; n++) {
+      const at = monsterAt(id & 0x7fff), next = g.f16(at), eight = (g.u16(DIR) << 1) & 0xffff;
+      let x = g.f16(at + 7), y = g.f16(at + 9);
+      for (let step = 0; step < 8; step++) [x, y] = movedOn(g, x, y, eight);
+      moveMonster(g, at, x, y, h);
+      h.blockScript(beyond, 0x800, id);
+      id = next;
+    }
+  } else {
+    h.redraw?.(near);
+    let id = first(g, near);
+    for (let n = 0; id & 0x8000 && n < 60; n++) {
+      const next = g.f16(monsterAt(id & 0x7fff));
+      hurt(g, id, harmOne(g, 0xffff, id, g.u16(0x0a62 + 2 * power), 0x80, 1, h), 0xffff, 2, 0x80, h);
+      id = next;
+    }
+  }
+}
+
+/** `2d07:0008`, spells 8 and 9: a cloud over the view, then a small harm of kind 6 to each monster ahead */
+export function spell8(g: Mem, h: SpellHost): void {
+  out(h, 'keep');
+  out(h, 'load', 'fog.wsa');
+  h.cry?.(0x91);
+  // (not through `0845:0d5e`: the frames are drawn one by one, three ticks each)
+  const count = h.frames?.('fog.wsa') ?? 0;
+  for (let f = 0; f < Math.max(1, count); f++) out(h, 'frame', f, 0x70);
+  out(h, 'back', 0);
+  let id = first(g, ahead(g));
+  for (let n = 0; id & 0x8000 && n < 60; n++) {
+    hurt(g, id, harmOne(g, 0xffff, id, 15, 6, 2, h), 0xffff, 2, 6, h);
+    id = g.f16(monsterAt(id & 0x7fff));
+  }
 }

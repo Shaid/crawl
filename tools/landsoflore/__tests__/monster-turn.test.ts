@@ -17,7 +17,7 @@ import { itemProperty, setHand, useOnMember, type HandHost } from '../inventory'
 import { memberField, setMemberField } from '../invpage';
 import { deleteItem } from '../inventory';
 import { flyingTimer, landThrown, launchNative, monsterShot, moveContents, throwHand, type FlyHost } from '../flying';
-import { breakIce, lightOut } from '../spells';
+import { breakIce, thaw } from '../spells';
 import { closeList, itemFunction, learnSpell, magicButton, pickMember, pickNone, spellTable, strengthButton, type MagicHost } from '../magic';
 
 type Out = [string, ...number[]];
@@ -91,7 +91,7 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
     memberItemScript: (m, item, event) => tell(m, item, event, 0, 0),
     // where things fly the records are really freed, so that the next launch takes the same one as the program
     deleteItem: item => { calls.push(['delete', item]); if (world.flying) deleteItem(g, item); },
-    timedEnd: () => { if (world.spells) lightOut(g, magic); else calls.push(['timedEnd']); },
+    timedEnd: () => { if (world.spells) thaw(g, magic); else calls.push(['timedEnd']); },
     shot: (at, code, facing) => {
       if (world.flying) {
         // (code 1 and 4 leave a mark in the program's run; the call for help, 3, leaves none here)
@@ -105,11 +105,12 @@ function play(exe: Uint8Array, world: World, twist: (g: LolRules) => void = () =
   const far = (seg: number, ofs: number) => exe[0x3800 + seg * 16 + ofs] ?? 0;
   const magic: MagicHost = Object.assign(host, {
     spells: spellTable(exe), cry: host.cry!,
-    message: (id: number) => { calls.push(['msg', id]); }, chosen: () => {}, levels: (m: number) => { calls.push(['levels', m]); },
+    message: (id: number) => { if (id !== 0x4021) calls.push(['msg', id]); },    // (the program's run does not note the poison line)
+    chosen: () => {}, levels: (m: number) => { calls.push(['levels', m]); },
     restore: () => {}, pick: () => { calls.push(['pick']); }, unported: () => { calls.push(['unported']); },
     // the later spells' pictures: the calls the program makes too (the made-up animations have seven frames)
     frames: () => 7,
-    picture: world.spells ? { out: (c: (string | number)[]) => { if (['load', 'anim', 'fade'].includes(c[0] as string)) calls.push(c as Out); }, heads: null, tables: { large: () => [], small: () => [] } } : undefined,
+    picture: world.spells ? { out: (c: (string | number)[]) => { if (['load', 'anim', 'fade', 'frame'].includes(c[0] as string)) calls.push(c as Out); }, heads: null, tables: { large: () => [], small: () => [] } } : undefined,
   });
   for (const [n, step] of world.s.entries()) {
     put(g, step.i);
@@ -206,7 +207,13 @@ describe.skipIf(!existsSync(EXE))('magic in fights', () => {
     expect(steps.filter(s => s.a === 6 && s.c.some(c => c[0] === 'cry' && c[1] === 0x48)).length).toBeGreaterThan(50);
     expect(steps.filter(s => s.a === 7 && s.h![0]! >= 0).length).toBeGreaterThan(40);
     expect(steps.filter(s => s.a === 7 && s.h![0]! < 0).length).toBeGreaterThan(10);
-    for (const k of [97, 171, 173, 84, 167]) expect(steps.filter(s => s.a === 11 && s.h![0] === k).length).toBeGreaterThan(20);
+    for (const k of [97, 171, 173, 84, 167, 62, 115, 150, 158, 170]) expect(steps.filter(s => s.a === 11 && s.h![0] === k).length).toBeGreaterThan(20);
+    // and the newer ones did something: a monster found, a condition taken, a member brought round
+    const did = (k: number, f: (s: (typeof steps)[number]) => boolean) => steps.filter(s => s.a === 11 && s.h![0] === k && f(s)).length;
+    expect(did(150, s => s.r !== 0xffff)).toBeGreaterThan(10);
+    expect(did(158, s => s.w.length > 0)).toBeGreaterThan(10);
+    expect(did(115, s => s.w.length > 0)).toBeGreaterThan(10);
+    expect(did(170, s => s.w.some(c => c[0] === 'fs'))).toBeGreaterThan(10);
     expect(steps.filter(s => s.a === 12 && s.c.some(c => c[0] === 'itemScript')).length).toBeGreaterThan(40);
     for (const line of [0x4029, 0x402a, 0x402b, 0x402c, 0x4040, 0x4041, 0x4043, 0x4179, 0x4257, 0x42d0]) expect(steps.filter(s => s.c.some(c => c[0] === 'msg' && c[1] === line)).length).toBeGreaterThan(5);
     expect(casts.map((w, i) => [i, play(exe(), w, undefined, true, false, parts)]).filter(([, n]) => n! >= 0).slice(0, 8)).toEqual([]);
@@ -224,23 +231,25 @@ describe.skipIf(!existsSync(EXE))('magic in fights', () => {
 describe.skipIf(!existsSync(EXE))('the later spells in fights', () => {
   const exe = () => readFileSync(EXE);
   const casts = read('spells');
-  // and the spell pictures' word, and the marks the light leaves
-  const parts: [number, number][] = [...DS_PARTS, [0x23ba, 0x23bc], [0x4d78, 0x4d84], [0x81f2, 0x81f9], [0x0b44, 0x0b46], [0x8080, 0x8082], [0x0c6e, 0x0c70], [0x0ff6, 0x0ff8], [0x2144, 0x2146], [0x7fb6, 0x7fb8]];
+  // and the spell pictures' word, and the marks the freeze leaves
+  const parts: [number, number][] = [...DS_PARTS, [0x23ba, 0x23bc], [0x4d78, 0x4d84], [0x81f2, 0x81f9], [0x0b44, 0x0b46], [0x8080, 0x8082], [0x0c6e, 0x0c70], [0x0a6c, 0x0a6e], [0x0ff6, 0x0ff8], [0x2144, 0x2146], [0x7fb6, 0x7fb8]];
   const bad = (twist?: (g: LolRules) => void) => casts.map((w, i) => [i, play(exe(), w, twist, true, false, parts)]).filter(([, n]) => n! >= 0);
 
   it('equals the program run for run, with its calls for the pictures', () => {
     const steps = casts.flatMap(w => w.s);
     // casts that took their cost, by spell and strength: each must be there
-    for (const spell of [2, 5, 6]) for (let power = 0; power < 4; power++) {
-      expect(steps.filter(s => s.a === 6 && s.h![2] === spell && s.h![1] === power && s.c.some(c => c[0] === 'load' && String(c[1]) !== 'shatter.wsa')).length + (spell === 2 && power === 0 ? steps.filter(s => s.a === 6 && s.h![2] === 2 && s.h![1] === 0 && s.c.some(c => c[0] === 'cry' && Number(c[1]) === 0x47)).length : 0), `spell ${spell} strength ${power}`).toBeGreaterThan(15);
+    for (const spell of [2, 4, 5, 6, 8, 9]) for (let power = 0; power < 4; power++) {
+      expect(steps.filter(s => s.a === 6 && s.h![2] === spell && s.h![1] === power && s.c.some(c => c[0] === 'load' && String(c[1]) !== 'shatter.wsa')).length + (spell === 2 && power === 0 ? steps.filter(s => s.a === 6 && s.h![2] === 2 && s.h![1] === 0 && s.c.some(c => c[0] === 'cry' && Number(c[1]) === 0x47)).length : 0), `spell ${spell} strength ${power}`).toBeGreaterThan(10);
     }
     expect(steps.filter(s => s.a === 4 && s.c.some(c => c[0] === 'cry' && c[1] === 0xa6)).length).toBeGreaterThan(5);
+    // monsters pushed away by spell 4
+    expect(steps.filter(s => s.h?.[2] === 4 && s.c.some(c => c[0] === 'script' && c[2] === 0x800)).length).toBeGreaterThan(15);
     expect(bad().slice(0, 8)).toEqual([]);
   });
 
   it.each([
     ['another word of the second generator', (g: LolRules) => { g.ds[0x3e0d] ^= 0x10; }, 10],
-    ['another number in the tables of harm', (g: LolRules) => { for (let i = 0; i < 4; i++) { g.ds[0x0b46 + 2 * i] ^= 2; g.ds[0x0b53 + i] ^= 1; g.ds[0x0ff8 + 2 * i] ^= 2; g.ds[0x0c8a + 2 * i] ^= 2; } }, 20],
+    ['another number in the tables of harm', (g: LolRules) => { for (let i = 0; i < 4; i++) { g.ds[0x0b46 + 2 * i] ^= 2; g.ds[0x0b53 + i] ^= 1; g.ds[0x0ff8 + 2 * i] ^= 2; g.ds[0x0c8a + 2 * i] ^= 2; g.ds[0x0a66 + (i & 2)] ^= 2; } }, 20],
     ['walls that stop a spell', (g: LolRules) => { for (let w = 0; w < 0xf0; w++) g.ds[0x531e + w] ^= 1; }, 10],
   ] as const)('null control: %s differs', (_, twist, least) => {
     expect(bad(twist).length).toBeGreaterThan(least);

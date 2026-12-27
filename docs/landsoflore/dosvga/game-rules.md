@@ -532,7 +532,7 @@ The spells' records are 28 bytes each in the program's own file at segment `27dd
 relocated `37dd`): name string, four magic costs, two unused words, four costs in hit points, two words, the routine's
 number and a flag. Ten records are filled. The port reads them from the user's file.
 
-Not ported here: spells 3, 4, 8 and 9 (2, 5, 6 and 7 are in § 4.18; spells 0 and 1 have their pictures, § 4.14), the lines the
+Not ported here: spell 3 (2 and 5 to 7 are in § 4.18, 4, 8 and 9 in § 4.19; spells 0 and 1 have their pictures, § 4.14), the lines the
 program prints for blows and levels.
 
 ### 4.14 Spell pictures, a wall click, locked controls (2026-12-27)
@@ -640,13 +640,16 @@ program's. Compared: the far segment, the listed parts of the data segment (with
 `7fb6`, `8080`), and in order the sounds asked for, the block script calls, the animation file asked for, and every
 run of an animation or palette fade (`0845:0d5e`) with its frames, ticks, place and restore flag. Spell 2 took its cost
 at every strength (25 to 59 casts each), 5 and 6 too (21 to 39). Null controls (another generator word, other numbers
-in the harm tables, other walls) differ. 40 casts lit the dark level, 73 blows broke a mark.
+in the harm tables, other walls) differ. 40 casts froze level 11, 73 blows broke a mark.
+
+> **Correction (round 26):** round 25 called the effect on level 11 a light that goes out. It is a freeze of the
+> level's swamp that thaws; see § 4.19.
 
 | Spell | Routine | What the program does | Grade |
 |---|---|---|---|
-| 2 | `2d1b:03a5` | on level 11 lights the level (timed effect of kind 8; word `8080` bit 4). Strengths 0 to 2: one size of harm, kind 3, to the monsters of the square ahead (`2d8a:0047`: only to the first if it is large, except on level 22). Strength 3: dice of harm to each (`2d1b:0843`), one that would die is taken away at once; a mark (bit 4 of the square's byte +9) is put on the square and broken again if one is left standing | harness |
+| 2 | `2d1b:03a5` | on level 11 freezes the level (timed effect of kind 8; word `8080` bit 4). Strengths 0 to 2: one size of harm, kind 3, to the monsters of the square ahead (`2d8a:0047`: only to the first if it is large, except on level 22). Strength 3: dice of harm to each (`2d1b:0843`), one that would die is taken away at once; a mark (bit 4 of the square's byte +9) is put on the square and broken again if one is left standing | harness |
 | 2 | `2d1b:0a2b` | the party's blow at a marked square breaks the mark instead of striking | harness |
-| 2 | `2d1b:078f` | the light goes out: word `8080` bit 4 off, on level 11 a palette fade | harness (the fade call); the palettes themselves are not compared and the light and dark of level 11 are not drawn by the remake |
+| 2 | `2d1b:078f` | the freeze ends: word `8080` bit 4 off, on level 11 a palette fade | harness (the fade call); the palettes: § 4.19 |
 | 5 | `2d4d:0027` | one size of harm, kind 0x80, ahead, with the word `2144` up so nothing is redrawn; then its two runs of pictures | harness |
 | 6 | `2d28:0027` | its picture four times, then one size of harm, kind 5, ahead; leaves word `7fb6` set | harness |
 | 7 | none | the table has no routine: the cost is paid | code; cost and dispatch as for the others |
@@ -658,8 +661,55 @@ The first spell also leaves `7fb6` set (`2d83:03a4`); the port had missed it (fo
 frames painted with the level's see-through tables over the screen as it was, the palette fade of spell 2 (colours
 below 128: no red, green the mean, blue twice it, from `2d1b:015f`), the per-frame hook of spell 6 (`2d28:0230`, a
 palette flicker and its sound) not ported, one sound at the start instead. Seen in the browser for spells 2 (strengths
-1 and 3), 5 and 6 (strength 3); colours looked right. Spell 6's picture runs over the edge of the view's opening; whether
-the game clips it is not compared. Nothing is compared with the running game.
+1 and 3), 5 and 6 (strength 3); colours looked right. Spell 6's picture runs over the edge of the view's opening, as the
+program's copy does (§ 4.19). Nothing is compared with the running game.
+
+### 4.19 Spells 4, 8 and 9, things that act on members, rest and level 11 (2026-12-27, round 26)
+
+**Spells.** Harness: `SPELLS=2,6,5,4,8,9 turns.py spells 280`: 280 made-up worlds, 15,102 runs, 2,136 strength
+buttons, none without verdict, none different; 15 to 57 casts that reached their picture per spell and strength; 33
+casts of spell 4 pushed 83 monsters.
+
+| Spell | Routine | What the program does | Grade |
+|---|---|---|---|
+| 4 | `2d15:0027` | three runs of one picture file (the third backwards). Strengths 0 and 1: every monster of the square ahead is moved eight steps on in the party's direction, only when the square beyond is free of monsters, marks and a wall of one kind; each moved monster's id is told to the block script of the square beyond (flag 0x800). Strengths 2 and 3: a harm per strength (two words at `0a62`), kind 0x80, nobody's sum | harness |
+| 8, 9 | `2d07:0008` | one cloud picture, frame by frame, three ticks each, then harm 15 of kind 6 to each monster ahead | harness |
+
+**Script functions of the things' scripts** (`magic.ts` `itemFunction`; `turns.py magic`, 300 worlds, 26,961 runs,
+414 to 901 calls of each harnessed one):
+
+| Function | What it does | Grade |
+|---|---|---|
+| 62 `0fbe:1515` | answers 0 | harness |
+| 115 `0fbe:2290` | ends a member's marks and timed effects of kinds first to last (`0bbc:0365`) | harness |
+| 150 `0fbe:2a1f` | the next monster on a square after a given one (-1: from the start), or -1 | harness |
+| 158 `0fbe:2c5c` | a condition (0x40, 0x80, 0x1000) takes a member by a chance in a hundred unless a given mark is set (`2d00:007b`, the routine of the monsters' blows) | harness; the line it says for poison: code |
+| 170 `2cef:02ef` | all hit points back, a fallen member up, poison ended; with a picture | harness (memory and sound); the picture is not ported |
+| 176 `0fbe:2f7d` | flashes colours 2 to 127: the bits of the argument half way to full, the others halved (`0845:0f86`) | code |
+| 184 `0fbe:336f` | redraws the view | code |
+
+> **Correction:** `0bbc:0365` has seven kinds; kind 7 ends mark 0x1000 and kind 6 has none. The port had five.
+
+The monsters' blow that poisons goes through the same routine as 158, which says a line; the remake's blows do not
+say it (**code**, open).
+
+**Resting** (`camp.ts`). The rest loop calls `2d1b:0be7` once, after its settling passes; the port had missed it (the
+camp's harness had it stubbed). A square's mark 0x10 goes, leaving 0x40 when both of its first two sides are clear;
+0x40, or else 0x80, goes at the next rest. Harness: `camp.py`, 300 made-up rests, 289 with a verdict and 11 without,
+with 24 marked squares each; a control with other wall tables differs. The rest loop calls the monsters', doors' and
+flying things' timers and not the members' effects, so a freeze does not run down while the party rests (**code**, by
+the calls of the camp unit; the remake does the same).
+
+**Level 11.** Spell 2 does not light the level: `2d1b:00b2`, when level 11 is loaded, reads 384 bytes of
+`SWAMPICE.COL` (colours 0 to 127) into a second palette; the cast exchanges it with the level's own, and the end of
+the effect exchanges them back (`2d1b:0431`, `078f`). Nothing else in the program reads the bit (**code**, a byte
+search). The remake draws it (**code**); seen in the browser, not compared with the game. The thaw changes the colours
+at once, where the program fades over 40 ticks.
+
+**Edge of a spell's picture** (**code**). `0845:0d5e` draws into a hidden page at the given place plus the file's
+offset, with no window, and copies to the screen the rectangle of the file's width and height at the given place. So a
+picture larger than the view runs over the frame, and rows or columns outside the rectangle are not shown. The remake
+copies the same rectangle.
 
 ## 5. Clocks
 
@@ -786,7 +836,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 140 | `2d5f:009d` | 26 | 0 | - | open |
 | 132 | `0fbe:2798` | 25 | 0 | - | open |
 | 92 | `0fbe:1c17` | 18 | 5 | - | harness, ported |
-| 150 | `0fbe:2a1f` | 21 | 1 | - | open |
+| 150 | `0fbe:2a1f` | 21 | 1 | - | harness, ported |
 | 24 | `2d2c:00a2` | 21 | 0 | load the door pictures and set what each door stage lets through | harness, ported |
 | 133 | `0fbe:27f6` | 21 | 0 | does anybody have a thing of a kind (pack, hand, worn) | harness, ported |
 | 136 | `0fbe:2922` | 21 | 0 | - | open |
@@ -816,7 +866,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 38 | `0fbe:0c4d` | 10 | 2 | screen pages swapped back (drawing) | code, stepped over |
 | 76 | `0fbe:1870` | 12 | 0 | make a thing and put it in the pack; dropped again when the pack is full | harness (stand-ins under it), ported |
 | 172 | `0fbe:2f13` | 12 | 0 | - | open |
-| 176 | `0fbe:2f7d` | 1 | 10 | - | open |
+| 176 | `0fbe:2f7d` | 1 | 10 | - | code, ported |
 | 189 | `0fbe:3457` | 11 | 0 | - | open |
 | 16 | `0fbe:037f` | 10 | 0 | put an existing item on a square | harness, ported |
 | 59 | `0fbe:122c` | 6 | 4 | the play screen comes back after a full picture | code, ported |
@@ -845,16 +895,16 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 151 | `0fbe:2a97` | 4 | 0 | - | open |
 | 153 | `0fbe:2ba4` | 4 | 0 | - | open |
 | 157 | `0fbe:2c12` | 4 | 0 | - | open |
-| 158 | `0fbe:2c5c` | 3 | 1 | - | open |
+| 158 | `0fbe:2c5c` | 3 | 1 | - | harness, ported |
 | 167 | `0fbe:2eca` | 3 | 1 | the block beside a block | harness, ported |
 | 180 | `2d5f:00e8` | 4 | 0 | - | open |
 | 31 | `2d5f:0124` | 3 | 0 | - | open |
 | 32 | `2d5f:0129` | 3 | 0 | - | open |
-| 115 | `0fbe:2290` | 2 | 1 | - | open |
+| 115 | `0fbe:2290` | 2 | 1 | - | harness, ported |
 | 129 | `0fbe:2647` | 0 | 3 | has a key or click cut the wait short | stand-in: at once |
 | 165 | `0fbe:2e3f` | 3 | 0 | - | open |
 | 182 | `2d0a:002f` | 3 | 0 | - | open |
-| 184 | `0fbe:336f` | 2 | 1 | - | open |
+| 184 | `0fbe:336f` | 2 | 1 | - | code, ported |
 | 50 | `0fbe:0fe7` | 2 | 0 | - | open |
 | 93 | `0fbe:333f` | 2 | 0 | - | open |
 | 108 | `0fbe:2087` | 0 | 2 | - | harness, ported |
@@ -863,7 +913,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 171 | `0fbe:05fa` | 0 | 2 | change a thing's kind or value | harness, ported |
 | 186 | `2d5f:0138` | 2 | 0 | - | open |
 | 13 | `2d50:003e` | 0 | 1 | - | open |
-| 62 | `0fbe:1515` | 0 | 1 | - | open |
+| 62 | `0fbe:1515` | 0 | 1 | - | harness, ported |
 | 74 | `0fbe:308b` | 0 | 1 | the sound of a swing with a kind of thing | harness, ported |
 | 84 | `0fbe:3244` | 0 | 1 | can the member pay for a spell | harness, ported |
 | 101 | `0fbe:334b` | 1 | 0 | - | open |
@@ -877,7 +927,7 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 166 | `0fbe:2e7d` | 1 | 0 | - | open |
 | 168 | `0fbe:2ec1` | 1 | 0 | - | open |
 | 169 | `0fbe:2ef6` | 0 | 1 | a thing is put in the hand | code, ported |
-| 170 | `2cef:0039` | 0 | 1 | - | open |
+| 170 | `2cef:0039` | 0 | 1 | - | harness, ported (no picture) |
 | 175 | `2d5f:00d4` | 1 | 0 | - | open |
 | 177 | `0fbe:3081` | 1 | 0 | - | open |
 | 183 | `0fbe:3218` | 1 | 0 | - | open |
