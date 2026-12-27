@@ -24,7 +24,7 @@ export const OUT = 'build/lol-remake/graph.json';
 
 export type Val = number | ['c', number, Val[]] | ['o', number, Val, Val] | ['u', number, Val] | ['v', string];
 export interface Atom { key: string; value: number; op: 'eq' | 'ne' | 'lt' | 'ge' | 'le' | 'gt' }
-export interface Effect { key: string; fn: number; args: (number | null)[]; needs: Atom[] }
+export interface Effect { key: string; fn: number; args: (number | null)[]; needs: Atom[]; /** for the parts search: a wall value worked out from walls as they stand */ expr?: Val }
 export interface Site { level: number; block: number; bit: number; effects: Effect[]; truncated: boolean }
 
 /** an expression that has grown past reading is forgotten (a sum in a loop) */
@@ -41,15 +41,23 @@ function capped(v: Val): Val {
 const BINARY = ['and', 'or', 'eq', 'ne', 'lt', 'le', 'gt', 'ge'] as const;
 const s16 = (v: number) => (v << 16) >> 16;
 
+/** `partsgraph.ts` asks for more: tests of a wall and of the party's square, and the effects that move the party or
+ *  change a wall. The other users of the graph get what they got before */
+let EXT = false;
+
 /** the fact a value reads, or null */
 function fact(v: Val): string | null {
   if (typeof v === 'number') return null;
   if (v[0] !== 'c') return null;
   const [, fn, a] = v, n = (i: number) => (typeof a[i] === 'number' ? (a[i] as number) & 0xffff : null);
   if (fn === 8 && n(0) !== null) return `flag:${n(0)}`;
+  if (EXT && fn === 1 && n(0) !== null && n(1) !== null) return `wall:${n(0)}:${n(1)! & 3}`;
+  if (EXT && fn === 47 && n(0) === 0) return 'party';
   if (fn === 45 && n(0) !== null) return `global:${n(0)}`;
   if (fn === 83) return 'hand';
   if (fn === 18 && n(1) === 4 && typeof a[0] !== 'number' && a[0]![0] === 'c' && a[0]![1] === 83) return 'handkind';
+  // the kind of the thing the function was told of (a blow's weapon): for the search it is one that is had
+  if (EXT && fn === 18 && n(1) === 4 && typeof a[0] !== 'number' && a[0]![0] === 'v' && a[0]![1] === 'item') return 'handkind';
   if (fn === 133 && n(1) !== null) return `has:${n(1)}`;
   if (fn === 165 && n(2) !== null) return `has:${n(2)}`;
   if (fn === 172 && n(0) !== null) return `has:${n(0)}`;
@@ -96,11 +104,18 @@ export function effectOf(fn: number, a: (number | null)[]): string | null {
     case 120: return `spell:${u(0)}`;
     case 105: return 'ending';
     case 70: return 'money';
-    default: return null;
+    default: return EXT ? extEffect(fn, a) : null;
   }
 }
+function extEffect(fn: number, a: (number | null)[]): string | null {
+  if (fn === 15) return a[0] === null || a[0] === undefined ? null : `give:${a[0]! & 0xffff}`;   // made, then put or carried
+  if (fn === 48 && a[0] === 0) return 'move';
+  if (fn === 72) return 'timer';
+  if (fn === 132) return 'wall:next';
+  return null;
+}
 
-interface Run { i: number; sp: number; frame: number; result: Val; st: Val[]; vars: Val[]; needs: Atom[]; known: Map<string, Val> }
+interface Run { i: number; sp: number; frame: number; result: Val; st: Val[]; vars: Val[]; needs: Atom[]; known: Map<string, Val>; /** this way told the door's button to leave the door alone (function 134) */ held?: boolean; /** backward jumps taken, by target */ back?: Record<number, number> }
 
 /** all ways through one function for one event */
 function walk(code: EmcInstruction[], at: Map<number, number>, start: number, block: number, bit: number): { effects: Effect[]; truncated: boolean } {
@@ -112,12 +127,25 @@ function walk(code: EmcInstruction[], at: Map<number, number>, start: number, bl
   first.vars[5] = block; first.vars[6] = ['v', 'lastDir'];
   const todo: Run[] = [first];
   let steps = 0, truncated = false;
+  /** for the parts search: the tests already passed on arriving at a branch in one same state */
+  const arrived = new Map<string, Set<string>[]>();
+  const covered = (r: Run): boolean => {
+    const key = `${r.i}|${r.held ? 1 : 0}|${JSON.stringify([r.st.slice(r.sp, 100), r.vars, r.result])}`;
+    const now = new Set(r.needs.map(n => `${n.key} ${n.op} ${n.value}`)), list = arrived.get(key) ?? arrived.set(key, []).get(key)!;
+    if (list.some(old => [...old].every(n => now.has(n)))) return true;
+    list.push(now);
+    return false;
+  };
   while (todo.length) {
     const r = todo.pop()!;
     for (;;) {
       if (++steps > 600000) return { effects: [...effects.values()], truncated: true };
       const x = code[r.i];
-      if (!x) break;
+      if (!x) {
+        // a way that ends without having kept the door's button from working
+        if (EXT && !r.held && effects.size < 2000) effects.set(`free|${JSON.stringify(r.needs)}`, { key: 'free', fn: -1, args: [], needs: [...r.needs] });
+        break;
+      }
       r.i++;
       const p = x.param, push = (v: Val) => { r.sp--; r.st[r.sp] = capped(v); }, pop = (): Val => r.st[r.sp++] ?? 0;
       const jump = (to: number) => { r.i = at.get(to) ?? code.length; };
@@ -126,6 +154,12 @@ function walk(code: EmcInstruction[], at: Map<number, number>, start: number, bl
       if (r.sp < 1 || r.sp > 120) { truncated = true; break; }
       switch (x.opcode) {
         case 0: {
+          // for the parts search a way goes round a loop a bounded number of times: enough for a counted loop, few for a wait
+          if (EXT && (at.get(p & 0x7fff) ?? code.length) < r.i - 1) {
+            const n = (r.back?.[p] ?? 0) + 1;
+            if (n > 24) { stop(); r.held = true; break; }
+            r.back = { ...r.back, [p]: n };
+          }
           // a loop: the same place in the same state has been walked
           const key = `${p}|${r.sp}|${JSON.stringify([r.st.slice(r.sp, 100), r.vars, r.result, r.needs.length])}`;
           if (seen.has(key)) stop(); else { seen.add(key); jump(p & 0x7fff); }
@@ -161,17 +195,23 @@ function walk(code: EmcInstruction[], at: Map<number, number>, start: number, bl
           const consts = args.map(v => (typeof v === 'number' ? v & 0xffff : null));
           const key = effectOf(fn, consts);
           if (key) {
-            const id = `${key}|${JSON.stringify(r.needs)}`;
-            if (!effects.has(id) && effects.size < 2000) effects.set(id, { key, fn, args: consts, needs: [...r.needs] });
+            const expr = EXT && fn === 0 && consts[2] === null && consts[0] != null ? args[2]! : undefined;
+            const id = `${key}|${JSON.stringify(r.needs)}${expr === undefined ? '' : JSON.stringify(expr)}`;
+            if (!effects.has(id) && effects.size < 2000) effects.set(id, { key, fn, args: consts, needs: [...r.needs], ...(expr === undefined ? {} : { expr }) });
           }
           if (fn === 7 && consts[0] != null) r.known.set(`flag:${consts[0]}`, consts[1] ? 1 : 0);
           if (fn === 46 && consts[0] != null && typeof args[1] === 'number') r.known.set(`global:${consts[0]}`, args[1]);
+          // a wall set by this way is not tested against what it was before
+          if (EXT && (fn === 0 || fn === 52 || fn === 132) && consts[0] != null) for (let i = 0; i < 4; i++) r.known.delete(`wall:${consts[0]}:${i}`);
+          if (EXT && fn === 134) r.held = consts[0] !== 0;
           const call = capped(['c', fn, args]);
           const f = fact(call);
           r.result = f && r.known.has(f) ? r.known.get(f)! : call;
           break;
         }
         case 15: {
+          // a way that has passed every test an earlier one passed here, in the same state, finds nothing new
+          if (EXT && covered(r)) { stop(); r.held = true; break; }
           const v = pop();
           if (typeof v === 'number') { if (v === 0) jump(p & 0x7fff); break; }
           const id = JSON.stringify(v);
@@ -217,7 +257,8 @@ function walk(code: EmcInstruction[], at: Map<number, number>, start: number, bl
 
 export const INIT_FN = 0x400, DEATH_FN = 0x404;
 
-export function graph(a: Assets): Site[] {
+export function graph(a: Assets, ext = false): Site[] {
+  EXT = ext;
   const sites: Site[] = [];
   for (const level of a.levels) {
     for (const file of [level.inf, level.ini]) {

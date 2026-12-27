@@ -426,6 +426,41 @@ health refilled, 11 monsters removed (35 before), 3 placements (7 before), no mo
 the 73 links listed for the way to the ending, 6 were matched by level changes and the flag it set, and most of those
 only after a placement.
 
+## Round 34: the connected parts (2026-12-27)
+
+**Tool.** `npx tsx tools/landsoflore/remake/partsgraph.ts [--cut walls|levels|moves|doors]` builds, for the 29
+levels, the parts joined on foot by the port's step rule and, as edges, what the graph of `questgraph.ts` (read
+in a wider mode) says the square, thing and level functions can change: walls, level changes and moves, flags,
+global words, things made or put down, members. It searches from a new game. Output only in `build/lol-remake/`.
+
+**Result.** The ending call is reached. **This is a necessary condition, not a proof that the game can be
+finished** (code grade): facts only accumulate (a wall once open stays in the set), a need is checked one value
+at a time, loops in a script are walked a bounded number of times, 137 effects with an argument left open are
+ignored (111 of them moves), and monsters, money and damage do not exist in it. 2,250 sites, 302 parts, 242
+reached, 28 levels with a reached square. No edge was entered by hand. Null controls: with no wall changes, no
+level changes, no doors or no moves the ending is not reached.
+
+**Three faults of the search that had hidden or invented a way** (ours, in the tool): long script functions were
+cut off, losing the things they make; a thing put into a level was taken as had at once; a test on the kind of
+the thing that struck was not recorded.
+
+**Walked with player commands** (debug aids counted: health refills, removed monsters, money), from saves of the
+chained game, in pieces:
+- The open way from level 6 to 7 passes.
+- A part of level 7 that looked closed has a way back to level 6.
+- One more way that had stayed shut opens too, once what the graph lists for it is had.
+- A thing on the floor is picked up by the picture last drawn, so a bot must draw the view (`view()`) every
+  step, as the shell does. Without that, nothing can be picked up.
+
+Not walked: the rest of level 7 and everything after it.
+The pick-up was done after placing the party once on the thing's square, which a search by keys also reaches
+on foot; the probe that did it removes monsters without counting them. These pieces are not one unbroken game. No fault of the engine was found in them.
+
+**Level functions 1025 to 1027 (corrects rounds 31 and 32).** Three of the program's timer records (DS:2298,
+numbers 5 to 7) call a routine that runs function 1025, 1026 or 1027 of the level's script; script function 72
+sets the timers (read in the listing and the records, not run). The port does the same
+(`scriptTimers`, `runTimers`). Round 33 was right.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size

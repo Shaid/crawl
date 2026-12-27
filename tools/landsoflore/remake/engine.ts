@@ -668,7 +668,7 @@ const LOOKS: [number, number][] = [[ANIM, 3], [VARIANTS, FRAMES + 3 * SLOT - VAR
 const partyName = (s: LolState): Uint8Array => champions(s.world.exe)[Math.max(0, s.champion)]!;
 
 /** the template numbers of the four champions, in the order of the list (`2d2c` +0x1470: code) */
-const CHAMPION_IDS = [-9, -1, -8, -5];
+export const CHAMPION_IDS = [-9, -1, -8, -5];
 
 /** `2d2c:135f` (code): the starting money, three things in the first places of the carried row, and the eight words of
  *  variable 6. The numbers are read from the program, not written here */

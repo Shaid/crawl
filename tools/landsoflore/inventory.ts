@@ -64,17 +64,20 @@ export function scrollRow(g: HandMemory, step: number, shift = false): void {
   g.w16(SCROLL, at);
 }
 
+/** the program's one pair of kinds that make a third thing when put on each other, and what they make (code) */
+export const COMBINED = { pair: [0x119, 0xdc], makes: 0x118 } as const;
+
 /**
- * A click on place `n` of those shown: hand and place change over. One pair of kinds (0x119 and 0xdc) makes a third
- * thing (0x118) in the place instead; the program shows an animation there, which the remake leaves out.
+ * A click on place `n` of those shown: hand and place change over. The pair of `COMBINED` makes its third
+ * thing in the place instead; the program shows an animation there, which the remake leaves out.
  */
 export function clickPlace(g: HandMemory, n: number, h: HandHost): void {
   const at = (g.u16(SCROLL) + n) % ROW_PLACES, hand = g.u16(HAND), there = g.u16(ROW + 2 * at);
   const a = kindOf(g, hand), b = kindOf(g, there);
-  if ((a === 0x119 || b === 0x119) && (a === 0xdc || b === 0xdc)) {
+  if (COMBINED.pair.every(k => a === k || b === k)) {
     deleteItem(g, hand); deleteItem(g, there);
     setHand(g, 0, h);
-    g.w16(ROW + 2 * at, makeItem(g, 0x118));
+    g.w16(ROW + 2 * at, makeItem(g, COMBINED.makes));
     return;
   }
   setHand(g, there, h);
