@@ -51,6 +51,10 @@ export interface TimPorts {
   buttons(strings: number[]): void;
   buttonCount(): number;
   sound(id: number): void;
+  /** actions 11 and 12: a music number's file is loaded; it is played */
+  music(id: number, play: boolean): void;
+  /** a recorded line, of a script's speaker or (null) the first member; false when that character is not there */
+  voice(speaker: number | null, string: number): boolean;
   /** the conversation starts or ends */
   scene(on: boolean): void;
   random(): number;
@@ -136,9 +140,10 @@ function exec(r: TimRun, p: TimPorts, a: number[]): void {
   else if (n === 3) p.give(a[1]!, a[2]!, a[3]!);
   else if (n === 4) p.party(a[1]!, a[2]!);
   else if (n === 6) copyRegion(r, a.slice(1, 9).map(v => (v << 16) >> 16));
-  else if (n === 7) p.say(a[3]!);                        // a character's line, as function 94 prints it
-  else if (n === 13) p.say(a[1]!);                  // speech with its text (there is no speech in the remake)
+  else if (n === 7) { if (p.voice((a[1]! << 16) >> 16, a[3]!)) p.say(a[3]!); }   // a character's line, as function 94 has it
+  else if (n === 13) { p.voice(null, a[1]!); p.say(a[1]!); }        // a line with its text, as function 122 has it
   else if (n === 10) p.clearText();
-  else if (n === 11 || n === 12 || n === 14) p.sound(a[1]!);
+  else if (n === 11 || n === 12) p.music(a[1]!, n === 12);
+  else if (n === 14) p.sound(a[1]!);
   else if (n !== 2 && n !== 5 && n !== 9) p.skipped(`Timed-script action ${n} is not ported yet`);
 }

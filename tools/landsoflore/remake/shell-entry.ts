@@ -22,7 +22,7 @@ export const LOL_KEYMAP: Record<string, { cmd: LolCmd; repeat: boolean }> = {
 };
 
 export const describeEvent = (e: LolEvent): string | null =>
-  e.type === 'sound' || e.type === 'music' ? null : e.type === 'blocked' ? 'You can\'t go that way.' : e.type === 'note' ? e.text : `error: ${e.text}`;
+  e.type === 'sound' || e.type === 'music' || e.type === 'load-music' || e.type === 'speech' || e.type === 'hush' ? null : e.type === 'blocked' ? 'You can\'t go that way.' : e.type === 'note' ? e.text : `error: ${e.text}`;
 
 export const lolEntry: EngineEntry = {
   id: 'lol',
@@ -36,7 +36,7 @@ export const lolEntry: EngineEntry = {
   },
   hints: {
     keymap: LOL_KEYMAP,
-    help: 'W/S step, A/D sidestep, Q/E turn; Space, or a click on the view, uses the wall ahead. PageUp / PageDown jump to another level (the remake\'s own keys). Space, a click or 1 to 3 read on and answer. A click takes up a thing on the floor; with one in hand, a click low in the view puts it down, and the row below stores it. Monsters walk, close in and strike; a click on the weapon in a member\'s panel strikes back. The button under the weapon in a panel opens the four strengths of the spell chosen in the list at the top left; a healing then asks for a click on the panel it is for. Sound and music play once their clips are made (npm run lol:sound).',
+    help: 'W/S step, A/D sidestep, Q/E turn; Space, or a click on the view, uses the wall ahead. PageUp / PageDown jump to another level (the remake\'s own keys). Space, a click or 1 to 3 read on and answer. A click takes up a thing on the floor; with one in hand, a click low in the view puts it down, and the row below stores it. Monsters walk, close in and strike; a click on the weapon in a member\'s panel strikes back. The button under the weapon in a panel opens the four strengths of the spell chosen in the list at the top left; a healing then asks for a click on the panel it is for. Sound, music and the recorded voices play once their files are made (npm run lol:sound); V switches the voices off and on.',
     describeEvent,
     hud: (v: LolView) => [`level ${v.level} (${v.wallSet})  x ${v.x} y ${v.y}  facing ${'NESW'[v.facing]}`],
     viewFactory: async ctx => (await import('./view-factory')).createLolView(ctx),

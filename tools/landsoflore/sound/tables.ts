@@ -32,8 +32,29 @@ export function musicList(exe: Uint8Array): { file: string; sound: number }[] {
   return list;
 }
 
+/** the effect's word of priority (`067a:0417`) */
+export function effectPriority(exe: Uint8Array, id: number): number {
+  return s16(exe, TABLES + 0x9e4 + 4 * id);
+}
+
 /** the samples of a Creative Voice file as -1..1, and their rate; null when it is not one, or is packed */
 export function vocSamples(data: Uint8Array): { samples: Float32Array; rate: number } | null {
+  const raw = vocRaw(data);
+  return raw && { samples: Float32Array.from(raw.bytes, v => (v - 128) / 128), rate: raw.rate };
+}
+
+/** an 8-bit mono WAV of unsigned samples */
+export function wav8(samples: Uint8Array, rate: number): Uint8Array {
+  const n = samples.length, b = new Uint8Array(44 + n + (n & 1)), d = new DataView(b.buffer);
+  const s = (o: number, t: string) => { for (let i = 0; i < t.length; i++) b[o + i] = t.charCodeAt(i); };
+  s(0, 'RIFF'); d.setUint32(4, b.length - 8, true); s(8, 'WAVE'); s(12, 'fmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+  d.setUint32(24, rate, true); d.setUint32(28, rate, true); d.setUint16(32, 1, true); d.setUint16(34, 8, true); s(36, 'data'); d.setUint32(40, n, true);
+  b.set(samples, 44);
+  return b;
+}
+
+/** the samples as they stand (unsigned 8-bit), and their rate */
+export function vocRaw(data: Uint8Array): { bytes: Uint8Array; rate: number } | null {
   if (String.fromCharCode(...data.subarray(0, 19)) !== 'Creative Voice File') return null;
   const parts: Uint8Array[] = [];
   let rate = 0;
@@ -47,8 +68,8 @@ export function vocSamples(data: Uint8Array): { samples: Float32Array; rate: num
     p += 4 + length;
   }
   if (!rate) return null;
-  const samples = new Float32Array(parts.reduce((n, b) => n + b.length, 0));
+  const bytes = new Uint8Array(parts.reduce((n, b) => n + b.length, 0));
   let at = 0;
-  for (const b of parts) for (const v of b) samples[at++] = (v - 128) / 128;
-  return { samples, rate };
+  for (const b of parts) { bytes.set(b, at); at += b.length; }
+  return { bytes, rate };
 }

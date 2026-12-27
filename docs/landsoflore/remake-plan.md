@@ -236,6 +236,15 @@ differs. Taken now: run the user's driver offline for clips (as `eotb3:sound` do
 5. Speech (`.TLK`, plain samples; the lines that name a file are the script functions that speak).
 6. The level changes and places where the program itself (not a script) starts music.
 
+## Round 28: sound made right, voices (2026-12-27)
+
+- Done (rules § 4.21): the driver's rate (72 a second) and the file of the FM effects from the program; loudness by
+  distance and walls, sample or FM, the four voices, who speaks and which recording, compared with the program on
+  made-up state (1,900 vectors); the program's own music; recorded lines extracted and played; V switches them.
+- Re-run `npm run lol:extract` is not needed; re-run `npm run lol:sound` (several minutes; about 230 MB of recorded
+  lines; `-- --no-voices` leaves them out, `-- --voices-only` makes only them).
+- Open: nobody has listened; a TypeScript `ALFX.DRV`; scripts that wait for a line to end.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size

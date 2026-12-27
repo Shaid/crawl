@@ -31,6 +31,7 @@ import { addMember, removeMember, startGoods, clearItems, drawPanel, makeItem, I
 import { backdrop, classFromImage, drawPage, drawSlot, memberField, PLACES, setMemberField, slotClick, type PageOp } from '../invpage.ts';
 import { MONEY, pay, PILES, price, receive, rowFull, swapFromRow } from '../money.ts';
 import { clickPlace, deleteHand, drawRow, HAND, itemIcon, itemProperty, kindOf, makeInHand, ROW, scrollRow, setHand, useOnMember, type HandHost, type RowOp } from '../inventory.ts';
+import { loudness, letterOf, speakerOf, type MemberSeen } from '../sound/request.ts';
 import { champions, named, emptyTalk, fontOf, getString, say, textNative, windowOf, type BoxLine, type Buttons, type Talk, type TextAssets } from './talk.ts';
 import { copyRegion, openPicture, emptyTimRun, timArm, timLoad, timStep, TIM_TICKS, type Part, type Picture, type TimPorts, type TimRun } from './tim-run.ts';
 
@@ -61,7 +62,10 @@ export type LolCmd =
   | { kind: 'attack'; member: number }
   | { kind: 'rowScroll'; step: -1 | 1 }
   | { kind: 'select'; step: 1 | -1 };
-export type LolEvent = { type: 'blocked' } | { type: 'sound'; id: number } | { type: 'music'; track: number } | { type: 'note'; text: string } | { type: 'error'; text: string };
+/** `sound`: an effect by its number, with the loudness of one heard from a square (0 to 240; none: full). `music` plays
+ *  a number from 250 on (0 stops), `load-music` only loads its file (the FM effects are played from it). `speech`: a
+ *  recorded line by level, string number and speaker's letter; `hush`: the reader has read on (the remake's rule) */
+export type LolEvent = { type: 'blocked' } | { type: 'sound'; id: number; volume?: number } | { type: 'music'; track: number } | { type: 'load-music'; track: number } | { type: 'speech'; level: number; id: number; ch: number } | { type: 'hush' } | { type: 'note'; text: string } | { type: 'error'; text: string };
 
 export interface LolView {
   level: number; wallSet: string; block: number; x: number; y: number; facing: number;
@@ -158,7 +162,8 @@ function host(st: () => LolState) {
     switch (name) {
       case 'script': runScript(s, args[0]!, args[1]!); return 0;
       case 'blocked': s.events.push({ type: 'blocked' }); return 0;
-      case 'sound': case 'soundAt': s.events.push({ type: 'sound', id: args[0]! }); return 0;
+      case 'sound': s.events.push({ type: 'sound', id: args[0]! }); return 0;
+      case 'soundAt': heard(s, args[0]!, args[1]!); return 0;
       case 'doorSwitch': s.g.doorSwitch(args[0]!, args[2]!); return 0;
       case 'setHand': s.g.w16(0x8048, args[0]!); return 0;
       // is the pointer on the wall's decoration? A key press (no pointer) counts as a hit (ours)
@@ -184,7 +189,7 @@ function host(st: () => LolState) {
         return 0;
       }
       case 'killMonsters': {
-        const g = s.g, to: MonsterHost = { ...floor(s), sound: id => { s.events.push({ type: 'sound', id }); } };
+        const g = s.g, to: MonsterHost = { ...floor(s), sound: (id, b) => heard(s, id, b) };
         killInBlock(g, args[0]!, { state: (at, v) => setState(g, at, v, farByte(s.world.exe), to), move: (at, x, y) => moveMonster(g, at, x, y, to) });
         return 0;
       }
@@ -197,6 +202,30 @@ function host(st: () => LolState) {
 }
 
 const s16 = (v: number) => (v << 16) >> 16;
+
+/** `067a:02f5`: an effect from a block, fainter with the distance and behind walls, not heard past fifteen squares */
+function heard(s: LolState, id: number, block?: number): void {
+  if (block === undefined) { s.events.push({ type: 'sound', id }); return; }
+  const volume = loudness(s.g, farByte(s.world.exe), s.g.u16(L.party), block);
+  if (volume !== null) s.events.push({ type: 'sound', id, volume });
+}
+
+const members = (s: LolState): MemberSeen[] => [0, 1, 2, 3].map(m => {
+  const r = record(s.g, m);
+  return { active: !!(r[0]! & 1), initial: r[2]!, who: s16(r[0x0e]! | (r[0x0f]! << 8)) };
+});
+
+/** a recorded line: of the script's speaker (null: the character is not there), or of the first member */
+function voice(s: LolState, speaker: number | null, id: number): boolean {
+  const party = members(s);
+  const who = speaker === null ? 0 : speakerOf(speaker, s.g.ds[0x7fe3]!, party);
+  if (who === null) return false;
+  s.events.push({ type: 'speech', level: s.level, id, ch: letterOf(who, party) });
+  return true;
+}
+
+/** the lost party's music (`2d56:13a9`) and the level's (`2d2c`: the end of loading a level plays DS:0cf4) */
+const LOST_MUSIC = 0x145;
 
 /** a string of the running script's text table */
 function scriptText(s: LolState, n: number): string {
@@ -254,6 +283,8 @@ function timPorts(s: LolState): TimPorts {
   return {
     file: name => s.world.tims?.[name],
     say: (id, args = []) => { const m = named(text(id), args, [partyName(s)]); say(s.g, s.world.text, s.talk, m.line, m.args); },
+    music: (id, play) => { s.events.push({ type: play ? 'music' : 'load-music', track: id }); },
+    voice: (speaker, id) => voice(s, speaker, id),
     clearText: () => { s.talk.lines = []; s.talk.x = 0; s.talk.line = 0; },
     buttons: ids => { s.talk.buttons = ids.length ? { labels: ids.map(id => [...text(id)]), selected: 1 } : null; },
     buttonCount: () => s.talk.buttons?.labels.length ?? 0,
@@ -314,9 +345,9 @@ function timNative(k: number, s: LolState, e: EmcState, ask: { tim: Held['tim'] 
   if (k === 27) return 1;
   // 98 (2d5f:179b) draws the button that says how to leave
   if (k === 98) { s.tim.label = e.arg(0); return 1; }
-  // 122 (0fbe:24e9): a spoken line with its text (no speech in the remake); 34 (0fbe:0aa2): the text window cleared
+  // 122 (0fbe:24e9): a spoken line with its text; 34 (0fbe:0aa2): the text window cleared
   // the numbers its text takes follow it on the script's stack (seen with a shop's price; code)
-  if (k === 122) { timPorts(s).say(e.arg(0), [1, 2, 3, 4, 5, 6, 7].map(i => e.arg(i))); return 1; }
+  if (k === 122) { voice(s, null, e.arg(0)); timPorts(s).say(e.arg(0), [1, 2, 3, 4, 5, 6, 7].map(i => e.arg(i))); return 1; }
   if (k === 34) { timPorts(s).clearText(); return 1; }
   if (k === 89) return 1;                                // lets go of a timed script's picture buffer (hyp): nothing to do
   if (k === 134) return 1;                               // the script the click handler of 13e8:0200 runs
@@ -360,6 +391,8 @@ function runFunction(s: LolState, e: EmcState, what: string, ini = false): void 
         if (k === 122) s.tim.said = false;               // a new spoken line
         const timed = timNative(k, s, state, ask);
         if (timed !== null) return timed;
+        // 94 (`0fbe:1cf7`): a character's line; one who is not in the party says nothing (`130a:03cd`)
+        if (k === 94 && !voice(s, state.sarg(0), state.arg(2))) return 1;
         const text = textNative(k, state, s.g, s.world.text, s.talk, s.level, id => s.events.push({ type: 'sound', id }), [partyName(s)]);
         if (text !== null) return text;
         s.missing[k] = (s.missing[k] ?? 0) + 1;
@@ -506,6 +539,7 @@ function enter(s: LolState, n: number): void {
   if (kept?.monsters) s.g.fs.set(kept.monsters, MONSTERS);
   if (kept?.flying) s.g.ds.set(kept.flying, FLYING);
   runScript(s, INIT, 0xffff);
+  s.events.push({ type: 'music', track: s.g.u16(0x0cf4) });
 }
 
 /** the remake's own jump to another level: the party keeps its square if it can stand there */
@@ -831,7 +865,7 @@ function monsterNative(k: number, s: LolState, e: EmcState): number | null {
     return 1;
   }
   if (k === 56) {
-    const host = { ...floor(s), sound: (id: number) => { s.events.push({ type: 'sound', id }); } };
+    const host = { ...floor(s), sound: (id: number, b?: number) => heard(s, id, b) };
     return placeMonster(s.g, Array.from({ length: 11 }, (_, i) => e.arg(i)), farByte(s.world.exe), host);
   }
   return null;
@@ -841,7 +875,7 @@ function monsterNative(k: number, s: LolState, e: EmcState): number | null {
 function fighting(s: LolState): FlyHost {
   const g = s.g, sound = (id: number) => { s.events.push({ type: 'sound', id }); };
   const h: FlyHost = {
-    ...floor(s), sound, cry: sound, soundAt: sound, levelGained: (m, skill) => { sound(0x76); note(s, `A level is gained (member ${m + 1}, skill ${skill + 1}).`); },
+    ...floor(s), sound: (id, b) => heard(s, id, b), cry: sound, soundAt: (id, b) => heard(s, id, b), levelGained: (m, skill) => { sound(0x76); note(s, `A level is gained (member ${m + 1}, skill ${skill + 1}).`); },
     far: farByte(s.world.exe),
     door: b => g.doorStart(b, 1),
     classWord: classFromImage(g, s.world.exe),
@@ -1027,9 +1061,11 @@ function itemNative(k: number, s: LolState, e: EmcState): number | null {
   // somebody's words (code; who is shown speaking is not worked out)
   if (k === 130) { say(s.g, s.world.text, s.talk, getString(s.g, s.world.text, s.level, e.arg(2)), []); return 1; }
   if (k === 112) return useUp(s.g, e.arg(0), floor(s));
-  // a recorded voice (`0fbe:33b5`, code): -2 asks whether one is playing, and here none ever is; -1 stops it and
-  // answers 1. Scripts wait in a loop on the question, so the wrong answer to it freezes them
-  if (k === 187) return e.arg(0) === 0xfffe ? 0 : 1;
+  // a recorded voice (`0fbe:33b5`, code): -2 asks whether one is playing, -1 stops it and answers 1. The scripts wait
+  // in a loop on the question, so a wrong 'yes' freezes them. The answer here is always no (ours): a script does not
+  // wait for the sound of a line, so the state does not depend on the clips, and the lines wait for one another in the
+  // mixer instead
+  if (k === 187) { if (e.arg(0) !== 0xfffe) { s.events.push({ type: 'hush' }); return 1; } return 0; }
   if (k === 15) return makeItem(s.g, e.arg(0), e.arg(1), e.arg(2));
   if (k === 73) return makeInHand(s.g, e.arg(0), e.arg(1), hand(s));
   if (k === 18) return itemProperty(s.g, e.arg(0), e.arg(1), hand(s));
@@ -1045,6 +1081,7 @@ function itemNative(k: number, s: LolState, e: EmcState): number | null {
   if (k === 172) return swapFromRow(s.g, e.arg(0), i => setHand(s.g, i, hand(s)), i => kindOf(s.g, i));
   // the script asks for a piece of music by its number (100; 99 loads it, which the remake has no need of)
   if (k === 100) { s.events.push({ type: 'music', track: e.arg(0) }); return 1; }
+  if (k === 99) { s.events.push({ type: 'load-music', track: e.arg(0) }); return 1; }
   // sound (36, 42, 57, 58, 74, 99, 106), a picture effect (181), portraits (26), the pages of a scene (140 to 143) and the speaking of a sum (188): nothing a
   // script reads back and nothing the remake shows (hyp, by name of the calls)
   if (SHOW_ONLY.has(k)) return 1;
@@ -1105,6 +1142,10 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       if (s.tick > 0) s.events = [];
       s.tick++;
       if (s.champion >= 0 && partyLost(s.g)) return s.events;
+      const lost = (): LolEvent[] => {
+        if (s.champion >= 0 && partyLost(s.g)) s.events.push({ type: 'music', track: LOST_MUSIC });
+        return s.events;
+      };
       try {
         // while the party rests, anything the player does gets it up and does nothing else
         const resting = !!s.camp, woken = resting && cmds.length > 0;
@@ -1158,10 +1199,10 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
             if (b) c = b.move === 'turnLeft' || b.move === 'turnRight' ? { kind: 'turn', dir: b.move === 'turnLeft' ? 'left' : 'right' } : { kind: 'move', dir: b.move };
           }
           if (s.talk.pages.length) {                     // the reader has not read on yet: nothing else happens
-            if (c.kind === 'more' || c.kind === 'click') s.talk.pages.shift();
+            if (c.kind === 'more' || c.kind === 'click') { s.talk.pages.shift(); s.events.push({ type: 'hush' }); }
           } else if (s.held) {
             // the answer goes to the level script's function 88, or to the timed script's next pass
-            const answer = (n: number) => { if (s.held?.tim) { s.tim.input = n; s.talk.buttons = null; } else resume(s, n); };
+            const answer = (n: number) => { s.events.push({ type: 'hush' }); if (s.held?.tim) { s.tim.input = n; s.talk.buttons = null; } else resume(s, n); };
             const b = s.talk.buttons;
             if (!b) { if (c.kind === 'more' || c.kind === 'click' || c.kind === 'answer') answer(1); }
             else if (c.kind === 'select' || c.kind === 'turn') {      // the arrow keys move the highlight
@@ -1229,14 +1270,14 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
           if (r.ended || !tim.loop) resume(s, r.choice);
         }
         if (!s.held && !s.talk.pages.length && !(s.g.u16(0x7fd6) & 2) && !s.g.fs[SCENE]) { s.tim.pics = {}; s.tim.parts = []; }
-        if (s.camp) { if (resting) campTick(s, woken); return s.events; }
+        if (s.camp) { if (resting) campTick(s, woken); return lost(); }
         if (!s.held && !s.talk.pages.length && s.tick - s.doorsAt >= DOOR_TICKS) { s.doorsAt = s.tick; s.g.doorTimer(); }
         // monsters wait while text, a question or a shop is in front, and until a champion is chosen (ours)
         if (s.champion >= 0 && !s.held && !s.talk.pages.length && !s.g.fs[SCENE] && !(s.g.u16(0x7fd6) & 2)) runTimers(s);
       } catch (e) {
         s.events.push({ type: 'error', text: e instanceof Error ? e.message : String(e) });
       }
-      return s.events;
+      return lost();
     },
     view(s) {
       const g = s.g, block = g.u16(L.party);

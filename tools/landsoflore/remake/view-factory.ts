@@ -10,7 +10,7 @@ import { padAt } from '../frame';
 import { BUTTON, drawText, textWidth, type Font } from '../text';
 import { variantTables } from '../monsters';
 import { spellFrames, type SpellArt } from './spell-play';
-import type { LolEvent, LolView } from './engine';
+import type { LolEvent, LolView, LolState } from './engine';
 import type { Wsa } from '../wsa';
 import type { Decos, SetJson } from './level-data';
 import type { PartyJson, ShapeJson } from './level-data';
@@ -407,14 +407,18 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
   if (ctx.audio?.stream) void loadSounds(`${ctx.assetBase}/sound`).then(m => {
     if (!m || gone) return;
     mixer = m;
+    m.voices = ctx.store?.get('voices') !== 'off';
+    // a new or loaded game: the program's loading of a level ends with the level's music (DS:0cf4); events from before
+    // this surface are gone
+    const tune = (ctx.state() as LolState).g.u16(0x0cf4);
+    m.music(tune);
     stream = ctx.audio!.stream(m, { tag: 'lol sound', leadMs: 60, chunk: 1024 });
     (globalThis as { __lolSound?: LolMixer }).__lolSound = m;         // the browser check looks here
   });
   return {
     render(view, frameInfo) {
       for (const e of (frameInfo?.events ?? []) as LolEvent[]) {
-        if (e.type === 'sound') mixer?.effect(e.id);
-        else if (e.type === 'music') mixer?.music(e.track);
+        if (e.type === 'sound' || e.type === 'music' || e.type === 'load-music' || e.type === 'speech' || e.type === 'hush') mixer?.event(e);
       }
       draw(view);
     },
@@ -422,6 +426,16 @@ export async function createLolView(ctx: ViewContext): Promise<ViewSurface> {
       const k = ctx.canvas.width / 320, x = Math.floor(e.x / k), y = Math.floor(e.y / k);
       mouse.x = x; mouse.y = y;
       if (e.type === 'down' && (reading || choosing || padAt(pad, x, y) || y >= 143 || paged || (out && x >= out.x && x < out.x + out.w && y >= out.y && y < out.y + out.h) || (x >= AT.x && y >= AT.y && x < AT.x + W && y < AT.y + H))) ctx.command({ kind: 'click', at: { x, y }, ...(e.button === 'right' ? { alt: true } : {}) });
+    },
+    // the remake's own switch: recorded lines on or off (kept in the shell's store for this title)
+    key(e) {
+      if (e.type !== 'down' || e.code !== 'KeyV' || e.ctrl || e.meta || e.alt) return false;
+      if (e.repeat) return true;
+      const on = ctx.store?.get('voices') === 'off';
+      ctx.store?.set('voices', on ? 'on' : 'off');
+      if (mixer) { mixer.voices = on; if (!on) mixer.hush(); }
+      ctx.setStatus(on ? 'voices on' : 'voices off');
+      return true;
     },
     dispose() { window.clearTimeout(playing); playing = 0; gone = true; stream?.stop(); },
   };

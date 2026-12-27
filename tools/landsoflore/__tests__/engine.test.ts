@@ -30,6 +30,18 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine',
     return squares.size;
   };
 
+  it('a new game asks for the level\'s music, and the opening speaks its lines', async () => {
+    const { engine, world } = await setup();
+    const s = engine.newGame(world, 5) as LolState, seen: { type: string; track?: number }[] = [];
+    seen.push(...engine.step(s, [{ kind: 'champion', n: 0 }]) as typeof seen);
+    engine.step(s, [{ kind: 'turn', dir: 'right' }]).forEach(e => seen.push(e as { type: string }));
+    for (let i = 0; i < 2000; i++) seen.push(...engine.step(s, i % 20 ? [] : [{ kind: 'more' }]) as typeof seen);
+    expect(seen.some(e => e.type === 'load-music')).toBe(true);
+    expect(seen.filter(e => e.type === 'music').some(e => e.track! >= 250)).toBe(true);
+    expect(seen.some(e => e.type === 'speech')).toBe(true);
+    expect(seen.some(e => e.type === 'error')).toBe(false);
+  });
+
   it('turning with the opening scene up turns and runs the square’s script', async () => {
     const { engine, world } = await setup();
     const s = engine.newGame(world, 5) as LolState;

@@ -730,26 +730,66 @@ program's loop also reads ball records that were never made (null pointers); the
 calls over the kept screen (**code**), seen once in the browser at the highest strength from a set-up state; not
 compared with the running game.
 
-### 4.21 Sound (2026-12-27, round 27; `tools/landsoflore/sound/`, `remake/sound.ts`)
+### 4.21 Sound (2026-12-27, rounds 27 and 28; `tools/landsoflore/sound/`, `remake/sound.ts`)
 
-All **code** (read, not compared with a running game) unless said otherwise.
+Grades are given per point. **Nobody has listened to any of it.**
 
-- Requests: `067a:02f5` (effect at a square: loudness by distance, halved per wall), `0401` / `0417` (effect), `01d1`
-  (music by number, from 250), `003e` (load a level's music file). Script functions 99 and 100 are load and play.
-- An effect number has an entry of two words at segment `26a4` +0x9e2: a sample's name (index into 10-byte names at
-  +0xf0; -1 none) and a priority. With a name that does not start `X` or `EM` and whose `.VOC` is in `VOC.PAK`, the
-  sample plays; otherwise the number goes to the FM driver. Samples are unpacked 8-bit PCM in Creative Voice files.
-- Music: 3-byte entries at segment `26a4`+0 (level, letter, sound number in `LORE<nn><letter>.ADL`).
-- `.ADL` files here: 250 words (sound number to program, FFFF none), then the program data.
-- Drivers, in `DATA/DRIVERS.PAK` on the disc: `ALFX.DRV` (Westwood's AdLib driver, a later revision of the one in the
-  Eye of the Beholder programs: the note tables match, the code does not), and Miles AIL `.ADV` drivers for MIDI and
-  digital sound. `LORESFX.XMI`, `LORESFX.C55` and `.PCS` in `GENERAL.PAK` serve the other devices. Speech is in the
-  `.TLK` files (not surveyed beyond their being Voice files).
-- `ALFX.DRV`: far call of byte 0 with the function in BX (returns with IRET; 3 reset, 4 data, 6 play); far call of byte
-  3 is one timer tick. The tick rate the program uses is not traced (**hyp**: 72.8 a second).
+**Driver and clock.**
+- Drivers in `DATA/DRIVERS.PAK`: `ALFX.DRV` (Westwood's AdLib driver, a later revision of the Eye of the Beholder one:
+  the note tables match, the code does not), Miles AIL `.ADV` drivers for MIDI and digital sound.
+- Far call of byte 0 with the function in BX (returns with IRET; 3 reset, 4 data, 6 play, 9 / 10 read / set a byte of a
+  program: AX program, DX which, CX value); far call of byte 3 is one tick (**code**).
+- Tick rate: the program's table of drivers (DS:1a78, 12 bytes: file, extension, rate, flag) gives `ALFX.DRV` 72. The
+  loader (`2db6:0086`) registers byte 3 as a timer of its timer library and sets that frequency in Hz (**code**). The
+  library then writes PIT divisor 16572 for it (**harness**, `soundreq.py` `timer`): 72.0 a second. Round 27's 72.8 was
+  a guess.
+- One copy of the driver serves the effects and the music when both use it (**code**, `65d3`).
 
-The remake's clips (`npm run lol:sound`): samples copied; FM effects and music are the user's driver run offline under
-Unicorn (`sound/capture.py`) and rendered by our OPL2 model, which was never compared with a chip. **Nobody has listened.**
+**Files.** `.ADL`: 250 words (sound number to program, FFFF none), then the program data. A program starts with its
+channel, its priority and, in byte 3, an attenuation. The FM effects are played from the `.ADL` file the driver holds:
+with music on, the level's file, loaded by script function 99 or by playing a number (`067a:003e`); `LORESFX.ADL` only
+while music is off (**code**). Samples are unpacked 8-bit PCM in Creative Voice files (`VOC.PAK`).
+
+**Requests** (`sound/request.ts`; **harness**, `rules_oracle/soundreq.py`, 1,900 made-up vectors, none without verdict).
+- `067a:02f5`, an effect from a block: distance `1aff:02d2`; past 15 squares (3 for sound devices 6 and 7) nothing; else
+  `(15 - distance) * 16`, halved for each of up to three blocks on the way towards it that is marked or has a wall with
+  flag bit 1 on side 2 (400 cases). While the view is waiting to be drawn the program keeps the request and plays it
+  after the next one or after the redraw; the remake plays at once (**code**).
+- `067a:0417`: the effect's priority word above 0 scales with the loudness; 0 or below stands as it is and an FM sound
+  plays at full volume. A sample plays if a digital voice takes the priority and the file is there; **otherwise the
+  driver gets the number** (0xa8 becomes 0xa7). Sample volume: the options' byte times 2 plus 55, times the loudness
+  over 256 (400 cases).
+- `16cf:01c8`, `0ae2`: four voices; the first idle one, else the first whose priority is not above the new one
+  (300 cases). With too little memory the program has one voice; not ported.
+- In the driver a channel keeps its sound while the new one's priority is lower (signed; **code**). Loudness reaches the
+  chip as attenuation steps (`178d:01ef`: `63 - ((63 - a) * volume >> 8)`, channel 9 left alone; **code**).
+
+**Music the program starts itself** (**code**; a census of the calls of `067a:01d1` and `003e`): at the end of loading a
+level the number at DS:0cf4, which script function 30 sets (`2d2c`); the lost party's number 325 (`2d56:13a9`); the
+options menu when music is switched on again. **Fights and resting start none.** Script functions 99 / 100 and timed
+actions 11 / 12 load and play (round 27 had 11 and 12 as effects).
+
+**Speech.**
+- `.TLK` archives of `GAME.DAT`: `00` for strings with 0x4000, else the level's. A file's name gives the string number
+  (hexadecimal in `00`; `@nnnn` is n + 1000), the speaker's letter and the part (**code**, `154c:02ec`, not run).
+- `154c:040d` finds a line: binary search by string number, then towards the speaker's letter (`_` is anybody's), then
+  back to the first part; the parts that follow have the same number and letter. A speaker without a recording gets
+  the neighbouring string's (**harness**, 400 made-up indexes; a walk off the list, which in the program ends at the
+  archive's first or last file, is none here).
+- Who speaks (`130a:03cd`, **harness**, 400 cases): script speaker 0 is the first member, 1 the current one, others are
+  characters' numbers; **a character who is not in the party says nothing and the line is not printed either** (8 is
+  always taken). The current member being a champion (a negative number) and speaker -1 take a member by chance; the
+  remake takes the first (**hyp**). The letter is the first of the member's name (`154c:057b`, **code**).
+- Lines come from script function 94 and timed action 7 (with a speaker), function 122 and timed action 13 (speaker
+  0) (**code**). Before a new line the program waits for the one playing (**code**).
+
+**What the remake does.** Function 187 answers "no line is playing" (-2) and stops the lines (-1): scripts never wait
+for a recording, so the game state does not depend on the files, sound settings or the machine (ours). Lines therefore
+queue in the mixer, one after another, and stop when the reader reads on (ours); what a script draws after a line can
+come before the line has ended. V switches voices off and on. Music repeats where its writes repeat
+(`capture.py` `period`: each channel's pitch and key writes; **hyp** that this is the piece's loop); a piece that
+neither ends nor repeats in 360 s is cut at 120 s and repeated whole. Effects are mixed as clips: they do not take a
+channel away from the music, and the FM clips are our OPL2 model, never compared with a chip.
 
 ## 5. Clocks
 
