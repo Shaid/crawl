@@ -105,5 +105,17 @@ describe.skipIf(!present)('mm3 remake: the smaller routines in play', () => {
     expect([m.r8(g(-0x1664)), m.r8(g(-0x1663))]).toEqual([1, 1]);
     const id = m.r8(g(-0x1670));
     expect(st.roster[id * 0x130 + 0xdc]).toBe(m.r8(chr(0) + 0xdc));
+    // the film waits, also over a save; nothing else happens until it has been seen
+    expect(st.film).not.toBeNull();
+    const saved = engine.restore(st.world, engine.save(st)) as Mm3State;
+    expect(saved.film).toBe(st.film);
+    const where = [m.r8(g(W.x)), m.r8(g(W.y)), m.r8(g(W.facing))];
+    engine.step(st, [{ kind: 'move', code: MOVE.left }]);
+    expect([m.r8(g(W.x)), m.r8(g(W.y)), m.r8(g(W.facing))]).toEqual(where);
+    engine.step(st, [{ kind: 'filmDone' }]);
+    expect(st.film).toBeNull();
+    // commands run again: here the square's script asks its question once more
+    engine.step(st, [{ kind: 'move', code: MOVE.left }]);
+    expect(st.ask?.kind).toBe('yesno');
   });
 });

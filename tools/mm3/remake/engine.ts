@@ -40,7 +40,7 @@ export const EXE_NAME = 'Might&MagicIII';
 export interface WorldJson { version: number; mazes: Record<string, string>; party: string; roster: string; events: Record<string, string>; bins: Record<string, string>; texts: Record<string, string>; pictures: Record<string, string>; seriesOfMap: number[]; series: Record<string, string>; skies: string[]; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; weekdays?: string[]; outdoorSheets?: Record<string, string>; tavern?: string; spldesc?: string; jester?: string; awards?: string }
 export interface Mm3World { /** the words of the member page's stat boxes */ stat: StatWords; tavern: Uint8Array; spldesc: Uint8Array; jester: Uint8Array; data: Uint8Array; mazes: Map<number, Uint8Array>; events: Map<number, Uint8Array>; bins: Map<number, Uint8Array>; texts: Map<number, Uint8Array>; /** the user's song files and the executable they are read with */ sound?: SoundSet; /** the program's words for race, sex, class and alignment */ inn: InnWords; words: string[]; pictures: Record<string, string>; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; outdoorSheets: Record<string, string>; weekdays: string[]; party: Uint8Array; roster: Uint8Array; series: (map: number) => string }
 
-export type Mm3Cmd = { kind: 'move'; code: number } | { kind: 'pick'; who: number } | { kind: 'yes'; yes: boolean } | { kind: 'type'; text: string } | { kind: 'fight'; code: number };
+export type Mm3Cmd = { kind: 'filmDone' } | { kind: 'move'; code: number } | { kind: 'pick'; who: number } | { kind: 'yes'; yes: boolean } | { kind: 'type'; text: string } | { kind: 'fight'; code: number };
 /** a command of a fight stopped at one of its screens: the keys so far are played again from the memory before it */
 export interface Sub { code: number; keys: number[]; kind: SubScreen['screen']; lines: string[]; said: number }
 /** a command waiting for input: `code` null = the arrival at the start square */
@@ -57,6 +57,8 @@ export interface Mm3State {
   /** what a fight has already said is not in the remake: each once a game */
   told: string[];
   sub: Sub | null;
+  /** the game is won and the ending film is to be shown: its score */
+  film: number | null;
   /** the picture files the loader named for this map: five of objects (the program reuses those bytes for text afterwards), then three of monsters */
   pictures: string[];
 }
@@ -79,6 +81,8 @@ export interface Mm3View {
   /** what a new hit or miss draws once before the loop */
   flash: Draw[][];
   fight: FightView | null; lost: boolean;
+  /** the ending film waits to be shown, with this score */
+  film: number | null;
   /** the inn's roster screen or character creation */
   inn: (InnView & { shown: Shown }) | null;
   /** the town service on screen, for its song */
@@ -593,7 +597,9 @@ function finish(st: Mm3State, turn: Turn) {
   // the program adds the time played to the score; the remake does not keep it
   const score = endingScore(m, m.r32(g(-0x1300)));
   m.w32(g(-0x35a6), score);
-  st.window = ['The quest is done: this is the end of the game.', `Score: ${score}`, 'The ending film is not in the remake.', 'The party is in the roster; you may play on.'];
+  // the program shows the film and then its title screen, which the remake lacks: play goes on here (ours)
+  st.film = score;
+  st.window = ['The quest is done: this is the end of the game.', `Score: ${score}`, 'The party is in the roster; you may play on.'];
   turn.say(`The game is won. Score: ${score}.`);
 }
 
@@ -620,7 +626,7 @@ export function newGame(world: Mm3World, seed: number): Mm3State {
   m.w32(g(SEED), seed >>> 0);
   for (const d of Object.values(SHEET)) m.w32(g(d), sheetMark(d));
   const map = m.r8(g(W.map));
-  const st: Mm3State = { world, m, log: [], ask: null, window: [], kept: {}, told: [], sub: null, pictures: [], roster: rosterOf(world), inn: null };
+  const st: Mm3State = { world, m, log: [], ask: null, window: [], kept: {}, told: [], sub: null, film: null, pictures: [], roster: rosterOf(world), inn: null };
   loadBlocks(m, map, blockHost(st));
   m.w8(g(W.block), 0);
   m.w8(g(W.outdoors), isOutdoor(map) ? 1 : 0);
@@ -860,7 +866,7 @@ export function viewOf(st: Mm3State): Mm3View {
   return {
     frame: { ...now.frame, panel: drawList(m, PANEL.list), buttons: buttonRects(m, g(MAIN_TABLE[0]), g(MAIN_TABLE[1]), g(MAIN_TABLE[2]), g(MAIN_TABLE[3])) }, map, x: m.r8(g(W.x)), y: m.r8(g(W.y)), facing: m.r8(g(W.facing)), outdoor, series: world.series(map),
     night: !(minutes >= 0x12c && minutes < 0x4ec), minutes, day: m.r8(g(-0x1327)), year: m.r16(g(-0x1326)),
-    ground, draws: drawList(m), frames: drawn.frames, flash: drawn.flash, flight: flights.get(m) ?? [], turn: flights.has(m) ? revision.get(st) ?? 0 : 0, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, lost: lost(m), inn, service: st.ask ? serviceOfAsk(st.ask.label) : null,
+    ground, draws: drawList(m), frames: drawn.frames, flash: drawn.flash, flight: flights.get(m) ?? [], turn: flights.has(m) ? revision.get(st) ?? 0 : 0, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, film: st.film, lost: lost(m), inn, service: st.ask ? serviceOfAsk(st.ask.label) : null,
     pictures: st.pictures, dark: m.r8(g(0x21fb)) !== 0,
     party: now.party,
     log: st.log, ask: st.ask && { kind: st.ask.kind, label: st.ask.label }, window: st.ask ? st.ask.window : st.window,
@@ -886,7 +892,7 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'town services: smithy (buy, sell, repair, identify), guild, training, temple, bank, inn, tavern, jester, shop restocking', grade: 'harness', note: 'whole screens with keys; the pages are ours, and after signing in the party walks out again' },
   { area: 'the arena', grade: 'harness', note: 'the routine whole; its question and words are ours' },
   { area: 'the ending: the item test and the score', grade: 'harness', note: 'the party saved, marked and scored; the time played is not in the score' },
-  { area: 'the ending film', grade: 'open', note: 'not ported (overlay 2)' },
+  { area: 'the ending film', grade: 'harness', note: 'the list of requests and the two painters; the printer, fades, waits and sound on screen are read, not compared; the title screen after it is not in' },
   { area: 'a speaker\'s yes / no question', grade: 'code' },
   { area: 'fight: attack, block, run, target, turn, round order, the monsters\' turns', grade: 'harness', note: 'whole made-up fights; screen and sound are our own' },
   { area: 'after a fight: the hand-out of finds', grade: 'harness', note: 'the screen for full packs is harness grade, how it is opened code grade' },
@@ -939,6 +945,8 @@ export function makeMm3Engine(json: WorldJson | null): Engine<Mm3World, Mm3State
           st.ask = null;
           command(st, a.code, [...a.answers, v], out);
         } else if (lost(st.m)) continue;
+        // nothing else happens until the film has been seen
+        else if (st.film !== null) { if (cmd.kind === 'filmDone') st.film = null; }
         else if (inFight(st.m)) {
           // turning is the same code in a fight as on a walk; other steps wait for the fight's end
           if (st.sub) {
@@ -968,10 +976,10 @@ export function makeMm3Engine(json: WorldJson | null): Engine<Mm3World, Mm3State
         runs.push([i, b64(a.subarray(i, j))]);
         i = j;
       }
-      return new TextEncoder().encode(JSON.stringify({ v: 6, roster: b64(st.roster), inn: st.inn, runs, log: st.log, ask: st.ask, window: st.window, kept: st.kept, told: st.told, sub: st.sub, pictures: st.pictures }));
+      return new TextEncoder().encode(JSON.stringify({ v: 6, roster: b64(st.roster), inn: st.inn, runs, log: st.log, ask: st.ask, window: st.window, kept: st.kept, told: st.told, sub: st.sub, film: st.film, pictures: st.pictures }));
     },
     restore(world, bytes) {
-      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; runs: [number, string][]; log: string[]; ask: Ask | null; window: string[]; kept: Record<number, string>; told?: string[]; sub?: Sub | null; pictures: string[]; roster?: string; inn?: Mm3State['inn'] };
+      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; runs: [number, string][]; log: string[]; ask: Ask | null; window: string[]; kept: Record<number, string>; told?: string[]; sub?: Sub | null; film?: number | null; pictures: string[]; roster?: string; inn?: Mm3State['inn'] };
       if (s.v !== 5 && s.v !== 6) throw new Error(`MM3 save version ${s.v}`);
       const m = image(world);
       for (const [at, data] of s.runs) m.bytes.set(unb64(data), at);
@@ -980,7 +988,7 @@ export function makeMm3Engine(json: WorldJson | null): Engine<Mm3World, Mm3State
       for (const d of Object.values(SHEET)) m.w32(g(d), sheetMark(d));
       const roster = s.roster ? unb64(s.roster) : rosterOf(world);
       if (!s.roster) partyToRoster(new InnMem(m, roster), ROSTER_AT);      // saves from before the roster: the shipped one, the party written into it
-      return { world, m, roster, inn: s.inn ?? null, log: s.log, ask: s.ask, window: s.window, kept: s.kept, told: s.told ?? [], sub: s.sub ?? null, pictures: s.pictures };
+      return { world, m, roster, inn: s.inn ?? null, log: s.log, ask: s.ask, window: s.window, kept: s.kept, told: s.told ?? [], sub: s.sub ?? null, film: s.film ?? null, pictures: s.pictures };
     },
     coverage: () => COVERAGE,
   };

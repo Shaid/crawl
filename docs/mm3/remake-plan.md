@@ -225,6 +225,13 @@ No fault of the remake was found and the engine is unchanged. Not shown: that a 
 removed from aid B on), that the needed levels, money and spells are earned in play, or where the typed answers come
 from.
 
+## Round 22 (2026-12-27): the ending film
+
+The film is a port and plays in the shell (game-rules section 41). Looked at in pictures from the engine's player and
+from a headless browser run (wrong answers to the console until it gives up; Escape); the right answers were played
+only in the node test. Not heard. Not done this round: the death scene, the time played, the program's keeping of a
+map's state, the title picture and menu.
+
 ## Order of work to a finished game
 
 Found by going through the ports' host calls and the event commands of the user's maps (106 maze records), not by

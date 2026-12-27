@@ -85,6 +85,9 @@ export class Mm3Sound implements StreamSource {
   /** set when the player failed: from then on there is silence */
   broken: string | null = null;
 
+  /** a sample played beside the four channels (the film's speech; the program's channel is not modelled) */
+  private voice: { data: Uint8Array; at: number; period: number; volume: number } | null = null;
+
   constructor(set: SoundSet, o: { dice?: () => number; music?: boolean; effects?: boolean } = {}) {
     this.tables = soundTables(set.exe);
     this.files = set.files;
@@ -126,6 +129,29 @@ export class Mm3Sound implements StreamSource {
     if (name === null) return;
     this.song = name;
     this.change();
+  }
+
+  /** the film's own requests: a song by name, a note of the song's instruments, a spoken sample */
+  filmSong(name: string) {
+    this.scene = null;                  // the map's song comes back after the film
+    this.song = name.toLowerCase();
+    this.change();
+  }
+  filmNote(note: number, instrument: number, length: number, velocity: number, side: number) {
+    if (this.effects && !this.due) this.guard(() => this.player.effect(note, instrument, length, velocity, side));
+  }
+  speech(data: Uint8Array, period: number, volume: number) {
+    if (this.effects) this.voice = { data, at: 0, period, volume };
+  }
+  private speak(left: Float32Array, right: Float32Array, rate: number) {
+    const v = this.voice;
+    if (!v) return;
+    for (let i = 0; i < left.length && v.at < v.data.length; i++, v.at += CLOCK / Math.max(124, v.period) / rate) {
+      const s = ((v.data[v.at | 0]! << 24) >> 24) / 128 * Math.min(64, v.volume) / 64 * this.gain;
+      left[i] = left[i]! + s;
+      right[i] = right[i]! + s;
+    }
+    if (v.at >= v.data.length) this.voice = null;
   }
 
   /** `R+0x6346`: fade out what is playing, then load */
@@ -180,5 +206,6 @@ export class Mm3Sound implements StreamSource {
       this.left -= n;
       i += n;
     }
+    this.speak(left, right, rate);
   }
 }

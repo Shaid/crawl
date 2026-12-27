@@ -793,12 +793,12 @@ made up. Each of the nine units has at least one null control that differs.
 - **Ending:** the gate (`OV4+0xEBCC`, event opcode 0x1E) wants more than five of six item numbers (table
   `A4-0x3D99`, repeats counted) in the packs. A typed-word square (opcode 0x15) reaches the same end for one of its
   words. Then (`OV4+0xB306..0xB3C6`): save, two flags, score = (mean total experience / 10,000) x 100,000 + hours x 100
-  + minutes of the time played, and the program returns to the ending film (`OV2+0x2BA`, not ported) and then the
-  roster screen.
+  + minutes of the time played, and the program returns to the ending film (`OV2+0x2BA`, section 41) and then the
+  title picture and menu.
 
 **In the remake, ours:** the time played is not kept (the score's time part is only what a saved game holds), the
-game goes on where the party stands instead of at the roster screen, the film is a text window, the arena's question
-and words, the windows of the two spells, the letters for the twenty boxes, and the reload of a second wave's pictures
+game goes on where the party stands instead of at the title menu (the film has since been ported, section 41), the arena's
+question and words, the windows of the two spells, the letters for the twenty boxes, and the reload of a second wave's pictures
 when a map is entered again. Spell-driven map changes (returning to the entrance, travel to another map, the rest of
 Super Shelter) were recorded by the ports and ignored by the engine until now; they are answered (code grade). The one
 question a rest may ask is answered yes inside Super Shelter. A square's find with every pack full now opens the item
@@ -824,3 +824,29 @@ established); every fact a line asks for is given by some square or held by the 
 scripted maps cannot be stepped over from any square with every skill (walk ports, harness), so the maps behind them are
 entered by script. Following those, the gate stands on 16 things and 33 maps, not only on the six items it tests.
 
+
+## 41. The ending film (2026-12-27)
+
+`OV2+0x2BA` (argument: the score) with its helpers `+0x0` (a room), `+0xCA` (caption), `+0x152` (turning picture) and
+`+0x190` (speech with a moving mouth). Its only caller is the main loop (`R+0xFC16`): the play loop returns 0xFF
+(after the save and the score of section 39), the overlays are unloaded, the film runs, its result is ignored, and the
+program goes back to the title picture and menu (`OV3+0x314`, `+0x776`; code). The film saves nothing.
+
+Its script is in the instructions themselves, the DATA hunk (layers, tables, five palettes, five captions) and the
+overlay (file names, captions). It waits on the frame counter `A4+0x7220`, reads keys through `R+0x6AD4` (also a
+console of six keys compared with numbers in the code), and prints five pages from text files.
+
+| What | Grade | Evidence |
+|---|---|---|
+| the order of every request (pictures, redraws, fades, texts, sounds, samples, waits, keys, random numbers) | harness | `rules_oracle/rules23.py`, `finale.ts`: 60 made-up cases, 30,746 requests (16 give up at the console), and 24 cases on the user's numbers by digest, 41,245 requests; no case without verdict; null controls (two constants, the step, the score, the last request) |
+| the two painters on the film's pictures: `R+0x1F64` (redraw over a kept rectangle), `R+0x2398` | harness | `rules_oracle/rules24.py`: 170 made-up sheets and all 366 frame paints of the user's pictures, by pixels |
+| the window printer's new line: 9 pixels down, 7 while the word `A4-0x35A2` is set (the film sets it for its pages); no new line once the window is full (`R+0x11CC`) | code | read |
+| fades (16 steps), the printer's wrapping, sample playback, how long a redraw takes | code / hyp | the remake's own; not compared |
+
+One page of the user's text is a line longer than the window by this rule, so its last two lines share a row in the
+remake; whether the running game shows the same is not checked.
+
+In the remake (`remake/film.ts`, `view-factory.ts`): `Mm3State.film` holds the score until the film has been seen (also
+over a save); other commands wait. The files come from `film.json` (`npm run mm3:extract`, names read from the user's
+executable). Ours: the console's six buttons for the mouse, Escape to leave the film, the mute switches stay as the
+player set them (the program turns both on), and play goes on afterwards because the title picture and menu are not in.

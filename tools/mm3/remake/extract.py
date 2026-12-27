@@ -39,6 +39,42 @@ def hunks(path):
         elif t == 0x3f2: p += 4
         else: return out
 
+def overlay(path, seg):
+    """the CODE hunk of one overlay, by its segment number (1..8)"""
+    b = open(path, 'rb').read()
+    u32 = lambda p: struct.unpack_from('>I', b, p)[0]
+    head = lambda p: p + 12 + 4 * (u32(p + 8) - u32(p + 4) + 1)
+    def past(p):
+        while u32(p): p += 4 + u32(p) * 4
+        return head(p + 4)
+    p = past(4)
+    while True:
+        t = u32(p) & 0x3fffffff
+        if t in (0x3e9, 0x3ea): p += 8 + u32(p + 4) * 4
+        elif t == 0x3eb: p += 8
+        elif t == 0x3ec:
+            p += 4
+            while u32(p): p += 8 + 4 * u32(p)
+            p += 4
+        elif t == 0x3f2: p += 4
+        else: break
+    p += 8 + (u32(p + 4) + 1) * 4
+    n = 0
+    while p < len(b):
+        t = u32(p) & 0x3fffffff
+        if t == 0x3f3: p = past(p + 4)
+        elif t == 0x3e9:
+            k = u32(p + 4) * 4; n += 1
+            if n == seg: return b[p + 8:p + 8 + k]
+            p += 8 + k
+        elif t in (0x3f2, 0x3f6): p += 4
+        else: break
+    raise ValueError('no overlay %d' % seg)
+
+# where the ending film (`OV2+0x2BA`) holds the names of what it loads
+FILM_NAMES = (0xb8, 0xc1, 0x171a, 0x1724, 0x172e, 0x1738, 0x1741, 0x174c, 0x1757, 0x1763, 0x1770, 0x177a, 0x1794, 0x17f9, 0x1803, 0x180c,
+              0x1816, 0x1823, 0x182c, 0x1838, 0x1840, 0x184c, 0x185b, 0x1867, 0x1871, 0x187b, 0x1885, 0x188f, 0x1899, 0x18a3, 0x18ad, 0x18b8, 0x18c4)
+
 def font(path):
     """an AmigaOS disk font: one hunk holding a DiskFontHeader and its TextFont; pointers count from the hunk's start"""
     b = open(path, 'rb').read()
@@ -156,6 +192,20 @@ def main():
                'faces': faces, 'back': b64(bytes(screen)), 'fonts': {str(n): font(os.path.join(DATA, 'fonts', 'mm3', str(n))) for n in (8, 9)},
                # the program's size-reduction tables, read by the painter
                'tables': b64(d[:0x1800])}, open(os.path.join(OUT, 'sheets.json'), 'w'), separators=(',', ':'))
+    # the ending film's files, by the names the program holds: screens, pictures, speech samples and pages
+    ov = overlay(os.path.join(DATA, 'Might&MagicIII'), 2)
+    cstr = lambda blob, at: blob[at:blob.index(b'\0', at)].decode('latin-1')
+    wanted = [cstr(ov, at) for at in FILM_NAMES]
+    for disp, at, first, count in ((-0x35c2, 1, 0x50e, 7), (-0x35be, 4, 0xacc, 5)):
+        name, base = string_at(disp), struct.unpack_from('>i', ov, first + 2)[0]
+        wanted += [name[:at] + chr(base + i) + name[at + 1:] for i in range(count)]
+    film = {}
+    for name in wanted:
+        if name.lower().endswith('.mx'): continue          # the song is read from the data folder with the others
+        raw = named.get(name.lower()) or keyed.get(amiga_hash(name))
+        if raw is None: print('  no file', name)
+        else: film[name.lower()] = b64(raw)
+    json.dump({'files': film}, open(os.path.join(OUT, 'film.json'), 'w'), separators=(',', ':'))
     print('mm3 engine assets: %d maze records, %d sheets -> %s' % (len(mazes), len(sheets), os.path.relpath(OUT, REPO)))
     print('series', series, 'skies', skies, 'order', order)
 

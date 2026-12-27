@@ -33,3 +33,7 @@ Sound (`rules20.py`): the player in the root hunk with exec, dos and audio.devic
 Roster and creation (`rules21.py OUT.json.gz --n N`): the inn's roster screen and the creation screen run whole with scripted keys; drawing, files and sound stubbed.
 
 Smaller routines (`rules22.py OUT.json.gz --n N`): ending gate and score, hirelings' pay, save, halls' wave, spells 24 and 37, stat boxes, arena; drawing, files and messages stubbed, word tables made up.
+
+Ending film (`rules23.py made|retail OUT.json.gz [--n N]`): the film run whole as a trace of requests; `made` patches every
+number `finale.ts` reads with made-up ones (committed), `retail` keeps digests (generated/; `MM3_FILM_DUMP` writes full
+traces, only under the gitignored build/). Its pictures (`rules24.py made|film OUT.json.gz`): both painters by pixels.

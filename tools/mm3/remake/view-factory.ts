@@ -9,6 +9,8 @@ import type { Mm3View } from './engine';
 import { MM3_KEYMAP, panelKey } from './keys';
 import { Mm3Sound } from '../sound/director';
 import type { Mm3Event, Mm3State } from './engine';
+import { dataHunkOf } from './data-hunk.ts';
+import { FilmPlayer } from './film.ts';
 
 /** the commands the nine buttons stand for outside a fight, as their keys (`OV4+0x7C52`) */
 const OUTSIDE = [...'SCRBDVMIQ'].map(c => c.charCodeAt(0));
@@ -110,12 +112,51 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       else p.notes.slice(-1).forEach(n => text(n, 12, 129, yellow, large));
     }
   };
+  // the ending film takes the whole picture and every key; Escape leaves it (ours, the program has no way out)
+  let film: FilmPlayer | null = null, filming = false, filmClock = 0, filmError = '';
+  const filmButtons = () => (film?.console ? film.consoleKeys.map((k, i): [string, Rect] => [k, [112 + i * 16, 188, 14, 11]]) : []);
+  const endFilm = () => { film = null; filming = false; last = ''; ctx.command({ kind: 'filmDone' }); };
+  const startFilm = async (score: number) => {
+    try {
+      const got = await fetch(`${ctx.assetBase}/film.json`);
+      if (!got.ok) throw new Error(`film.json: ${got.status}; run \`npm run mm3:extract\``);
+      const files = (await got.json() as { files: Record<string, string> }).files;
+      const bytes = (s: string) => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
+      const exe = (ctx.state() as Mm3State).world.sound!.exe;
+      film = new FilmPlayer({
+        exe, data: dataHunkOf(exe), files: new Map(Object.entries(files).map(([k, v]) => [k, bytes(v)])), tables: bytes(sheets.tables),
+        large, small, score, screen: screen.slice(),
+        palette: sheets.palette.map(([r, g, b]) => ((r! >> 4) << 8) | ((g! >> 4) << 4) | (b! >> 4)),
+        sound: sound && { song: n => sound!.filmSong(n), effect: n => sound!.effect(n), note: (...a) => sound!.filmNote(...a), speech: (d, p, v) => sound!.speech(d, p, v) },
+      });
+      filmClock = performance.now();
+    } catch (e) { filmError = (e as Error).message; ctx.setStatus(`The ending film cannot be shown: ${filmError}`); endFilm(); }
+  };
+  const playFilm = () => {
+    if (!film) return;
+    const now = performance.now(), frames = Math.floor((now - filmClock) / 20);
+    if (frames > 0) { filmClock += frames * 20; film.advance(frames); }
+    const colours = film.colours.map(c => [((c >> 8) & 15) * 17, ((c >> 4) & 15) * 17, (c & 15) * 17]);
+    const picture = film.shown;
+    for (let i = 0; i < picture.length; i++) image.data.set([...colours[picture[i]!]!, 255], i * 4);
+    c.putImageData(image, 0, 0);
+    // the program's console is typed; the buttons are ours, for the mouse
+    c.font = '8px monospace';
+    for (const [k, [x, y, w, h]] of filmButtons()) { c.fillStyle = '#555'; c.fillRect(x, y, w, h); c.fillStyle = '#fff'; c.fillText(k, x + 5, y + 8); }
+    if (film.done) endFilm();
+  };
   return {
     // the mouse does what the program's areas do (`R+0x6F46`): the view walks and turns, a portrait opens its member, the nine
     // buttons give their commands; our own questions have a row of key buttons
     pointer(e) {
       const v = shown;
       if (!v || e.type !== 'down' || e.button !== 'left') return;
+      if (filming) {
+        const hit = filmButtons().find(([, r]) => rectAt([r], e.x, e.y) === 0);
+        if (hit) film?.key(hit[0].charCodeAt(0));
+        else if (!film?.console) film?.key(13);
+        return;
+      }
       const state = { ask: v.ask?.kind ?? null, screen: screenOf(v), fight: v.fight !== null };
       const send = (code: string) => { const cmd = panelKey(state, code) ?? MM3_KEYMAP[code]?.cmd; if (cmd) ctx.command(cmd); };
       const key = hot.find(h => rectAt([h.rect], e.x, e.y) === 0);
@@ -142,6 +183,13 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
     // a typed answer is collected here and sent whole
     key(e) {
       if (e.ctrl || e.alt || e.meta) return false;
+      if (filming) {
+        if (e.type !== 'down') return true;
+        if (e.code === 'Escape') endFilm();
+        else if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') film?.key(e.code === 'Space' ? 32 : 13);
+        else if (e.key?.length === 1) film?.key(e.key.toUpperCase().charCodeAt(0));
+        return true;
+      }
       if (e.type === 'down' && asked?.kind !== 'text' && switchKey(e.code)) return true;
       const now = panelKey({ ask: asked?.kind ?? null, screen: screenOpen, fight: fighting }, e.code);
       if (now !== undefined) {
@@ -158,6 +206,12 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
     },
     render(view, frame) {
       const v = view as Mm3View;
+      if (v.film === null) { filming = false; film = null; }
+      else {
+        // the picture of the last command is drawn first: the film's fade starts from it
+        if (!filming && shown) { filming = true; void startFilm(v.film); }
+        if (filming) { playFilm(); return; }
+      }
       if (sound) {
         // a sound asked for while the browser still holds audio back would be heard late: dropped
         sound.setScene({ map: v.map, service: v.service, dead: v.lost });
