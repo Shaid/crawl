@@ -16,7 +16,7 @@ const chr = (i: number) => g(CHAR0) + i * CHAR_SIZE;
 
 /** scripted inputs of the harness: key presses (R+0x6F46), number-entry results (R+0xB6AA), walkability answers (OV4+0x3DA) */
 /** `next` asks for a key when the list `keys` is not used */
-export interface CastIo { keys: number[]; nums: number[]; walk: number[]; next?: () => number; number?: () => number; walkAt?: (x: number, y: number, mask: number) => number; /** the window of spell 24 or 37 is up until a key */ show?: (spell: number) => void; /** Super Shelter's rest, run while the program's mode says so */ rest?: () => void; /** the item screen a spell opens (`OV7+0x0F1C`); without it the call is logged */ items?: (ch: number, mode: number) => void }
+export interface CastIo { keys: number[]; nums: number[]; walk: number[]; next?: () => number; number?: () => number; walkAt?: (x: number, y: number, mask: number) => number; /** the window of spell 24 or 37 is up until a key */ show?: (spell: number) => void; /** Super Shelter's rest, run while the program's mode says so */ rest?: () => void; /** the notice that the spell failed (`OV8+0x0000`), which waits for a key */ failed?: () => void; /** the item screen a spell opens (`OV7+0x0F1C`); without it the call is logged */ items?: (ch: number, mode: number) => void }
 export interface CastOpts { noHeal?: boolean; noRefund?: boolean; areaPlusOne?: boolean; noCombatRefusal?: boolean; engine?: (anim: number) => void; redraw?: () => void; refused?: () => void; caster?: number }
 
 // ---- A4 globals used by the handlers ----
@@ -75,6 +75,7 @@ class Ctx {
   o: CastOpts;
   constructor(m: Mem, io: CastIo, o: CastOpts) { this.m = m; this.io = io; this.o = o; }
   cue(id: number) { this.calls.push(['cue', [id]]); }
+  failed() { this.io.failed?.(); }
   key(): number { return this.io.next ? this.io.next() : this.io.keys.length ? this.io.keys.shift()! : 0x1b; }
   caster(): number { return this.m.r32(g(S.caster)); }
 }
@@ -142,7 +143,7 @@ function healer(opts: { cond?: boolean; cue: number; amount?: number | ((c: Ctx)
     const k = pickMember(c, spell);
     if (k === -1) return;
     const ch = chr(k);
-    if (opts.cond) { const w = worstCondition(c.m, ch); if (w >= 0xd && w <= 0xf) return; }
+    if (opts.cond) { const w = worstCondition(c.m, ch); if (w >= 0xd && w <= 0xf) return c.failed(); }
     c.cue(opts.cue);
     const amt = typeof opts.amount === 'function' ? opts.amount(c) : (opts.amount ?? 0);
     if (!c.o.noHeal) heal(c, ch, amt);
@@ -237,7 +238,7 @@ addHandlers({
     const k = pickMember(c, spell);
     if (k === -1) return;
     const m = c.m; const ch = chr(k);
-    if (m.r8(ch + 0x120) === 0) return;
+    if (m.r8(ch + 0x120) === 0) return c.failed();
     m.w8(ch + 0x120, 0); m.w8(ch + 0x11f, 0); m.w16(ch + 0x126, 0);
     c.cue(0x34); heal(c, ch, 1);
     decEndurance(m, ch);
@@ -248,7 +249,7 @@ addHandlers({
     if (k === -1) return;
     const m = c.m; const ch = chr(k);
     const w = worstCondition(m, ch);
-    if (ch === m.r32(g(S.caster)) || (w >= 0xd && w <= 0xf)) return;
+    if (ch === m.r32(g(S.caster)) || (w >= 0xd && w <= 0xf)) return c.failed();
     const mx = s16(maxHp(m, ch));
     const dmg = (mx - s16(m.r16(ch + 0x126))) >> 1;
     damageChar(m, m.r32(g(S.caster)), u16(dmg));
@@ -259,7 +260,7 @@ addHandlers({
     const k = pickMember(c, spell);
     if (k === -1) return;
     const m = c.m; const ch = chr(k);
-    if (m.r8(ch + 0x122) === 0) return;
+    if (m.r8(ch + 0x122) === 0) return c.failed();
     c.cue(0x34); heal(c, ch, 0);
     m.w8(ch + 0x122, 0);
     decEndurance(m, ch);
@@ -284,8 +285,8 @@ addHandlers({
     const x = m.r8(g(-0x1667)); const y = m.r8(g(-0x1666));
     const one = dirStep(c, f, 7);
     const d4 = s16(one.dx + x); const d5 = s16(one.dy + y);
-    if (walk(c, x, y, w) !== 0) return;
-    if (walk(c, d4, d5, w) !== 0) return;
+    if (walk(c, x, y, w) !== 0) return c.failed();
+    if (walk(c, d4, d5, w) !== 0) return c.failed();
     const two = dirStep(c, f, 0xe);
     m.w8(g(-0x1667), two.dx + m.r8(g(-0x1667)));
     m.w8(g(-0x1666), two.dy + m.r8(g(-0x1666)));
@@ -295,7 +296,7 @@ addHandlers({
   // 0x1712 Nature's Gate: by the calendar byte A4-0x1327 % 10 into the tables A4-0x3D39 (map) / -0x3D2F (x) / -0x3D25 (y)
   41: (c) => {
     const m = c.m;
-    if (!mapFlag(c, 0x319)) return;
+    if (!mapFlag(c, 0x319)) return c.failed();
     c.cue(0x33);
     const i = m.r8(g(-0x1327)) % 10;
     c.calls.push(['ov4_97e6', [m.r8(g(-0x3d39) + i)]]);
@@ -306,14 +307,14 @@ addHandlers({
   },
   // 0x17AC Time Distortion
   42: (c) => {
-    if (!mapFlag(c, 0x316)) return;
+    if (!mapFlag(c, 0x316)) return c.failed();
     c.calls.push(['ov4_60', []]); c.calls.push(['ov4_98b4', []]);
     c.cue(0x33); c.calls.push(['redraw', []]);
   },
   // 0x1BE6 Super Shelter: mode 0xC around the rest engine R+0xFEA6
   50: (c) => {
     const m = c.m;
-    if (!mapFlag(c, 0x317)) return;
+    if (!mapFlag(c, 0x317)) return c.failed();
     const prev = m.r8(g(S.mode)); m.w8(g(S.mode), 0xc);
     c.cue(0x34); c.calls.push(['fea6', []]); c.io.rest?.();
     m.w8(g(S.mode), prev);
@@ -321,7 +322,7 @@ addHandlers({
   // 0x1C80 Town Portal: a number 1..5 (R+0xB6AA; larger answers ask again, 0 cancels) = town map for OV4+0x97E6
   53: (c) => {
     const m = c.m;
-    if (!mapFlag(c, 0x318)) return;
+    if (!mapFlag(c, 0x318)) return c.failed();
     const prev = m.r8(g(S.mode)); m.w8(g(S.mode), 0xff);
     let n: number;
     for (;;) { c.calls.push(['number', [1, 0xa0]]); n = s16(c.io.number ? c.io.number() : c.io.nums.length ? c.io.nums.shift()! : 0); if (n <= 5) break; }
@@ -333,11 +334,11 @@ addHandlers({
   // 0x201A Etherealize: one square ahead unless the map says 0x1111
   61: (c) => {
     const m = c.m;
-    if (!mapFlag(c, 0x31a)) return;
+    if (!mapFlag(c, 0x31a)) return c.failed();
     const x = m.r8(g(-0x1667)); const y = m.r8(g(-0x1666)); const f = m.r8(g(-0x1668));
     const st = dirStep(c, f, 7);
     const r = walk(c, st.dx + x, st.dy + y, 0x7777);
-    if (r === 0x1111) return;
+    if (r === 0x1111) return c.failed();
     m.w8(g(-0x1667), st.dx + m.r8(g(-0x1667))); m.w8(g(-0x1666), st.dy + m.r8(g(-0x1666)));
     c.cue(0x33);
     const prev = m.r8(g(S.mode)); m.w8(g(S.mode), 0xff);
@@ -352,7 +353,7 @@ addHandlers({
   // 0x10D4 Lloyd's Beacon: every caster keeps one beacon (+0x77 map, +0x78 x, +0x79 y; default map 1, 2/5). Keys 0/'R' recall, 1/'S' set, ESC leaves.
   33: (c) => {
     const m = c.m;
-    if (!mapFlag(c, 0x315)) return;
+    if (!mapFlag(c, 0x315)) return c.failed();
     const ch = m.r32(g(S.caster));
     if (m.r8(ch + 0x77) === 0) { m.w8(ch + 0x77, 1); m.w8(ch + 0x78, 2); m.w8(ch + 0x79, 5); }
     m.w32(g(-0x1056), g(-0x31be)); m.w32(g(-0x1048), g(-0x31b8)); m.w32(g(-0x1be), g(-0x31b6)); m.w32(g(-0x1c2), g(-0x31b4));
@@ -383,7 +384,7 @@ addHandlers({
   // 0x1842 Teleport: N squares (R+0xB6AA, 0 cancels) straight ahead; the destination is tested with OV4+0x3DA (blocked = 0x1111, or 0 when A4-0x3305 is set)
   45: (c) => {
     const m = c.m;
-    if (!mapFlag(c, 0x314)) return;
+    if (!mapFlag(c, 0x314)) return c.failed();
     const prev = m.r8(g(S.mode)); m.w8(g(S.mode), 0xff);
     c.calls.push(['number', [1, 0xc8]]);
     const n = s16(c.io.number ? c.io.number() : c.io.nums.length ? c.io.nums.shift()! : 0);
@@ -396,10 +397,10 @@ addHandlers({
       const bad = flag ? 0 : 0x1111;
       const x = () => m.r8(g(-0x1667)); const y = () => m.r8(g(-0x1666));
       let r: number;
-      if (f === 0) { r = walk(c, x(), y() + n, w); if (s16(r) === bad) return; m.w8(g(-0x1666), y() + n); }
-      else if (f === 1) { r = walk(c, x(), y() - n, w); if (s16(r) === bad) return; m.w8(g(-0x1666), y() - n); }
-      else if (f === 2) { r = walk(c, x() + n, y(), w); if (s16(r) === bad) return; m.w8(g(-0x1667), x() + n); }
-      else { r = walk(c, x() - n, y(), w); if (s16(r) === bad) return; m.w8(g(-0x1667), x() - n); }
+      if (f === 0) { r = walk(c, x(), y() + n, w); if (s16(r) === bad) return c.failed(); m.w8(g(-0x1666), y() + n); }
+      else if (f === 1) { r = walk(c, x(), y() - n, w); if (s16(r) === bad) return c.failed(); m.w8(g(-0x1666), y() - n); }
+      else if (f === 2) { r = walk(c, x() + n, y(), w); if (s16(r) === bad) return c.failed(); m.w8(g(-0x1667), x() + n); }
+      else { r = walk(c, x() - n, y(), w); if (s16(r) === bad) return c.failed(); m.w8(g(-0x1667), x() - n); }
     }
     c.calls.push(['ov4_98b4', []]);
     c.cue(0x33);
@@ -445,7 +446,7 @@ function combatHandler(spell: number): H {
 for (const k of Object.keys(COMBAT_SPELLS)) HANDLERS[Number(k)] = combatHandler(Number(k));
 // 0x0CB0 Identify Monster: with nothing engaged the spell is only said to have failed
 HANDLERS[24] = c => {
-  if (![0x1f73, -0x1ba, -0x1b9].some(d => c.m.r8(g(d)))) { c.io.show?.(0); return; }
+  if (![0x1f73, -0x1ba, -0x1b9].some(d => c.m.r8(g(d)))) { c.failed(); return; }
   c.cue(0x14); c.io.show?.(24);
 };
 // 0x140A Detect Monster

@@ -423,12 +423,15 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const box = (x: number, y: number, w: number, h: number, ink: number) => { for (let row = y; row < y + h; row++) screen.fill(ink, row * 320 + x, row * 320 + x + w); };
       if (v.dark) text('It is dark.', 88, 66, white, large);
       // the engaged monsters on the three bars beside the view, lettered; the colour of a name is its health
-      // the hand-out's redraw shows the monsters gone, so their names go too
-      (v.screen?.kind === 'key' ? undefined : v.fight)?.foes.forEach((f, i) => {
+      // the program's panel and its mark on the strip; the hand-out's redraw shows the monsters gone, so it goes too
+      const panelOf = v.screen?.kind === 'key' ? null : v.fight?.panel;
+      if (windows && panelOf) paintBoxes(screen, windows, [panelOf]);
+      // without the user's executable to compose it: the names on the panel's three places, and lines at the portrait
+      (v.screen?.kind === 'key' || (windows && panelOf) ? undefined : v.fight)?.foes.forEach((f, i) => {
         const at = v.frame.buttons[10 + i];
         if (f && at) { box(at[0], at[1], at[2] + 3, at[3], black); text(`${v.fight!.target === i ? '>' : ' '}${i + 1} ${f.name.slice(0, 12)}`, at[0] + 2, at[1] + 1, { full: white, hurt: yellow, low: red }[f.health]); }
       });
-      const actor = v.fight ? v.frame.portraits[v.fight.actor] : undefined;
+      const actor = v.fight && !(windows && panelOf) ? v.frame.portraits[v.fight.actor] : undefined;
       if (actor) { const [x, y, w, h] = actor; box(x, y - 2, w, 1, yellow); box(x, y + h + 8, w, 1, yellow); }
       // our own windows stay inside the view's opening, so the panel and the party are never covered
       const panel = (lines: string[], bottom: number) => {

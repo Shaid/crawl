@@ -30,11 +30,12 @@ function screenKey(kind: string, code: string): number | null {
     return member ? 200 + Number(member) : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : enter ? PAGE_ENTER : keys[code] ?? null;
   }
   if (kind === 'exchange') return member ? 200 + Number(member) : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : null;
-  if (kind === 'number') return digit !== undefined ? 48 + Number(digit) : enter ? 13 : null;
+  if (kind === 'number') return digit !== undefined ? 48 + Number(digit) : enter ? 13 : code === 'Backspace' ? 8 : null;
   if (kind === 'message') return enter || code === 'Space' ? 13 : null;
   if (kind === 'spell') return member ? 200 + Number(member) : digit && digit >= '1' && digit <= '8' ? 200 + Number(digit) : code === 'KeyC' ? 67 : code === 'KeyN' ? 78 : null;
-  if (kind === 'book') return digit !== undefined ? 48 + Number(digit) : enter ? 13 : code === 'ArrowUp' ? 0 : code === 'ArrowDown' ? 1 : code === 'PageUp' ? 222 : code === 'PageDown' ? 223 : null;
-  if (kind === 'member') return digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : null;
+  if (kind === 'book') return member ? 200 + Number(member) : digit !== undefined ? 48 + Number(digit) : enter ? 13 : code === 'KeyS' ? 83 : code === 'ArrowUp' ? 0 : code === 'ArrowDown' ? 1 : code === 'PageUp' ? 222 : code === 'PageDown' ? 223 : null;
+  if (kind === 'member') return member ? 200 + Number(member) : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : null;
+  if (kind === 'beacon') return code === 'KeyR' ? 82 : code === 'KeyS' ? 83 : null;
   if (kind === 'element') return ({ KeyF: 70, KeyE: 69, KeyC: 67, KeyA: 65 } as Record<string, number>)[code] ?? null;
   return code === 'KeyN' ? 78 : enter ? 13 : digit && digit !== '9' && digit !== '0' ? 200 + Number(digit) : null;
 }

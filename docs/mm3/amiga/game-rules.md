@@ -955,14 +955,14 @@ saves, loads and gets on. Two things it met were taken back to the program:
 | Lock report | `OV4+0xE16E` | bottom box, or the notice | key | in (45.10) |
 | Loot hand-out | `OV4+0x13E14` | E2,0,5D,92 | one key at the end; the warnings | in (45.9) |
 | Town services (door, bank, tavern, temple, training, smithy, jester, rumour) | `OV5` (about 14 calls) | bottom box and E2,.. columns | keys, buttons | in (45.4) |
-| Guild and its spell list | `OV5+0xB4E`, `OV4+0xF5B6` | 1B,6,B4,88 and a column | keys | in (45.8); the casting screen's use of the list is ours |
-| Fight panel, quick fight options | root `0x115E8`, `0x123F2` | E7,1,59,48; E2,0,5D,92 | keys | ours |
+| Guild and its spell list | `OV5+0xB4E`, `OV4+0xF5B6` | 1B,6,B4,88 and a column | keys | in (45.8); the casting screen's use of the list in (45.11) |
+| Fight panel, quick fight options | root `0x115E8`, `0x123F2` | E7,1,59,48; E2,0,5D,92 | keys | in (45.12) |
 | Quick reference | `R+0xA698` | 0,0,140,92 | any key | in (45.8) |
 | Item screen | `OV7+0x0F1C` | 0,0,140,6C and 0,65,140,2D | keys, buttons, rows | in (45.6) |
 | Member page, stat boxes, exchange of places | `OV7+0x0A96`, `+0x2F42`, `+0x2660` | 0,0,140,92; 8F wide boxes; 32,70,D8,24 | keys, places | in (45.7) |
 | Information page | `OV4+0xBE26` | 58,1C,A0, height by the effects | any key | in (45.8) |
 | Character page box | `OV4+0xB90C` | 50,1C,B0,78 | key | ours |
-| Casting screen and the spells' own windows | `OV8` (about 10 calls) | E2,0,5D,92 and others | keys | ours |
+| Casting screen and the spells' own windows | `OV8` (about 10 calls) | E2,0,5D,92 and others | keys | in (45.11) |
 | Roster, creation, inn sign-in | `OV3`, `OV6`, `OV4+0x14B04` | several | keys | ours (pages drawn by earlier ports, frames not these) |
 | Short notices (not enough, warnings, whom, hirelings' pay) | root `0xBEF6`, `OV4+0x808E`, `+0xB6F8`, `+0xC704`, `OV7` | 32,4C,D8,30 and near | key | item screen, not-enough, shut door and full packs in (45.5); the rest ours |
 | Confirm dialog | `R+0x8A40` | 4B,24,AA,7E or 63,3B,8A,52 | Y, N, Esc | the item screen's in (45.5); the other askers ours |
@@ -1041,7 +1041,7 @@ held. Click areas, the door picture and the button pictures are code grade.
 - The chest animation and the object swap at the routine's end are behind mode 9, which the routine has left by then (**code**).
 - Vectors: `rules_oracle/rules35.py`, `vectors/finds-windows.json.gz` (made-up strings, names, parties and finds): 200 whole runs, 289 key waits, 0 different; 1,000 in `generated/`: 1,420 waits, 0 different; party records, finds and purse equal too. Null controls (money, window, strings, another member) fail. Port: `tools/mm3/loot-windows.ts`, `loot.ts` (`LootView`), `remake/finds-boxes.ts`.
 - In the engine the one wait is a command waiting (`ask` or a fight's screen of kind `key`, any command answers it): as with the other waits the state goes back and the command is played again, so nothing is applied until the key. The things' pages appear one by one while that wait stands (presentation; a key or click shows them all), 400 ms a page (**hyp**). The view shown is the one after the fallen are gone.
-- Ours: in a fight with every pack full a needed thing is not offered the item screen; the finds are left (as before).
+- In a fight the commands open the item screen for a needed thing, as the program does (`__tests__/finds-full-engine.test.ts`: opens for a needed thing, not for an ordinary one). Ours still: a hand-out that would come from a fight's opening or from the monsters' turn, outside a command, leaves the finds.
 
 ### 45.10 A lock's report and an offered spell (round 32)
 
@@ -1049,4 +1049,21 @@ held. Click areas, the door picture and the button pictures are code grade.
 - Offered spell (`OV4+0xC382`): nobody can hold it: the string at `A4-0x46F6`, any key. Else `A4-0x46F2` with the spell's name and the panel's two buttons; then the member pick; who cannot is told (`A4-0x46EE`, any key) and the pick comes back; who learns it is told (`+0xC656`, any key). **harness** (the buttons themselves **code**).
 - Vectors: `rules_oracle/rules36.py`, `vectors/learn-windows.json.gz` (made-up strings and names): 200 runs, 263 waits, 0 different; 1,000 in `generated/`: 1,344 waits, 0 different. Null controls (window, strings, the name) fail. Port: `tools/mm3/learn-windows.ts`, `remake/squares.ts`; `__tests__/waits-engine.test.ts` plays the waits of 45.9 and 45.10 in the engine.
 - Looked at (shell view without a browser, both picture sets): the hand-out after a fight and on a square, the full-pack notice, a picked and a failed lock, an offered spell. Not tried in a browser, not compared with the running game.
+
+### 45.11 The casting screen and the spells' own windows (round 33)
+
+- Casting screen `OV8+0x252E`: window E2,0,5D,92 (style 4) with the draw list at `A4-0x31E2`, member, spell, spell and gem cost, current spell points. The list `OV4+0xF5B6` under "New" is window 1B,6,B4,88 (style -1) with its own page and row formats; the chosen row has the other colour. **harness**.
+- Spells' windows: element, "on who", not enough points, can't cast while engaged, spell failed (`OV8+0x0000`, 17 call places), blocked caster (`OV4+0xB840`), identify, detect, the beacon, the typed number (one digit), town portal. **harness** for the words and places as composed at each key wait; which frames and click areas go with each is **code**.
+- The failed and blocked notices are key waits in the program and now in the engine. The number entry had accepted up to three digits (a port fault); it takes one.
+- Vectors: `rules_oracle/rules37.py`, `vectors/cast-windows.json.gz` (made-up strings and names): 220 runs, about 2,160 key waits, 0 different; 1,500 in `generated/`: 14,129 waits, 0 different. In 5 of the 220 (25 of the 1,500) the run reaches the item screen and is compared up to there. One generated run has no verdict. Null controls (another member, a changed window, a changed string) fail. Final spell points, chosen spell, caster and gems compared too.
+- The harness always has at least one member with spell points: with none the program takes the record before the first, which the port does not copy.
+- Port: `tools/mm3/cast-windows.ts`, `remake/cast-boxes.ts`, `fight.ts`, `rules3.ts`. Needs four more sheets in the export (`cast.icn`, `element.icn`, `lloyds.icn`, `detctmon.icn`): re-run `npm run mm3:extract` and `mm3:extract:vga`.
+- Looked at (shell view without a browser, both picture sets): casting screen, list, element, who, not enough, detect, beacon, teleport, town portal, identify, can't cast engaged. Not looked at: spell failed, blocked caster. Clicks tried in the shell view's pointer (not a browser): quick Next / Exit and the casting screen's "New". Not compared with the running game.
+
+### 45.12 The fight panel and the quick fight options (round 33)
+
+- Panel `R+0x11B6E`: window E7,1,59,48; the three engaged, each coloured by health (unhurt, at least a quarter, less), and a mark list (`A4-0x3C7E`) at the target's row, the first row when the target's place is empty. The party strip's mark is on whose turn it is. The text and the mark's height are **harness**; the window's place and the strip mark **code**.
+- Quick fight options `R+0x1235C`: window E2,0,5D,92, the member, the chosen action, Next and Exit. Words at every key wait and the stored action **harness**; click areas **code**.
+- Vectors: `rules_oracle/rules38.py`, `vectors/panel-windows.json.gz`: 300 panels, 150 quick screens (604 key waits), 0 different; the changed-string control fails on every one. No full set.
+- Port: `tools/mm3/panel-windows.ts`, `remake/cast-boxes.ts` (`panelBox`). Blows still have no window: the program holds no text for them; our message line stays. Whether block and run draw anything of their own was not traced.
 

@@ -39,6 +39,7 @@ import { overlayString, readList, type Box } from './boxes.ts';
 import type { TownShown } from './town-windows.ts';
 import { itemScreenPicture, type ItemShown } from './item-boxes.ts';
 import { memberShown } from './member-boxes.ts';
+import { castShown, panelBox } from './cast-boxes.ts';
 import { findsView, type FindsIo } from './finds-boxes.ts';
 
 export const EXE_NAME = 'Might&MagicIII';
@@ -93,7 +94,7 @@ export interface Member { name: string; level: number; hp: number; sp: number; d
 /** the engaged monsters in the order the program letters them, whose turn it is and whom a blow goes to */
 /** what the strip and the list of names show of the party */
 export interface Shown { frame: Pick<Mm3View['frame'], 'strip' | 'portraits' | 'roster'>; party: Member[] }
-export interface FightView { screen: { kind: SubScreen['screen']; lines: string[] } | null; actor: number; target: number; foes: ({ name: string; health: 'full' | 'hurt' | 'low' } | null)[] }
+export interface FightView { screen: { kind: SubScreen['screen']; lines: string[] } | null; actor: number; target: number; foes: ({ name: string; health: 'full' | 'hurt' | 'low' } | null)[]; /** the program's panel, with the user's executable at hand */ panel: Box | null }
 export interface Mm3View {
   /** missiles of the last command, one list per redraw, and a count that tells commands apart */
   flight: Draw[][]; turn: number;
@@ -392,6 +393,7 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
   let found: Shownwindows | null = null;
   const host: FightHost = {
     ...base,
+    failedWaits: true,
     view: findsView(m, st.world.sound?.exe, {
       under: () => ({}), show: shown => { found = shown; }, sound: turn.sound,
       wait: () => { host.nextKey({ screen: 'key' }); found = null; },
@@ -435,7 +437,7 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
     const s = e.screen;
     // the hand-out's redraw has taken the fallen out of the view
     const finds = s.screen === 'key' ? { ...(found as Shownwindows | null), scene: drawList(m) } : null;
-    const windows = s.screen === 'items' ? (page as ItemShown | null) : finds ? null : memberShown(m, st.world.stat, s, st.world.sound?.exe);
+    const windows = s.screen === 'items' ? (page as ItemShown | null) : finds ? null : memberShown(m, st.world.stat, s, st.world.sound?.exe) ?? (exe ? castShown(m, s, exe) : null);
     const shown = finds ?? (windows ? { boxes: windows.boxes, areas: windows.areas, boxed: true, full: true } : null);
     // ours, for a host without the program's windows (and what a bot reads): the list of things stays under a notice
     const lines = subLines(st, s.screen === 'items' && (s.wait.want === 'message' || s.wait.want === 'confirm') ? { ...s, wait: { want: 'command', member: s.wait.member, page: s.wait.page, selected: -1, mark: -1 } } : s);
@@ -491,6 +493,7 @@ function subLines(st: Mm3State, s: SubScreen): string[] {
   if (s.screen === 'detect') return [...detectLines(m), 'Press Enter.'];
   if (s.screen === 'number') return ['Type a number, then Enter.', 'Esc to give up'];
   if (s.screen === 'member') return ['On whom? 1-8, Esc to give up'];
+  if (s.screen === 'beacon') return ['R return to the beacon   S set it here', 'Esc leave'];
   if (s.screen === 'element') return ['Which element?', 'F fire  E electricity  C cold  A acid', 'Esc to give up'];
   if (s.screen === 'quick') return [`${member(m, s.member).name}'s quick action: ${action(s.member)}`, 'N next   1-8 another   Esc done'];
   return [st.log[st.log.length - 1] ?? '', 'Press Enter.'];
@@ -958,6 +961,7 @@ function fightView(st: Mm3State): FightView | null {
   if (!inFight(m)) return null;
   return {
     screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines },
+    panel: st.world.sound?.exe ? panelBox(m, st.world.sound.exe, actorOf(m)) : null,
     actor: actorOf(m),
     target: m.r8(g(0x715c)),
     foes: [0x1f73, -0x1ba, -0x1b9].map(d => {

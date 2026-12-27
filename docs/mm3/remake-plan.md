@@ -328,3 +328,8 @@ services 0 to 8 are all answered.
 - Events reach into most services, so named stubs remain; list every host call the port makes against what
   the engine answers.
 - Copy protection is not run, and no answers are read, typed or logged.
+
+## Round 33 (2026-12-27): the casting screen and the fight panel
+
+Done: the casting screen, its spell list, the spells' own windows, the fight panel and the quick fight options are the program's (game-rules 45.11, 45.12). Player bot, eight seeds of 6,000 keys, before and after: identical output. Not done: character page box `OV4+0xB90C`, remaining notices and askers, roster / creation / inn frames, a browser run. Re-run `npm run mm3:extract`, then `mm3:extract:vga`.
+

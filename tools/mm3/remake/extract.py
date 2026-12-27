@@ -191,6 +191,8 @@ def main():
     # the member page's boxes and cursor are `view.icn`
     for n in ('equip.icn', 'items.icn', 'buy.icn', 'sell.icn', 'duplicat.icn', 'detect.icn', 'view.icn'):
         add(n)
+    # the casting screen's buttons, the elements, the beacon's and the little map of Detect Monster
+    for n in ('cast.icn', 'element.icn', 'lloyds.icn', 'detctmon.icn'): add(n)
     back = named.get('back.raw') or keyed.get(amiga_hash('back.raw'))
     assert back and len(back) == 40000
     screen = bytearray(320 * 200)
