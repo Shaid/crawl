@@ -34,6 +34,8 @@ export interface SquareIo {
     print(text: string, lists?: Box['lists']): void;
     /** a window over the lines of ours, which stay */
     over(box: Box): void;
+    /** the item screen's windows over what stands now; `done` puts that back */
+    pages(): { show(page: { boxes: Box[]; areas?: { rect: [number, number, number, number]; code: number }[] | undefined }): void; done(): void };
     /** the user's executable, for windows composed elsewhere */
     exe?: Uint8Array;
     close(count: number): void;

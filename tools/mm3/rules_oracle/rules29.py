@@ -14,7 +14,7 @@ from harness import Rec
 from rules3 import R
 from rules2 import CH
 
-CONV = re.compile(rb'%(-?\d*)(l?)([sudxc])')
+CONV = re.compile(rb'%(\+?-?\d*)(l?)([sudxc])')
 
 def cstr(e, a):
     out = bytearray()
@@ -33,8 +33,10 @@ def sprintf(e, sp):
         if kind == b's': v = cstr(e, e.patched.get(v, v))
         elif kind == b'c': v = bytes([v & 255])
         elif kind == b'x': v = f'{v:x}'.encode()
-        else: v = str(v - (1 << 32) if kind == b'd' and v >= 1 << 31 else v).encode()
-        w = int(width or 0)
+        else:
+            n = v - (1 << 32) if kind == b'd' and v >= 1 << 31 else v
+            v = (('+' if width.startswith('+') and n >= 0 else '') + str(n)).encode()
+        w = int(width.lstrip('+') or 0)
         return v.ljust(-w) if w < 0 else v.rjust(w)
     out = CONV.sub(one, fmt)
     e.uc.mem_write(dest, out + b'\0')

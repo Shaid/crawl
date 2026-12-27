@@ -5,6 +5,7 @@
  */
 import { CHAR0, CHAR_SIZE } from './rules.ts';
 import { itemPrice } from './rules4.ts';
+import { mayUse, necessary } from './items.ts';
 import { g, type Mem } from './rules-mem.ts';
 import { sprintf, type ServiceWindow } from './service-windows.ts';
 import type { ItemMode, ItemMsg, ItemWait } from './items.ts';
@@ -24,6 +25,7 @@ const SHORT = [0x32, 0x4c, 0xd8, 0x30, 1, 0x96, 4, 0x18];
 const PROMPT = [0x32, 0x67, 0xd8, 0x24, 1, 0x96, 4, 0x18];
 /** the yes / no window of `R+0x8A40` without its extra line (flags 0, the only kind the item screen asks) */
 const CONFIRM = [0x63, 0x3b, 0x8a, 0x52, 1, 0x96, 4, 0x18];
+const IDENTIFIED = [0, 7, 0x140, 0x83, 1, 0x96, 4, 0x18];
 /** the prompt's own draw list is built on the stack: one sheet (named at `OV7+0x4B8A`) at x 0xB1 */
 export const PROMPT_LIST = -1;
 export const CONFIRM_LIST = -0x2a72;
@@ -61,7 +63,61 @@ export function shortNotice(w: ItemWords, what: number, side: number, how: numbe
 /** the item screen's own record: the shelf's while buying */
 const record = (mode: ItemMode, member: number) => (mode === 1 ? g(-0x2f8) : chr(member));
 
-/** the notice the item screen waits under after `msg`; null: not ported (what an identified item does) */
+const s8 = (v: number) => (v << 24) >> 24;
+/** the first of the data segment's limits the value does not pass (`R+0xC7AC`, `+0xC7D2`) */
+const step = (m: Mem, table: number, v: number) => { let i = 0; while (i < 15 && v > m.r8(g(table) + i)) i++; return i; };
+
+/** `OV7+0x4E08(slot, record)`: what an identified item does, line by line */
+export function itemDetails(m: Mem, w: ItemWords, c: number, slot: number): string {
+  const s = (at: number) => w.string(7, at), at = (p: number) => m.r8(c + p + slot);
+  const id = at(0xdc), element = at(0xa3), material = at(0xb6), attribute = at(0xc9), power = at(0xef);
+  const byte = (table: number, i: number) => m.r8(g(table) + i);
+  // the program composes each value in a buffer of its frame, lowest address last: armour, to hit and physical damage
+  // have 10 bytes, the others 40, and a longer text runs on into the next one's place (frame offsets from A5)
+  const frame = new Uint8Array(0x100);
+  const put = (at_: number, text: string) => { for (let i = 0; i <= text.length; i++) frame[0x100 - at_ + i] = text.charCodeAt(i) || 0; };
+  const get = (at_: number) => { let out = ''; for (let i = 0x100 - at_; frame[i]; i++) out += String.fromCharCode(frame[i]!); return out; };
+  let classes = '';
+  for (let k = 0; k < 10; k++) if (mayUse(m, k, id)) classes += `${w.name(-0x483e + 4 * k).slice(0, 2)} `;
+  put(0x28, classes);
+  if (necessary(m, id)) put(0x28, s(0x528c));
+  else if (classes.length === 30) put(0x28, s(0x5291));
+  const low = ((byte(-0x2780, id) + s8(byte(-0x29c9, material))) << 16) >> 16;
+  const high = (byte(-0x2780, id) * byte(-0x2737, id) + s8(byte(-0x29c9, material))) & 0xffff;
+  const elemental = byte(-0x2a05, element), resist = byte(-0x2a2a, element), hit = s8(byte(-0x29e0, material));
+  const bonus = s8(byte(-0x2984, attribute)) & 0xffff;
+  const armour = ((id < 0x22 ? 0 : s8(byte(-0x29b2, material))) + byte(-0x27c9, id)) & 0xffff;
+  const elementName = () => w.name(-0x433a + 4 * step(m, -0x53dc, element));
+  if (id > 0x49) {
+    put(0x50, s(id === 0x64 ? 0x5295 : 0x529e));
+    for (const [at_, text] of [[0x78, 0x52a3], [0xa0, 0x52a8], [0xaa, 0x52ad], [0xb4, 0x52b2], [0xbe, 0x52b7]] as const) put(at_, s(text));
+  } else {
+    put(0x50, sprintf(s(0x52bc), [bonus, w.name(-0x4322 + 4 * step(m, -0x53ec, attribute))]));
+    put(0x78, sprintf(s(0x52c3), [elemental, elementName()]));
+    put(0xa0, sprintf(s(0x52d1), [resist, elementName()]));
+    put(0xaa, sprintf(s(0x52d8), [low < 1 ? 0 : low, high]));
+    put(0xb4, sprintf(s(0x52e1), [hit]));
+    put(0xbe, sprintf(s(0x52e5), [armour]));
+  }
+  const line = (shown: boolean, at_: number, without: number) => (shown ? get(at_) : s(without));
+  return sprintf(s(0x52e9), [
+    get(0x28),
+    line(hit !== 0 && id < 0x22, 0xb4, 0x53ca),
+    line(id !== 0 && id < 0x22 && high !== 0, 0xaa, 0x53cf),
+    line(element !== 0 && id < 0x22, 0x78, 0x53d4),
+    line(resist !== 0, 0xa0, 0x53d9),
+    line(armour !== 0 && id > 0x21, 0xbe, 0x53de),
+    line(bonus !== 0, 0x50, 0x53e3),
+    w.name(-0x4a82 + 4 * byte(-0x3ce1, power)),
+  ]);
+}
+
+/** the window of what an identified item does (`OV7+0x4666`) */
+export function identifyWindow(m: Mem, w: ItemWords, c: number, slot: number): ServiceWindow {
+  return { open: IDENTIFIED, texts: [sprintf(w.string(7, 0x4d5b), [itemName(m, w, c, slot, 1), itemDetails(m, w, c, slot)])] };
+}
+
+/** the notice the item screen waits under after `msg` */
 export function itemNotice(m: Mem, w: ItemWords, mode: ItemMode, member: number, msg: ItemMsg): ServiceWindow | null {
   const s = (at: number) => w.string(7, at), c = record(mode, member);
   const item = (id: number) => w.name(-0x502a + 4 * id);
@@ -93,7 +149,7 @@ export function itemNotice(m: Mem, w: ItemWords, mode: ItemMode, member: number,
     case 'tooPowerful': return say(0x4dd7, word());
     case 'notEnchantable': return say(0x4df0, word());
     case 'short': return shortNotice(w, msg.kind, msg.side, 0);
-    case 'identified': return null;
+    case 'identified': return identifyWindow(m, w, c, msg.slot!);
   }
 }
 

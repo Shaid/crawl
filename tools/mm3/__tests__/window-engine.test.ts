@@ -60,4 +60,33 @@ describe.skipIf(!present)('mm3 remake: windows of the program', () => {
     expect(count.signs).toBeGreaterThan(0);
     expect(count.pictured).toBeGreaterThan(0);
   });
+
+  it('shows the item screen in the program\'s windows, with its click places, and keeps it in a save', () => {
+    const sheets = json<SheetsJson & { files: Record<string, string> }>('sheets.json');
+    const w = world(), st = engine.newGame(w, 3) as Mm3State;
+    st.title = false;
+    const shown = () => engine.view(st).shown;
+    const press = (code: number) => engine.step(st, [{ kind: 'fight', code }]);
+    press(201);
+    press(73);
+    const page = shown();
+    expect(page.full).toBe(true);
+    expect(page.boxes?.length).toBe(2);
+    // the five buttons, the two arrows and the nine rows
+    expect(page.areas?.map(a => a.code)).toEqual(Array.from({ length: 16 }, (_, i) => i));
+    // every sheet the page names is among the assets
+    const named = page.boxes!.flatMap(b => [...Object.values(b.lists ?? {}).flat(), ...(b.after ?? [])].map(i => i.sheet));
+    expect(named.length).toBeGreaterThan(5);
+    expect(named.filter(n => !sheets.files[n])).toEqual([]);
+    // the first row, then the button that throws away: the question stands over the page
+    press(7); press(3);
+    expect(shown().boxes?.length).toBe(3);
+    expect(shown().areas?.map(a => a.code)).toEqual([0, 1]);
+    const again = engine.restore(w, engine.save(st)) as Mm3State;
+    expect(engine.view(again).shown.boxes).toEqual(shown().boxes);
+    press(1);
+    expect(shown().boxes?.length).toBe(2);
+    press(4);
+    expect(shown().full).toBeUndefined();
+  });
 });

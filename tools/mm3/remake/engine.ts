@@ -37,7 +37,7 @@ import { flagSet, loadMap } from '../rules4.ts';
 import { runSquare, type AskKind, type SquareIo } from './squares.ts';
 import { overlayString, readList, type Box } from './boxes.ts';
 import type { TownShown } from './town-windows.ts';
-import { itemShown } from './item-boxes.ts';
+import { itemScreenPicture, type ItemShown } from './item-boxes.ts';
 
 export const EXE_NAME = 'Might&MagicIII';
 /** `world.json` of `npm run mm3:extract` */
@@ -60,6 +60,8 @@ export interface Shownwindows {
   areas?: TownShown['areas'] | undefined;
   /** the question is asked by the program's own window or buttons; `any` = any key answers it */
   prompt?: 'ask' | 'any' | undefined;
+  /** the program's windows hold everything: none of our lines or key buttons beside them */
+  full?: boolean | undefined;
   /** the view as it stood when the question was asked: the state itself goes back to before the command */
   scene?: Mm3View['draws'] | undefined;
 }
@@ -370,11 +372,17 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
     loaded = to;
   };
   const base = fightHost(st, turn);
-  let told_: ItemMsg | null = null;
+  let told_: ItemMsg | null = null, page: ItemShown | null = null;
+  const exe = st.world.sound?.exe, picture = exe ? itemScreenPicture(exe) : null;
   const host: FightHost = {
     ...base,
     note: e => { if (e.e === 'item') told_ = e.msg; base.note?.(e); },
-    nextKey: screen => { if (used < keys.length) return keys[used++]!; throw new NeedKey(screen); },
+    nextKey: screen => {
+      // the item screen's picture follows the waits: its page is the one drawn at the last command's wait
+      if (screen.screen === 'items' && picture) page = picture(m, (screen.mode ?? (inside ? 7 : 0)) as ItemMode, screen.wait, told_);
+      if (used < keys.length) return keys[used++]!;
+      throw new NeedKey(screen);
+    },
     // the hand-out with full packs (`OV4+0x13FD0`, code): the item screen on the first member until room is made
     discard: () => {
       turn.say('The packs are full, and there is something that must be taken.');
@@ -404,15 +412,15 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
     // what was said stays said; the memory goes back and the command is played again with the next key
     emit();
     // described before the memory goes back: the screen shows what the keys so far have done
-    const s = e.screen, exe = st.world.sound?.exe;
-    const over = s.screen === 'items' && exe ? itemShown(m, exe, (s.mode ?? (inside ? 7 : 0)) as ItemMode, s.wait, told_) : null;
-    // under a notice or a question the list of things stays, as the program's page does
-    const lines = subLines(st, over && s.screen === 'items' && s.wait.want !== 'row' ? { ...s, wait: { want: 'command', member: s.wait.member, page: s.wait.page, selected: -1 } } : s);
+    const s = e.screen;
+    const shown = s.screen === 'items' && page ? { boxes: (page as ItemShown).boxes, areas: (page as ItemShown).areas, boxed: true, full: true } : null;
+    // ours, for a host without the program's windows (and what a bot reads): the list of things stays under a notice
+    const lines = subLines(st, s.screen === 'items' && (s.wait.want === 'message' || s.wait.want === 'confirm') ? { ...s, wait: { want: 'command', member: s.wait.member, page: s.wait.page, selected: -1, mark: -1 } } : s);
     m.bytes.set(before);
     st.told = told;
     st.pictures = pictures;
     st.kept = kept;
-    st.sub = { code, keys, kind: e.screen.screen, lines, said: events.length, ...(over ? { shown: over } : {}) };
+    st.sub = { code, keys, kind: e.screen.screen, lines, said: events.length, ...(shown ? { shown } : {}) };
     return;
   }
   st.sub = null;
@@ -568,6 +576,14 @@ function boxHost(st: Mm3State, exe: Uint8Array): NonNullable<SquareIo['boxes']> 
     service: (shown, alone) => { st.shown = { boxes: shown.boxes, screen: shown.screen, areas: shown.areas, boxed: alone }; },
     // a notice of ours to dismiss, over lines of ours that stay
     over: box => { st.shown = { ...st.shown, boxes: [...now(), box], boxed: false }; },
+    // the item screen's windows over what stands now; the returned call puts that back
+    pages: () => {
+      const under = st.shown;
+      return {
+        show: page => { st.shown = { ...under, boxes: [...(under.boxes ?? []), ...page.boxes], areas: page.areas, boxed: true, full: true }; },
+        done: () => { st.shown = under; },
+      };
+    },
     close: count => { if (count > 0 && now().length) put(now().slice(0, Math.max(0, now().length - count))); },
     prompt: any => { st.shown = { ...st.shown, prompt: any ? 'any' : 'ask' }; },
     sign: text => putString(st.m, SIGN_BUF, text, SIGN_ROOM),
@@ -610,11 +626,13 @@ function arrive(st: Mm3State, turn: Turn) {
         m.w8(g(-0x104a), 1);
         let notes = '';
         let told_: ItemMsg | null = null;
+        const picture = world.sound && itemScreenPicture(world.sound.exe), pages = io.boxes?.pages();
         const host: ItemHost = {
           key: w => {
+            const page = picture?.(m, 8, w, told_);
+            // our lines are kept for a host without the program's windows
             io.screen([...itemLines(st, w, 8), ...(notes ? [notes] : [])]);
-            const over = world.sound && itemShown(m, world.sound.exe, 8, w, told_);
-            if (over) for (const b of over.boxes) io.boxes?.over(b);
+            if (page && pages) pages.show(page);
             const k = Number(turn.ask('shop', 'The packs are full.'));
             notes = '';
             return k;
@@ -1034,7 +1052,8 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'the inn\'s roster screen and character creation: what each key does', grade: 'harness', note: 'whole screens with scripted keys; the pages are ours. Signing in writing the party into the roster is code grade' },
   { area: 'the windows of the map squares, the signs and the title', grade: 'harness', note: 'window open, frame and printer against the program on made-up text; not compared with the running game' },
   { area: 'the windows of the town services (not the guild or the item screens)', grade: 'harness', note: 'words and windows at every key wait against the program on made-up strings; pictures and click areas are code grade' },
-  { area: 'menus and page layouts of the guild, member, item and casting screens', grade: 'open' },
+  { area: 'the item screen: its page in every mode, the notices and questions over it, what an identified item does', grade: 'harness', note: 'words, windows, icons and click places against the program on made-up strings and tables; which wait shows what is code grade, and nothing is compared with the running game' },
+  { area: 'menus and page layouts of the guild, member and casting screens', grade: 'open' },
   { area: 'music and effects: the player, the effect switch, the maps\' songs', grade: 'harness', note: 'audio.device requests and the player\'s memory; the four channels as we play them are code grade, not compared with a machine, and nobody has listened' },
   { area: 'when songs change (services, party death), which fight and shop sounds reach the player', grade: 'code' },
   { area: 'copy protection', grade: 'open', note: 'not run' },

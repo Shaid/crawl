@@ -38,7 +38,8 @@ describe.skipIf(!existsSync(EXE))('mm3 item screen windows against the program',
       itemScreen(m, g(CHAR0) + v.member * CHAR_SIZE, v.mode, {
         key: wait => {
           if (used >= v.used) throw new Error('out of keys');
-          if (wait.want === 'message') { const win = msg && itemNotice(m, w, v.mode, member(wait.member), msg); if (win) got.push({ at: used, kind: msg!.what, window: flat(win) }); }
+          // the harness of this file stubs what an identified item does: item-page.test.ts compares it
+          if (wait.want === 'message') { const win = msg && msg.what !== 'identified' && itemNotice(m, w, v.mode, member(wait.member), msg); if (win) got.push({ at: used, kind: msg!.what, window: flat(win) }); }
           else if (wait.want === 'confirm') got.push({ at: used, kind: `ask ${wait.deal ?? 'discard'}`, window: flat(confirmWindow(m, w, v.mode, { ...wait, member: member(wait.member) })) });
           else if (wait.want === 'row') got.push({ at: used, kind: 'row', window: flat(promptWindow(w, v.mode, wait.command)) });
           return v.keys[used++]!;

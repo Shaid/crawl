@@ -17,6 +17,8 @@ export interface Box {
   texts: string[];
   /** the draw lists those texts name, by handle */
   lists?: Record<number, ListItem[]>;
+  /** pictures painted on the screen after the texts, at their own places */
+  after?: ListItem[];
 }
 
 /** places in the overlays of the format strings the program composes these windows from */
@@ -119,6 +121,7 @@ export function paintBoxes(screen: Uint8Array, art: BoxArt, boxes: readonly Box[
     const win = newWindow(box.x, box.y, box.w, box.h, box.pen, box.style, set.print[1].baseline);
     if (box.frame) paintFrame(screen, art.border, box.x, box.y, box.w, box.h);
     for (const text of box.texts) printInto(screen, art, set, win, i + 1, text, box.lists);
+    if (box.after) paintItems(screen, art, box.after, 0, 0);
   });
 }
 

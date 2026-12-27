@@ -125,6 +125,7 @@ does not use, and `ctx.side` is shown with the debug views only.
 |---|---|
 | backdrop, view (walls, objects, monsters, missiles, water), control panel, party strip, faces, bars | DOS |
 | the program's windows: speakers' faces and frames, yes / no and column buttons, service pictures | DOS |
+| the item screen's buttons, arrows and row icons | DOS |
 | their fill, patterns, border (`scroll.dat`) and text; our own windows, names on the bars | unchanged |
 | title and menu, ending film, lost party's scene | Amiga |
 

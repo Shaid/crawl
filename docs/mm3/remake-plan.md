@@ -266,6 +266,10 @@ Doors, the columns of training, temple, smithy, bank and tavern, and the jester 
 
 The item screen's notices and yes / no questions, its row prompt, the not-enough notices of the services and the shut doors are the program's windows (game-rules 45.5). Next, in order: the guild and its spell list; the item screen's page (its composed text already comes out of `rules30.py`'s runs) and the member page; information, finds, traps; casting and fight panel; moving service pictures.
 
+## Round 29 (2026-12-27): the item screen's page
+
+The item screen is the program's in every mode: the list and button panel, icons, arrows, click places, and the window of what an identified item does (game-rules 45.6). Still our pages: the member page with its boxes and pickers and exchanging places (next), the guild and its spell list, information, finds, traps, casting, the fight panel.
+
 ## Order of work to a finished game
 
 Found by going through the ports' host calls and the event commands of the user's maps (106 maze records), not by

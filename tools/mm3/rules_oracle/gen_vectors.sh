@@ -110,3 +110,4 @@ PY
 .venv/bin/python rules28.py vectors/window.json.gz --n 700
 .venv/bin/python rules29.py vectors/service-windows.json.gz --n 300
 .venv/bin/python rules30.py vectors/item-windows.json.gz --n 220
+.venv/bin/python rules31.py vectors/item-page.json.gz --n 160

@@ -13,7 +13,7 @@ import type { ImageMem } from '../image-mem.ts';
 import { plain, type SquareIo } from './squares.ts';
 import type { Box } from './boxes.ts';
 import { townShown } from './town-windows.ts';
-import { itemShown, itemWords, shortShown } from './item-boxes.ts';
+import { itemScreenPicture, itemWords, shortShown } from './item-boxes.ts';
 import { overlayString } from './boxes.ts';
 import type { ItemMode } from '../items.ts';
 
@@ -211,11 +211,13 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
     },
     items: (member, mode) => {
       let ended = false, told: ItemMsg | null = null;
+      const picture = host.exe && itemScreenPicture(host.exe), pages = io.boxes?.pages();
       const r = itemScreen(m, chr(member), mode, {
         key: w => {
+          const page = picture?.(m, mode as ItemMode, w, told);
+          // our lines are kept for a host without the program's windows
           io.screen(itemLines(m, w, mode, host.itemName, notes));
-          const over = host.exe && itemShown(m, host.exe, mode as ItemMode, w, told);
-          if (over) for (const b of over.boxes) io.boxes?.over(b);
+          if (page && pages) pages.show(page);
           const k = Number(io.ask('shop', SMITHY));
           if (w.want === 'message') notes = [];
           return k;
@@ -225,6 +227,7 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
         sound: n => io.sound(n),
       });
       notes = [];
+      pages?.done();
       return ended ? member : r.member;
     },
     // the program's notices wait for a key: those whose words are its own do so here

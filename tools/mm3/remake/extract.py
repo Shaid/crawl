@@ -186,6 +186,9 @@ def main():
     # the town services: each door's picture and the buttons of its column
     for n in ('train.out', 'weapon.out', 'temple.out', 'tavern.out', 'inn.out', 'guild.out', 'bank.out', 'esc.icn', 'train.icn', 'bank.icn', 'bank2.icn'):
         add(n, quiet=True)
+    # the item screen: the icons of its rows, and the buttons of each of its modes
+    for n in ('equip.icn', 'items.icn', 'buy.icn', 'sell.icn', 'duplicat.icn', 'detect.icn'):
+        add(n)
     back = named.get('back.raw') or keyed.get(amiga_hash('back.raw'))
     assert back and len(back) == 40000
     screen = bytearray(320 * 200)

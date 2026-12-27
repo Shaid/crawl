@@ -45,9 +45,10 @@ const TALK = [8, 8, 0xd8, 0x84, 1, 0x96, 4, 0x18];
 /** `sprintf` for the conversions these strings use */
 export function sprintf(text: string, args: readonly (string | number)[]): string {
   let n = 0;
-  return text.replace(/%(-?\d*)l?([sudxc])/g, (_, width: string, kind: string) => {
+  return text.replace(/%(\+?)(-?\d*)l?([sudxc])/g, (_, sign: string, width: string, kind: string) => {
     const a = args[n++] ?? '';
-    const s = kind === 'x' ? (Number(a) >>> 0).toString(16) : kind === 'c' ? String.fromCharCode(Number(a) & 255) : String(a);
+    const s = kind === 'x' ? (Number(a) >>> 0).toString(16) : kind === 'c' ? String.fromCharCode(Number(a) & 255)
+      : sign && Number(a) >= 0 ? `+${String(a)}` : String(a);
     const w = Number(width || 0);
     return w < 0 ? s.padEnd(-w) : s.padStart(w);
   });

@@ -426,7 +426,9 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (v.inn) innPage(v.inn, box, text);
       let bottom = 138;
       const promptedByGame = !!(v.ask && windows && v.shown.prompt);
-      if (!promptedByGame && ((v.ask && v.ask.kind !== 'inn' && v.ask.kind !== 'create') || v.screen)) {
+      // where the program's windows hold everything, nothing of ours stands beside them
+      const full = !!(windows && v.shown.full);
+      if (!full && !promptedByGame && ((v.ask && v.ask.kind !== 'inn' && v.ask.kind !== 'create') || v.screen)) {
         // a town service in the program's windows offers its own buttons
         const offered = own && v.shown.screen ? [] : keyRow(v);
         if (offered.length) {
@@ -458,9 +460,9 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       // in a fight only a list of ours that was asked for (quick reference, information) stays up
       const naming = v.inn?.screen === 'create' && v.inn.stage === 'name';
       const window = own ? [] : v.window;
-      const lines = naming ? [] : v.screen?.lines ?? [...(report ? window.filter(l => !v.log.includes(l)) : window), ...asked2];
+      const lines = naming || full ? [] : v.screen?.lines ?? [...(report ? window.filter(l => !v.log.includes(l)) : window), ...asked2];
       bottom = panel(v.lost ? [...lines, 'The party has fallen.'] : lines, bottom);
-      if (report && !lines.length && performance.now() < spoken.until) panel(wrapText(large, spoken.line, 206).slice(-2), 138);
+      if (report && !full && !lines.length && performance.now() < spoken.until) panel(wrapText(large, spoken.line, 206).slice(-2), 138);
       // our last two lines of the log stay off the view where the game's own windows or a sign stand
       else if (!lines.length && !v.fight && !v.inn && !v.sign && !own) panel(v.log.filter(l => !l.startsWith('A sign: ')).slice(-2), 138);
       if (boxes.length || promptedByGame) {

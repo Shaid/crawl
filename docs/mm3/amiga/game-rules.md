@@ -958,7 +958,8 @@ saves, loads and gets on. Two things it met were taken back to the program:
 | Guild and its spell list | `OV5+0xB4E`, `OV4+0xF5B6` | 1B,6,B4,88 and a column | keys | ours (the door is in) |
 | Fight panel, quick fight options | root `0x115E8`, `0x123F2` | E7,1,59,48; E2,0,5D,92 | keys | ours |
 | Quick reference | `R+0xA698` | 0,0,140,92 | key | ours |
-| Member page, item screen, stat boxes, pickers | `OV7` (about 12 calls) | 0,0,140,92 and others | keys | ours |
+| Item screen | `OV7+0x0F1C` | 0,0,140,6C and 0,65,140,2D | keys, buttons, rows | in (45.6) |
+| Member page, stat boxes, pickers | `OV7` | 0,0,140,92 and others | keys | ours |
 | Information page, character page box | `OV4+0xBE26`, `+0xB90C` | 58,1C,A0,D0; 50,1C,B0,78 | key | ours |
 | Casting screen and the spells' own windows | `OV8` (about 10 calls) | E2,0,5D,92 and others | keys | ours |
 | Roster, creation, inn sign-in | `OV3`, `OV6`, `OV4+0x14B04` | several | keys | ours (pages drawn by earlier ports, frames not these) |
@@ -985,5 +986,17 @@ saves, loads and gets on. Two things it met were taken back to the program:
 - Item screen (overlay 7): the item's name `OV7+0x05CC`; "which item?" (0x32,0x67,0xD8,0x24), words by command and mode (`A4-0x455E`, 7 counts as 0); class refusal `OV7+0x087A` and worn-thing clashes `OV7+0x2764` in their own 0x32 window; the sell, buy, repair, identify and discard questions; the other messages through `R+0xBEF6`. A not-enough notice waits for its own key inside a deal.
 - Compared (`rules30.py`, every string overwritten by made-up text of the same length): 220 whole item screens, 1,157 windows at a key wait, all eight open words and the texts, 0 different; 12 short notices equal. Null controls (every string changed, another member) fail. **harness**. Correction: the item screen port went on after a not-enough notice without its key; `rules13.py --venue` now runs the notice and the vectors are regenerated.
 - In play: the smithy's and every item screen's notices and questions, a service's not-enough and nothing-to-move notices (now a key wait), shut bank, tavern, guild, temple and smithy, and full food packs (the choice of these strings by service is **code**). Click places of the two answers are **code**. Under them the list of things is still our panel.
-- Not ported: the list of what an identified item does (`OV7+0x4E08`) and its window; the "blocked" notice of a service; the notices of squares, rest, wages, the inn and the fight; the confirm askers outside the item screen.
+- Under them the page is now the program's (45.6).
+- Not ported: the "blocked" notice of a service; the notices of squares, rest, wages, the inn and the fight; the confirm askers outside the item screen.
+
+### 45.6 The item screen's page (round 29)
+
+- Two windows: the button panel (0,0x65,0x140,0x2D, style 1) and the list (0,0,0x140,0x6C, style -1). The panel's buttons come from the sheet of the mode (`A4-0x44CE`, "%s.icn") through the draw list `A4-0x2D84`, its four command words from the table at `A4-0x455E`; the two paging arrows are frames of the same sheet at (0x0F,0x6D) and (0x35,0x6D) (`OV7+0x0788`). **harness**.
+- The list: a heading by mode (member and class; shelf and gold; gold and cost or charges) and nine rows, each with an icon of `equip.icn` in its own draw list at y = 9 * row + 10. The icon's frame is the worn code (1 and 2 give frame 1, 13 gives 2, 2 is mirrored); on the shelves it shows the kind for the buyer (`OV7+0x55D4`). The chosen row is printed in colour 0x1F. **harness**.
+- The page is drawn when a command is asked for and stands under the questions and notices that follow. The mark on the chosen row is kept apart from the choice: a refused give of a cursed item, or a change of member or buyer, clears the mark only. **harness**.
+- Program quirks, kept: each row is composed at 100 bytes times its number, so a longer row is printed again together with the next one; in the window of an identified item three of the values have 10 bytes each and a longer one runs into the next line's value. **harness** (whether the program's own item names are long enough is not checked).
+- What an identified item does: `OV7+0x4E08` composes eight lines (classes, to hit, damage, elemental damage and resistance, armour class, attribute, power) and `OV7+0x4666` puts them in the window (0,7,0x140,0x83). **harness**; the step from the price question to this window is **code**.
+- Click places (`R+0x7712`): the five buttons (`A4-0x2FE4` and on) give 0 to 4, a second table (`A4-0x2FC8` and on) the two arrows and the nine rows, 5 to 15. **harness**. In the remake a click anywhere answers a notice, and the row prompt's Esc button has a click place of ours.
+- Vectors: `rules_oracle/rules31.py`, `vectors/item-page.json.gz` (made-up strings, names and price tables): 1,497 pages at key waits of 160 whole screens, 300 identified items, 400 click points, 0 different. Null controls (every string changed, another member, icons moved by one, another slot, the point moved) fail. Port: `tools/mm3/item-page.ts`, `item-windows.ts`, `remake/item-boxes.ts`.
+- Seen in the browser (member page, then I): the page, a chosen row, the throw-away question, the row prompt, the DOS pictures. The shelves, deals and the identified window were not seen on screen.
 

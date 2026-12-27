@@ -16,7 +16,8 @@ export type ItemMode = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 export interface Shelf { category: number }
 /** what the screen waits for: a command, the row a command is about, a yes or no, or any key under a message */
 export type ItemWait =
-  | ({ want: 'command'; member: number; page: number; selected: number } & Partial<Shelf>)
+  /** `mark`: the row the page shows as chosen. The page is drawn at this wait and stands until the next one. */
+  | ({ want: 'command'; member: number; page: number; selected: number; mark: number } & Partial<Shelf>)
   | { want: 'row'; member: number; page: number; command: number }
   | ({ want: 'confirm'; member: number; page: number; slot: number; deal?: ShopOp } & Partial<Shelf>)
   | { want: 'message'; member: number; page: number };
@@ -42,7 +43,7 @@ const PARTS = [0x90, 0xa3, 0xb6, 0xc9, 0xdc, 0xef] as const;
 const chr = (i: number) => g(CHAR0) + i * CHAR_SIZE;
 const index = (c: number) => (c - g(CHAR0)) / CHAR_SIZE;
 /** `R+0x9CA0` */
-function necessary(m: Mem, id: number): boolean {
+export function necessary(m: Mem, id: number): boolean {
   for (let i = 0; i < 16; i++) if (m.r8(g(-0x55ce) + i) === id) return true;
   return false;
 }
@@ -112,6 +113,8 @@ export function itemScreen(m: Mem, ch: number, mode: ItemMode, host: ItemHost, o
   let c = ch, buyer = ch, page = 0, selected = -1, category = 0;
   const at = () => ({ member: index(mode === 1 ? buyer : c), page });
   const shop = () => (mode === 1 ? { category } : {});
+  // the row the page marks, kept apart from the chosen row: the program clears the mark on some redraws and keeps the choice
+  let mark = -1;
   const scratch = new Uint8Array(0x80);
   const inFrame = (a: number) => a >= FRAME && a < FRAME + 0x80;
   const view: Mem = {
@@ -240,11 +243,11 @@ export function itemScreen(m: Mem, ch: number, mode: ItemMode, host: ItemHost, o
     if (r === 1) return { used: true, member: index(c) };
     if (r === 2 || mode === 4 || mode === 5 || mode === 6) return leave();
     if (m.r8(c + 0xe5) === 0) page = 0;
-    selected = -1;
+    selected = mark = -1;
     return null;
   };
   for (;;) {
-    let k = host.key({ want: 'command', ...at(), selected, ...shop() });
+    let k = host.key({ want: 'command', ...at(), selected, mark, ...shop() });
     // the fourth button leaves; Esc too, except when a pack must be made lighter
     if ((k === 27 && mode !== 8) || k === 4) return leave();
     if (k === 5 || k === 242) { if (page) page -= 9; continue; }
@@ -254,9 +257,9 @@ export function itemScreen(m: Mem, ch: number, mode: ItemMode, host: ItemHost, o
       const n = m.r8(g(battle() ? 0x1f74 : -0x1672)), i = k - 201;
       if (i >= n) continue;
       // buying: the member keys choose who buys
-      if (mode === 1) { buyer = chr(battle() ? m.r8(g(-0xc81) + i) : i); m.w32(g(0x3270), buyer); continue; }
-      if (selected < 0) { c = chr(battle() ? m.r8(g(-0xc81) + i) : i); page = 0; continue; }
-      if (m.r8(c + 0x90 + selected) & 0x40) { say({ what: 'cursed', at: 'give' }); continue; }
+      if (mode === 1) { buyer = chr(battle() ? m.r8(g(-0xc81) + i) : i); m.w32(g(0x3270), buyer); mark = -1; continue; }
+      if (selected < 0) { c = chr(battle() ? m.r8(g(-0xc81) + i) : i); page = 0; mark = -1; continue; }
+      if (m.r8(c + 0x90 + selected) & 0x40) { say({ what: 'cursed', at: 'give' }); mark = -1; continue; }
       // given to the party's i-th character record, whatever the order in a fight
       const t = chr(i);
       if (m.r8(t + 0xed)) say({ what: 'full', member: i });
@@ -267,7 +270,7 @@ export function itemScreen(m: Mem, ch: number, mode: ItemMode, host: ItemHost, o
         compactPack(m, c);
         compactPack(m, t);
       }
-      selected = -1;
+      selected = mark = -1;
       continue;
     }
     if (k >= 49 && k <= 57) k -= 0x2a;
@@ -275,9 +278,9 @@ export function itemScreen(m: Mem, ch: number, mode: ItemMode, host: ItemHost, o
       if (mode === 3) continue;
       // a digit or a click on a row chooses it, again lets it go; an empty row does nothing
       const slot = page + k - 7;
-      if (slot === selected) selected = -1;
+      if (slot === selected) selected = mark = -1;
       else if (m.r8(c + 0xdc + slot)) {
-        selected = slot;
+        selected = mark = slot;
         // buying and making room act on the row at once
         const done = mode === 1 ? act(category) : mode === 8 ? act(3) : null;
         if (done) return done;

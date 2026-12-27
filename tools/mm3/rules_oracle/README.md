@@ -52,3 +52,5 @@ the window routines recorded; every string is made up before the run. `EXPLORE=<
 
 Item screen windows (`rules30.py OUT.json.gz [--n N]`, vectors `item-windows.json.gz`): the screens of `rules13.py` with the window routines recorded and the name routine run; every string is overwritten by made-up text first. `EXPLORE=1` prints windows with the program's own (scratch only).
 
+Item screen page (`rules31.py OUT.json.gz [--n N]`, vectors `item-page.json.gz`): the screens of `rules13.py` with the page's own routines run and the window and icon calls recorded, `OV7+0x4E08` alone on random items, and `R+0x7712` on made-up click tables. Strings, names and the price tables are made up.
+
