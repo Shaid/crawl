@@ -803,3 +803,24 @@ when a map is entered again. Spell-driven map changes (returning to the entrance
 Super Shelter) were recorded by the ports and ignored by the engine until now; they are answered (code grade). The one
 question a rest may ask is answered yes inside Super Shelter. A square's find with every pack full now opens the item
 screen (mode 8, verified) instead of dropping the find.
+
+## 40. What the scripts need and give (2026-12-27)
+
+`remake/questgraph.ts` (grade **code**: our reading of the verified runner of 22.2, run symbolically over the user's
+event files; counts only). Things a reader of the scripts must know:
+
+- A test "at least nothing" is the scripts' plain jump (numbers are compared unsigned).
+- A speaker (opcode 5) whose fourth parameter is zero asks, and a yes jumps.
+- Records off the map, and north at (0,0), run only when another line calls them.
+- Fields 0x5F to 0x62 read awards 18, 7, 9 and 8, which scripts raise by one each time: some lines ask for a count.
+  A script may raise the count and test it in the same run.
+- A flag set by one line is often taken back by the next square's script.
+- A line's object is asked about the way the party came in (`A4+0x6FDC`): an object square runs its lines only when
+  walked into facing the right way.
+
+Counts for the user's files: 65 of 106 maze records are entered by scripts or map edges (the other 41 are the quarter
+records around the large maps, filler, and one map with events that no script leads into: how it is entered is not
+established); every fact a line asks for is given by some square or held by the new game; 21 of the map edges between
+scripted maps cannot be stepped over from any square with every skill (walk ports, harness), so the maps behind them are
+entered by script. Following those, the gate stands on 16 things and 33 maps, not only on the six items it tests.
+

@@ -191,19 +191,53 @@ twenty stat boxes, the arena, the guarded halls' next wave, the ending's item te
 changes were recorded and ignored by the engine; a find with every pack full was dropped; the name prompt covered the
 attribute list. Re-run `npm run mm3:extract` (award names, pictures of the monsters the arena and the halls bring).
 
+## Round 21 (2026-12-27): can it be finished by play, link by link
+
+Two tools, both reading everything from the user's files at run time:
+
+- `tools/mm3/remake/questgraph.ts` runs every square's script symbolically and closes the ending's needs backwards to
+  a new game. Grade: code (our reading of the runner, which is itself verified). It over-approximates numbers it does
+  not model, so what it says is possible counts only once walked.
+- `tools/mm3/remake/links.ts fire|facts|maps|edges|ending` tries each link with the engine by player commands, under
+  debug aids that are counted: A a warp to a map's entrance, B monsters removed too, C also every skill, level,
+  money and attributes, S also the three spells that move past walls (given to one member, cast with the program's
+  keys), D a warp beside or onto the square. What a line wants beforehand is written into the party; in `ending` one
+  game carries on and only what it has not earned is written in ("lent"). Typed answers are never read or made: the
+  walk ends at the question and the result is set.
+
+Results (grade: engine walks under the aids above; the graph itself is code grade).
+
+| Set | Links | Done | By aid (A / B / C / S / D) | Typed |
+|---|---|---|---|---|
+| Every line that gives something (warp onto its square) | 1,286 (1 more writes nothing) | 1,285; 1 gives an amount of zero, nothing to see | A 1,101, C 169; 15 more with low attributes or a class on a second run | counted done when the question stands |
+| Every fact a line asks for, walked from the map's entrance | 88 | 88 | 21 / 26 / 10 / 13 / 18 | 3 |
+| Every teleport between maps | 152 | 152 | 90 / 33 / 2 / 23 / 4 | 64 |
+| Directed map edges between scripted maps | 82 | 61; 21 cannot be stepped over from any square | 13 / 12 / 17 / 0 / 19 | none |
+| The ending's chain in one carried-on game, then the gate | 50 | 50 | 24 / 6 / 0 / 16 / 4 | 8 |
+
+In the chain, what a line wants was written in ("lent") for one link only (2 wants, a counted thing); all 6 things the
+gate tests were held when it was reached, the game ended, and with one of them taken away it did not. The chain was run
+in several pieces from its saved game. Walked links reach 65 maps from the start and lead back from 63 (not from the
+gate's map or the last special map). Null control on the first set, with the map's event index emptied: 149 of 150
+fail (the one left was a field the program writes nothing for, since left out).
+
+No fault of the remake was found and the engine is unchanged. Not shown: that a party can survive the way (monsters are
+removed from aid B on), that the needed levels, money and spells are earned in play, or where the typed answers come
+from.
+
 ## Order of work to a finished game
 
 Found by going through the ports' host calls and the event commands of the user's maps (106 maze records), not by
 play. **The game can be brought to its end in the remake**, in the sense that the ending's conditions are compared and
 answered: the gate square with what it wants, and the typed-word squares, set the program's flags and score. It has
-been reached only from a prepared state, never by playing through; the ending film is a text window; and whether every
-quest on the way can be carried out has not been established.
+been reached only under debug aids, never by playing through; the ending film is a text window. Every step of the way
+there is carried out by the engine link by link (round 21), which says nothing about surviving it.
 
 What is left, nothing of it standing between the party and the end:
 
 | Order | Piece | How many places | Can play go on without it |
 |---|---|---|---|
-| 1 | A play-through: nobody has finished the quests by play | the whole game | unknown |
+| 1 | A play without aids: levels, money, spells and fights along the 49 steps (round 21 walked the steps) | the whole game | unknown |
 | 2 | The ending film (`OV2+0x2BA`, about 22 pictures and 22 texts; a round of its own) | 1 gate square, 6 typed-word squares | yes: text window, score |
 | 3 | Map state: what a map held is kept by a rule of ours, not the program's file (monsters' places; the program forgets types and hit points) | every map | yes, but the two differ |
 | 4 | Time played, so the score's last part | the ending | yes |

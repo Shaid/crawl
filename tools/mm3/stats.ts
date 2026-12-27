@@ -17,7 +17,7 @@ export const PARTY = { count: -0x1672, records: -0xc78, size: 0x130 } as const;
 export const memberBase = (who: number) => g(PARTY.records) + s16(who) * PARTY.size;
 
 /** member bytes by field number (shared by set, take and give; the test reads the same bytes) */
-const BYTE: Record<number, number> = {
+export const BYTE: Record<number, number> = {
   0x03: 0x10, 0x04: 0x11, 0x05: 0x13, 0x06: 0x12, 0x0a: 0x22, 0x0b: 0x24, 0x0c: 0x26, 0x40: 0x23, 0x4d: 0x22,
 };
 /** 0x25..0x33 are pairs of bytes; give saturates them at 255 */
