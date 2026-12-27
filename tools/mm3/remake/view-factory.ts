@@ -11,9 +11,14 @@ import { Mm3Sound } from '../sound/director';
 import type { Mm3Event, Mm3State } from './engine';
 import { dataHunkOf } from './data-hunk.ts';
 import { FilmPlayer } from './film.ts';
+import { TitleScreen } from './title.ts';
+import { AUTOSAVE } from '../../remake/slots.ts';
 
 /** the commands the nine buttons stand for outside a fight, as their keys (`OV4+0x7C52`) */
 const OUTSIDE = [...'SCRBDVMIQ'].map(c => c.charCodeAt(0));
+
+/** the title's list of the games it has named (kept in the title's own store), newest first; the program allows ten */
+const NAMES = 'games';
 
 /** how long our report of a fight's last event stays; ours, the program has no such line */
 const REPORT_MS = 2000;
@@ -115,22 +120,89 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   // the ending film takes the whole picture and every key; Escape leaves it (ours, the program has no way out)
   let film: FilmPlayer | null = null, filming = false, filmClock = 0, filmError = '';
   const filmButtons = () => (film?.console ? film.consoleKeys.map((k, i): [string, Rect] => [k, [112 + i * 16, 188, 14, 11]]) : []);
-  const endFilm = () => { film = null; filming = false; last = ''; ctx.command({ kind: 'filmDone' }); };
-  const startFilm = async (score: number) => {
+  const bytesOf64 = (s: string) => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
+  let loading: Promise<Map<string, Uint8Array>> | null = null;
+  /** the full-screen scenes' files: the film's, the title's and the lost party's */
+  const sceneFiles = () => loading ??= (async () => {
+    const got = await fetch(`${ctx.assetBase}/film.json`);
+    if (!got.ok) throw new Error(`film.json: ${got.status}; run \`npm run mm3:extract\``);
+    const files = (await got.json() as { files: Record<string, string> }).files;
+    return new Map(Object.entries(files).map(([k, v]) => [k, bytesOf64(v)]));
+  })();
+  const exe = () => (ctx.state() as Mm3State).world.sound!.exe;
+  const tables = bytesOf64(sheets.tables);
+
+  // the title (a new game, after the film, after a lost party) and the lost party's scene take the whole picture too
+  const skipTitle = new URLSearchParams(globalThis.location?.search ?? '').get('mm3start') === 'town';
+  let title: TitleScreen | null = null, titleDue = !skipTitle && (ctx.state() as Mm3State | undefined)?.title === true;
+  let titleStarting = false, titleClock = 0;
+  /** the scene has been shown for this loss; a name to save under once the new game stands */
+  let mourned = false, saveAs: string | null = null, innOpen = false;
+  const names = (): string[] => { try { return JSON.parse(ctx.store?.get(NAMES) ?? '[]') as string[]; } catch { return []; } };
+  /** the program saves the game it was told to; the shell's own two slots stand beside the named ones */
+  const savedGames = () => [...names(), ...[AUTOSAVE, 'slot'].filter(n => !names().includes(n))];
+  const gameName = () => `name:${ctx.gameId?.() ?? ''}`;
+  const openTitle = async () => {
+    if (titleStarting) return;
+    titleStarting = true;
     try {
-      const got = await fetch(`${ctx.assetBase}/film.json`);
-      if (!got.ok) throw new Error(`film.json: ${got.status}; run \`npm run mm3:extract\``);
-      const files = (await got.json() as { files: Record<string, string> }).files;
-      const bytes = (s: string) => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
-      const exe = (ctx.state() as Mm3State).world.sound!.exe;
+      const files = await sceneFiles();
+      title = new TitleScreen({
+        exe: exe(), files, tables, large, small,
+        saves: () => (ctx.loadSlot ? savedGames() : []),
+        create: name => {
+          saveAs = name;
+          ctx.command({ kind: 'start' });
+        },
+        load: name => {
+          void ctx.loadSlot?.(name).then(ok => {
+            // the game loaded is the one the program writes at the next sign-in
+            if (ok) { ctx.store?.set(gameName(), name); return; }
+            ctx.setStatus(`There is no saved game named ${name}.`);
+            titleDue = true;
+          });
+        },
+        song: () => sound?.title(),
+      });
+      titleClock = performance.now();
+    } catch (e) { ctx.setStatus(`The title cannot be shown: ${(e as Error).message}`); titleDue = false; }
+    titleStarting = false;
+  };
+  const playTitle = () => {
+    if (!title) { void openTitle(); return; }
+    const now = performance.now(), frames = Math.floor((now - titleClock) / 20);
+    if (frames > 0) { titleClock += frames * 20; title.advance(frames); }
+    if (title.takeDirty()) {
+      title.paint(screen);
+      const colours = title.colours;
+      for (let i = 0; i < screen.length; i++) image.data.set([...(colours[screen[i]!] ?? [0, 0, 0]), 255], i * 4);
+      c.putImageData(image, 0, 0);
+    }
+    if (title.end) { title = null; titleDue = false; last = ''; }
+  };
+
+  const endFilm = () => {
+    const was = film?.death;
+    film = null; filming = false; last = '';
+    if (was) mourned = true; else ctx.command({ kind: 'filmDone' });
+    titleDue = !skipTitle;
+  };
+  /** the ending film (with its score) or, without one, the lost party's scene */
+  const startFilm = async (score: number | null) => {
+    try {
+      const files = await sceneFiles();
       film = new FilmPlayer({
-        exe, data: dataHunkOf(exe), files: new Map(Object.entries(files).map(([k, v]) => [k, bytes(v)])), tables: bytes(sheets.tables),
-        large, small, score, screen: screen.slice(),
+        exe: exe(), data: dataHunkOf(exe()), files, tables,
+        large, small, score: score ?? 0, death: score === null, screen: screen.slice(),
         palette: sheets.palette.map(([r, g, b]) => ((r! >> 4) << 8) | ((g! >> 4) << 4) | (b! >> 4)),
-        sound: sound && { song: n => sound!.filmSong(n), effect: n => sound!.effect(n), note: (...a) => sound!.filmNote(...a), speech: (d, p, v) => sound!.speech(d, p, v) },
+        sound: sound && { song: n => sound!.filmSong(n), effect: n => sound!.effect(n), note: (...a) => sound!.filmNote(...a), speech: (d, p, v) => sound!.speech(d, p, v), hush: () => sound!.filmHush(), bank: n => sound!.filmBank(n) },
       });
       filmClock = performance.now();
-    } catch (e) { filmError = (e as Error).message; ctx.setStatus(`The ending film cannot be shown: ${filmError}`); endFilm(); }
+    } catch (e) {
+      filmError = (e as Error).message;
+      ctx.setStatus(`The ${score === null ? 'scene' : 'ending film'} cannot be shown: ${filmError}`);
+      if (score === null) { mourned = true; filming = false; titleDue = !skipTitle; } else endFilm();
+    }
   };
   const playFilm = () => {
     if (!film) return;
@@ -150,11 +222,13 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
     // buttons give their commands; our own questions have a row of key buttons
     pointer(e) {
       const v = shown;
-      if (!v || e.type !== 'down' || e.button !== 'left') return;
+      if (e.type !== 'down' || e.button !== 'left') return;
+      if (title || titleDue) { title?.click(e.x, e.y); return; }
+      if (!v) return;
       if (filming) {
         const hit = filmButtons().find(([, r]) => rectAt([r], e.x, e.y) === 0);
         if (hit) film?.key(hit[0].charCodeAt(0));
-        else if (!film?.console) film?.key(13);
+        else if (!film?.console && !film?.death) film?.key(13);
         return;
       }
       const state = { ask: v.ask?.kind ?? null, screen: screenOf(v), fight: v.fight !== null };
@@ -182,6 +256,12 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
     },
     // a typed answer is collected here and sent whole
     key(e) {
+      if (title || titleDue) {
+        // the shell keeps every chord, the program's Ctrl+Q (leave) among them
+        if (e.ctrl || e.alt || e.meta) return false;
+        if (e.type === 'down') title?.press(e.code, e.key);
+        return true;
+      }
       if (e.ctrl || e.alt || e.meta) return false;
       if (filming) {
         if (e.type !== 'down') return true;
@@ -206,12 +286,30 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
     },
     render(view, frame) {
       const v = view as Mm3View;
-      if (v.film === null) { filming = false; film = null; }
-      else {
+      if (saveAs !== null && !v.title && !v.lost && v.film === null) {
+        // the new game stands: it is saved under its name, as the program writes its file at once
+        const name = saveAs;
+        saveAs = null;
+        ctx.store?.set(NAMES, JSON.stringify([name, ...names().filter(n => n !== name)].slice(0, 10)));
+        ctx.store?.set(gameName(), name);
+        ctx.saveSlot?.(name);
+        titleDue = false;
+      }
+      if (!v.lost) mourned = false;
+      if (v.film === null && !v.lost) { filming = false; film = null; }
+      else if (titleDue || title) { /* over */ }
+      else if (v.film !== null || !mourned) {
         // the picture of the last command is drawn first: the film's fade starts from it
         if (!filming && shown) { filming = true; void startFilm(v.film); }
         if (filming) { playFilm(); return; }
       }
+      // a game loaded in a party already lost, with no picture to start from, goes to the title
+      if (v.lost && !shown && !skipTitle) titleDue = true;
+      if (titleDue) { playTitle(); return; }
+      // the program saves the game it was named at every sign-in
+      const signing = v.inn?.screen === 'roster';
+      if (signing && !innOpen) { const name = ctx.store?.get(gameName()); if (name) ctx.saveSlot?.(name); }
+      innOpen = signing || (innOpen && v.inn !== null);
       if (sound) {
         // a sound asked for while the browser still holds audio back would be heard late: dropped
         sound.setScene({ map: v.map, service: v.service, dead: v.lost });

@@ -41,7 +41,9 @@ export const EXE_NAME = 'Might&MagicIII';
 export interface WorldJson { version: number; mazes: Record<string, string>; party: string; roster: string; events: Record<string, string>; bins: Record<string, string>; texts: Record<string, string>; pictures: Record<string, string>; seriesOfMap: number[]; series: Record<string, string>; skies: string[]; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; weekdays?: string[]; outdoorSheets?: Record<string, string>; tavern?: string; spldesc?: string; jester?: string; awards?: string }
 export interface Mm3World { /** the words of the member page's stat boxes */ stat: StatWords; tavern: Uint8Array; spldesc: Uint8Array; jester: Uint8Array; data: Uint8Array; mazes: Map<number, Uint8Array>; events: Map<number, Uint8Array>; bins: Map<number, Uint8Array>; texts: Map<number, Uint8Array>; /** the user's song files and the executable they are read with */ sound?: SoundSet; /** the program's words for race, sex, class and alignment */ inn: InnWords; words: string[]; pictures: Record<string, string>; monsterPictures: Record<string, string>; monsterNames: Record<string, string>; spellNames: Record<string, string>; itemNames: Record<string, string>; outdoorSheets: Record<string, string>; weekdays: string[]; party: Uint8Array; roster: Uint8Array; series: (map: number) => string }
 
-export type Mm3Cmd = { kind: 'filmDone' } | { kind: 'move'; code: number } | { kind: 'pick'; who: number } | { kind: 'yes'; yes: boolean } | { kind: 'type'; text: string } | { kind: 'fight'; code: number };
+export type Mm3Cmd = { kind: 'filmDone' } | { kind: 'move'; code: number } | { kind: 'pick'; who: number } | { kind: 'yes'; yes: boolean } | { kind: 'type'; text: string } | { kind: 'fight'; code: number }
+  /** the title's `Start a New Game` */
+  | { kind: 'start' };
 /** a command of a fight stopped at one of its screens: the keys so far are played again from the memory before it */
 export interface Sub { code: number; keys: number[]; kind: SubScreen['screen']; lines: string[]; said: number }
 /** a command waiting for input: `code` null = the arrival at the start square */
@@ -60,6 +62,8 @@ export interface Mm3State {
   sub: Sub | null;
   /** the game is won and the ending film is to be shown: its score */
   film: number | null;
+  /** set on a new game until its title is passed or a command is played; never saved */
+  title?: boolean;
   /** the picture files the loader named for this map: five of objects (the program reuses those bytes for text afterwards), then three of monsters */
   pictures: string[];
 }
@@ -84,6 +88,8 @@ export interface Mm3View {
   fight: FightView | null; lost: boolean;
   /** the ending film waits to be shown, with this score */
   film: number | null;
+  /** a new game whose title has not been passed; any command passes it */
+  title: boolean;
   /** the inn's roster screen or character creation */
   inn: (InnView & { shown: Shown }) | null;
   /** the town service on screen, for its song */
@@ -897,7 +903,7 @@ export function viewOf(st: Mm3State): Mm3View {
   return {
     frame: { ...now.frame, panel: drawList(m, PANEL.list), buttons: buttonRects(m, g(MAIN_TABLE[0]), g(MAIN_TABLE[1]), g(MAIN_TABLE[2]), g(MAIN_TABLE[3])) }, map, x: m.r8(g(W.x)), y: m.r8(g(W.y)), facing: m.r8(g(W.facing)), outdoor, series: world.series(map),
     night: !(minutes >= 0x12c && minutes < 0x4ec), minutes, day: m.r8(g(-0x1327)), year: m.r16(g(-0x1326)),
-    ground, draws: drawList(m), frames: drawn.frames, flash: drawn.flash, flight: flights.get(m) ?? [], turn: flights.has(m) ? revision.get(st) ?? 0 : 0, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, film: st.film, lost: lost(m), inn, service: st.ask ? serviceOfAsk(st.ask.label) : null,
+    ground, draws: drawList(m), frames: drawn.frames, flash: drawn.flash, flight: flights.get(m) ?? [], turn: flights.has(m) ? revision.get(st) ?? 0 : 0, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, film: st.film, title: st.title === true, lost: lost(m), inn, service: st.ask ? serviceOfAsk(st.ask.label) : null,
     pictures: st.pictures, dark: m.r8(g(0x21fb)) !== 0,
     party: now.party,
     log: st.log, ask: st.ask && { kind: st.ask.kind, label: st.ask.label }, window: st.ask ? st.ask.window : st.window,
@@ -923,7 +929,8 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'town services: smithy (buy, sell, repair, identify), guild, training, temple, bank, inn, tavern, jester, shop restocking', grade: 'harness', note: 'whole screens with keys; the pages are ours, and after signing in the party walks out again' },
   { area: 'the arena', grade: 'harness', note: 'the routine whole; its question and words are ours' },
   { area: 'the ending: the item test and the score', grade: 'harness', note: 'the party saved, marked and scored, the time played in it (wall clock; its keeping is read, not run)' },
-  { area: 'the ending film', grade: 'harness', note: 'the list of requests and the two painters; the printer, fades, waits and sound on screen are read, not compared; the title screen after it is not in' },
+  { area: 'the ending film', grade: 'harness', note: 'the list of requests and the two painters; the printer, fades, waits and sound on screen are read, not compared' },
+    { area: 'the title and its menu, the lost party\'s scene', grade: 'harness', note: 'lists of requests on made-up numbers; the windows\' frames and line places are ours; the check out of the manual is left out; the shell\'s save slots stand for the program\'s files' },
   { area: 'a speaker\'s yes / no question', grade: 'code' },
   { area: 'fight: attack, block, run, target, turn, round order, the monsters\' turns', grade: 'harness', note: 'whole made-up fights; screen and sound are our own' },
   { area: 'after a fight: the hand-out of finds', grade: 'harness', note: 'the screen for full packs is harness grade, how it is opened code grade' },
@@ -959,10 +966,22 @@ export function makeMm3Engine(json: WorldJson | null, clock: () => number = () =
       if (!json) throw new Error('MM3 assets are missing: run `npm run mm3:extract`');
       return makeWorld(files, json);
     },
-    newGame: (world, seed) => { const st = newGame(world, seed); startSession(st, clock); return st; },
+    newGame: (world, seed) => { const st = newGame(world, seed); startSession(st, clock); st.title = true; return st; },
     step(st, cmds) {
       const out: Mm3Event[] = [];
       for (const cmd of cmds) {
+        if (cmd.kind === 'start') {
+          // at the title of a new game the game is already there; after the film or a lost party it is begun anew
+          if (!st.title) {
+            const fresh = newGame(st.world, (st.m.r32(g(SEED)) + 1) >>> 0);
+            Object.assign(st, fresh);
+            startSession(st, clock);
+          }
+          st.title = false;
+          continue;
+        }
+        // a command played means the title has been passed (bots and tests play without it)
+        st.title = false;
         const a = st.ask;
         if (a) {
           const keyed = a.kind === 'svc' || a.kind === 'shop' || a.kind === 'inn' || a.kind === 'create';

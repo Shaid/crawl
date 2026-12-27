@@ -205,6 +205,12 @@ def main():
         raw = named.get(name.lower()) or keyed.get(amiga_hash(name))
         if raw is None: print('  no file', name)
         else: film[name.lower()] = b64(raw)
+    # the title picture and its two buttons (names of `OV3+0x314`) and the lost party's picture (`OV4+0x7DC6`)
+    for seg, at in ((3, 0x640), (3, 0x64c), (4, 0x801e)):
+        name = cstr(overlay(os.path.join(DATA, 'Might&MagicIII'), seg), at)
+        raw = named.get(name.lower()) or keyed.get(amiga_hash(name))
+        if raw is None: print('  no file', name)
+        else: film[name.lower()] = b64(raw)
     json.dump({'files': film}, open(os.path.join(OUT, 'film.json'), 'w'), separators=(',', ':'))
     print('mm3 engine assets: %d maze records, %d sheets -> %s' % (len(mazes), len(sheets), os.path.relpath(OUT, REPO)))
     print('series', series, 'skies', skies, 'order', order)

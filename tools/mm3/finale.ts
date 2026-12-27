@@ -677,13 +677,14 @@ export function constantAt(code: Uint8Array, at: number): number {
   }
   if ((op & 0xf03f) === 0x303c) return s16(w(at + 2));                              // move.w #
   if ((op & 0xf03f) === 0x203c) return long(at + 2);                                // move.l #
+  if ((op & 0xf03f) === 0x103c) return s8(w(at + 2));                               // move.b #
   throw new Error(`MM3 film: no constant at ${at.toString(16)}`);
 }
 
 /** where the DATA hunk holds the film's tables, as offsets from `A4` */
 export const TABLES = {
   list: -0x399a, mouthTime: -0x396a, mouth: -0x37f0, sampleLength: -0x35de, powers: -0x3a2e, spin: -0x39d2, dropY: -0x39ec, dropX: -0x3a06,
-  goneX: -0x39be, goneY: -0x39b2, goneFlags: -0x39a6, palettes: -0x371e, captions: -0x3732, sampleName: -0x35c2, pageName: -0x35be,
+  goneX: -0x39be, goneY: -0x39b2, goneFlags: -0x39a6, palettes: -0x371e, title: -0x359c, captions: -0x3732, sampleName: -0x35c2, pageName: -0x35be,
 } as const;
 
 /** the film's numbers and tables out of the user's overlay and DATA hunk (`data` as loaded: offset 0 = `A4 - 0x7FFE`) */

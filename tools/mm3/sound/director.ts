@@ -137,6 +137,22 @@ export class Mm3Sound implements StreamSource {
     this.song = name.toLowerCase();
     this.change();
   }
+  /** the lost party's scene (`OV4+0x7DDE..`): the song is faded out (here: cut), then a file is loaded and not started */
+  filmHush() {
+    this.scene = null;
+    this.due = false;
+    this.song = '';
+    this.guard(() => this.player.close());
+  }
+  filmBank(name: string) {
+    this.guard(() => {
+      this.player.load(this.files.get(name.slice(name.indexOf(':') + 1).toLowerCase()) ?? null);
+      this.player.setVolume(0x3f);
+      this.player.stop();
+    });
+  }
+  /** the title's song */
+  title() { this.filmSong(this.tables.theme); }
   filmNote(note: number, instrument: number, length: number, velocity: number, side: number) {
     if (this.effects && !this.due) this.guard(() => this.player.effect(note, instrument, length, velocity, side));
   }

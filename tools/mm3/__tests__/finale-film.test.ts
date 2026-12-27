@@ -31,7 +31,7 @@ describe.skipIf(process.env.MM3_COMMITTED === '1' || !existsSync(EXE) || !exists
   const play = (right: boolean) => {
     const keys = right ? answers() : [], sounds: string[] = [];
     let speech = 0, at = 0, frames = 0, shots = 0, last = 0;
-    const film = new FilmPlayer({ ...host(), sound: { song: n => sounds.push(n), effect: () => {}, note: () => {}, speech: () => { speech++; } } });
+    const film = new FilmPlayer({ ...host(), sound: { song: n => sounds.push(n), effect: () => {}, note: () => {}, speech: () => { speech++; }, hush: () => {}, bank: () => {} } });
     const seen = new Set<number>();
     while (!film.done && frames < 400_000) {
       film.advance(5);

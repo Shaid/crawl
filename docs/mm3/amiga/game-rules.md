@@ -873,3 +873,36 @@ the restock (before, the remake brought every map back then).
 Ours: monsters that a fight added beyond the placement file's own are not written (the program would write their places
 over the file's end mark; not run). Saves from before hold only the monsters' and objects' arrays, which are still put
 back once.
+
+## 43. The title, the start of a game and a lost party (2026-12-27)
+
+The main loop (`R+0xFBC8`) calls the title `OV3+0x314`, then the inn's roster screen `OV3+0x776` (which goes straight on
+while the party is on a map, `A4-0x1665` non-zero, as in the shipped state), then the play loop `OV4+0x722E`. The loop's
+answer 2 goes back to the roster screen, 0xFF to the ending film and then the title, anything else to the title (code).
+
+**Title.** `control.raw` with the theme song, fade in, a key; a window with the copyright notice, a key; the check out of
+the manual (`OV3+0x40`, once a run; not ported, not read); the menu in the same window: the two buttons of `start.icn`
+(draw list at `A4-0x3ADC`, areas `A4-0x3AC0..`), answers 0 and 1 by mouse or two letters; a third key leaves the
+program. Start: at most ten saved games, a name (`+0x1442`), the new game is written and dated (day and year set by
+constants). Load: none -> a message and back to the menu; one -> loaded; more -> the picker `R+0xAE44` (not ported).
+
+**Lost party** (`OV4+0x7D9E..0x7FDC`). Two layers of `death.vga` (rows set at the play loop's start, `+0x724C`) move
+towards each other, the current song cut, `jaws.mx` loaded for its instruments only and notes of them sounded on every
+fifth, seventh, ninth and eleventh count; two last notes, the closed picture, a delay, fade out, and the theme named
+as the song again. It is skipped when the last square script's answer is still 1 (its value before any script has
+answered), and the loop's answers 1 and 0xFF take the same way past it (read, not run).
+
+| What | Grade | Evidence |
+|---|---|---|
+| the title's requests in order, every branch but the protection check (`title.ts`) | harness | `rules_oracle/rules27.py`: 120 made-up runs, 3,047 requests, no difference; null controls (a window width, the games' limit) |
+| the scene's requests in order (`death.ts`) | harness | the same: 30 runs, 3,266 requests; null controls (a note's divisor, the last row) |
+| when the scene plays, what follows the play loop | code | `R+0xFBC8..0xFC20`, `OV4+0x7D2E..0x7D9E` |
+| the windows' frames, the rows of their lines (the printer's codes 11 and 9), the list of games, fade pace | hyp / ours | looked at; not compared with a running game |
+
+In the remake (`remake/title.ts`, `view-factory.ts`): a new game opens on the title (`?mm3start=town` skips it; any
+command played passes it, so tests and bots need nothing). The shell's save slots stand for the program's files: the
+title keeps the names it has given (ten, the oldest dropped: ours, the program refuses an eleventh), offers the shell's
+`autosave` and `slot` beside them, and saves under the game's name at the start and at each sign-in. The program's
+leave key starts the title again (and the shell does not forward Ctrl chords). After the film and after the scene comes
+the title; Start then begins a new game. Escape leaves the film or the scene (ours).
+

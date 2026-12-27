@@ -8,6 +8,7 @@
  * `film.json` (`npm run mm3:extract`). Nothing here touches the game's state or its dice.
  */
 import { filmData, finale, type FilmClock, type FilmData, type Rect, type Request, type Shown } from '../finale.ts';
+import { deathData, deathScene, type DeathRequest } from '../death.ts';
 import { paintCell, prepare } from '../paint.ts';
 import { codeHunks } from '../sound/tables.ts';
 import { dataStrings } from './data-hunk.ts';
@@ -19,6 +20,9 @@ export interface FilmSound {
   effect(n: number): void;
   note(note: number, instrument: number, length: number, velocity: number, side: number): void;
   speech(samples: Uint8Array, period: number, volume: number): void;
+  /** the lost party's scene: silence, a song's instruments without the song, and the title's song named again */
+  hush(): void;
+  bank(name: string): void;
 }
 export interface FilmHost {
   exe: Uint8Array;
@@ -30,6 +34,8 @@ export interface FilmHost {
   /** the two disk fonts: nine and eight rows */
   large: Font; small: Font;
   score: number;
+  /** play the scene of a lost party (`death.ts`) instead of the ending film */
+  death?: boolean;
   sound?: FilmSound | null;
   random?: () => number;
   /** the picture on screen when the film starts, and its colours as 12-bit words */
@@ -42,6 +48,8 @@ const PAULA = 3546895;
 
 export class FilmPlayer {
   done = false;
+  /** whether this plays the lost party's scene, which takes no keys */
+  get death(): boolean { return !!this.host.death; }
   /** the picture as the screen would show it, and its sixteen-level colours */
   get shown(): Uint8Array { return this.pages[1 - this.cur]!; }
   colours: number[];
@@ -49,7 +57,7 @@ export class FilmPlayer {
   get console(): boolean { return !!this.clock.console; }
   readonly missing = new Set<string>();
   private readonly host: FilmHost;
-  private readonly film: Generator<Request, number, number>;
+  private readonly film: Generator<Request | DeathRequest, number | void, number>;
   private readonly clock: FilmClock = { ticks: 0 };
   private readonly data: FilmData;
   private readonly overlay: Uint8Array;
@@ -73,11 +81,12 @@ export class FilmPlayer {
     this.host = host;
     const full = new Uint8Array(0xf278);
     full.set(host.data);
-    this.overlay = codeHunks(host.exe).overlays[2]!;
-    this.data = filmData(this.overlay, full);
+    const overlays = codeHunks(host.exe).overlays;
+    this.overlay = overlays[host.death ? 4 : 2]!;
+    this.data = host.death ? null! : filmData(this.overlay, full);
     this.colours = host.palette?.slice(0, 32) ?? new Array<number>(32).fill(0);
     if (host.screen) for (const p of this.pages) p.set(host.screen);
-    this.film = finale(this.data, host.score, this.clock);
+    this.film = host.death ? deathScene(deathData(this.overlay, full)) : finale(this.data, host.score, this.clock);
   }
 
   /** the characters the console takes, from the program's own limits */
@@ -182,9 +191,9 @@ export class FilmPlayer {
   }
 
   /** carry out one request; returns the frames it takes */
-  private run(r: Request): number {
+  private run(r: Request | DeathRequest): number {
     const sound = this.host.sound;
-    let cost = COST[r[0]] ?? 0;
+    let cost = (COST as Record<string, number>)[r[0]] ?? 0;
     switch (r[0]) {
       case 'screen': {
         const raw = this.file(this.cstring(r[1]));
@@ -249,7 +258,9 @@ export class FilmPlayer {
         this.loaded.push(s);
         break;
       }
-      case 'disk': case 'free': case 'idle': break;
+      case 'hush': sound?.hush(); break;
+      case 'bank': sound?.bank(this.cstring(r[1])); break;
+      case 'disk': case 'free': case 'idle': case 'stop': case 'settle': case 'noAreas': case 'theme': break;
     }
     // the frame interrupt counts whatever the program is doing
     this.clock.ticks += cost;

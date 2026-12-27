@@ -235,8 +235,15 @@ map's state, the title picture and menu.
 ## Round 23 (2026-12-27): time played, what is kept of a map
 
 The time played is in the score (game-rules section 39); a map left behind is kept as the program keeps it (section 42);
-the window printer is ported (section 41). The title picture and menu are sized, not ported; the death scene is not
-looked at.
+the window printer is ported (section 41). (Both the title and the lost party's scene followed in round 24.)
+
+## Round 24 (2026-12-27): the title and a lost party
+
+Both are ports compared as lists of requests (game-rules section 43) and played in the shell: a new game opens on the
+title, Start names the game, Load offers the saved ones; a lost party closes the jaws scene and returns to the title.
+Seen in a headless browser run (keys and mouse, start, load, a party lost by resting); the music and notes were not
+heard. Not done: the program's message windows with the printer (order of work, row 5). Re-run `npm run mm3:extract`
+(`film.json` gains three pictures).
 
 ## Order of work to a finished game
 
@@ -254,7 +261,7 @@ What is left, nothing of it standing between the party and the end:
 | 2 | The ending film (`OV2+0x2BA`, about 22 pictures and 22 texts; a round of its own) | 1 gate square, 6 typed-word squares | yes: text window, score |
 | 3 | Map state: what a map held is kept by a rule of ours, not the program's file (monsters' places; the program forgets types and hit points) | every map | yes, but the two differ |
 | 4 | Time played, so the score's last part | the ending | yes |
-| 5 | The program's message windows, their key waits and its death screen; quick reference | everywhere | yes: our lines |
+| 5 | The program's message windows and their key waits; quick reference | everywhere | yes: our lines |
 | 6 | Spell pictures other than missiles | fights and casting | yes |
 | 7 | Listening to music and effects against a machine | everywhere | yes |
 | 8 | Copy protection | not run | yes |

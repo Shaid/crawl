@@ -44,6 +44,7 @@ def constant(code, at):
         return (struct.unpack_from('>b', code, at + 3)[0], 'b') if size == 0 else (w(), 'w') if size == 1 else (l(), 'l')
     if op & 0xf03f == 0x303c: return w(), 'w'
     if op & 0xf03f == 0x203c: return l(), 'l'
+    if op & 0xf03f == 0x103c: return struct.unpack_from('>b', code, at + 3)[0], 'b'
     raise ValueError(f'no constant at {at:x}: {op:04x}')
 
 def patch(code, at, v):
