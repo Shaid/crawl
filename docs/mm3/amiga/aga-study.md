@@ -349,3 +349,24 @@ bogomem_size=0
 fastmem_size=0
 z3mem_size=0
 ```
+
+## Where a 68020 could still help (review 2026-12-28, nothing built)
+
+Read from the patch, a disassembly of the drawing code and the timing runs of round 2 (E clock, standing in town).
+Of a 222 ms redraw about 218 ms is drawing: two view paintings (78 each), two page copies (21 each), two flips (9.5
+each). All the rest of the program is about 4 ms, so rewriting its rules or view building for the 68020 gains nothing.
+
+One painting, split by leaving parts out in test copies (rough; the parts were measured before the shrinkers were
+rewritten, so the shrinkers' present share is what remained after subtracting the gain): blitter about 37 ms,
+unpacking about 17, shrinking about 17, mirroring 0 to 2, the rest small.
+
+| Idea | Could save at most, per redraw | Open question |
+|---|---|---|
+| Two paintings, flips and copies a redraw: 62 flips in 8 s, but only 28 visible changes in 85 looks. The printer `R+0x3BC` flips once at its end and again (`0x11AA`) while the counter `A4-0x350E` is set. If one round is redundant, leave it out | about 109 ms | why the program does it is not established; it may be needed |
+| Keep unpacked and shrunk pictures in spare chip memory and reuse them | about 68 ms for a scene that repeats | memory (about 500 KB free at worst, estimate), when to throw them away on a map change |
+| Two unpack buffers: the processor prepares the next picture while the blitter draws this one (now each waits for the other) | tens of ms | both share chip memory; the masked blit leaves few cycles; 72 KB more |
+| Copy only the part of the page that changed | about half of 42 ms | windows and portraits must mark what they touch |
+| Draw pictures without holes (sky, ground) as plain copies: 2 blitter cycles a word instead of 4 | part of 74 ms | how much of the view is without holes |
+| Mirroring in long words (still a byte at a time through a table) | 0 to 4 ms | - |
+
+The savings overlap and do not add up. The first one should be settled first: it costs no memory.
