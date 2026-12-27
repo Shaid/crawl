@@ -3,20 +3,21 @@
  * picture of colour indices, with the shell's saved games in place of the program's files. Picture, texts, buttons,
  * click areas, numbers and palette are read from the user's files.
  *
- * Ours, not compared: the windows' frames, the placing of lines inside a window (the program's row and tab codes), the
- * list a game is chosen from, the fade's pace, and that leaving the program only starts the title again.
+ * The windows are the program's (`../printer.ts`, `../window.ts`). Ours, not compared: the list a game is chosen from, how
+ * a typed name is echoed, the fade's pace, and that leaving the program only starts the title again.
  */
-import { paintCell, prepare } from '../paint.ts';
-import { printWindow, type PrintFont, type PrintWindow } from '../printer.ts';
+import { paintBoxes, format, type Box, type BoxArt, type ListItem } from './boxes.ts';
 import { constantAt, TABLES } from '../finale.ts';
 import { codeHunks } from '../sound/tables.ts';
 import { titleScreen, type TitleEnd, type TitleRequest } from '../title.ts';
 import { dataHunkOf, dataStrings } from './data-hunk.ts';
-import { drawText, textWidth, type Font } from './font.ts';
+import { textWidth, type Font } from './font.ts';
 import type { Rect } from '../frame.ts';
 
 /** the program's key code that leaves it; here Ctrl+Q */
 const CANCEL = 0xffff;
+/** our handle for the menu's draw list */
+const BUTTONS = 1;
 
 export interface TitleHost {
   exe: Uint8Array;
@@ -49,8 +50,6 @@ export function titleData(exe: Uint8Array) {
   return { k: (place: number) => constantAt(overlay, place), cstr, buttons, areas, palette, notice };
 }
 
-interface Win { rect: PrintWindow; text: string }
-
 export class TitleScreen {
   /** how the title ended; null while it runs */
   end: TitleEnd | null = null;
@@ -60,7 +59,7 @@ export class TitleScreen {
   private readonly data: ReturnType<typeof titleData>;
   private film!: Generator<TitleRequest, TitleEnd, number>;
   private waiting: 'key' | 'name' | 'pick' | null = null;
-  private windows: Win[] = [];
+  private windows: Box[] = [];
   private picture = false;
   private menu = false;
   private pressed = -1;
@@ -146,7 +145,7 @@ export class TitleScreen {
 
   private shownSaves(): string[] { return this.host.saves().slice(0, 9); }
   private pickRects(): Rect[] {
-    const w = this.windows[this.windows.length - 1]?.rect ?? { x: 0, y: 0, w: 320, h: 200, pen: 0 };
+    const w = this.windows[this.windows.length - 1] ?? { x: 0, y: 0, w: 320, h: 200 };
     return this.shownSaves().map((_, i): Rect => [w.x + 8, w.y + 8 + i * 9, w.w - 16, 9]);
   }
 
@@ -171,15 +170,16 @@ export class TitleScreen {
         case 'song': this.host.song('theme'); break;
         case 'key': this.waiting = 'key'; return;
         case 'window': {
-          const [, x, y, w, h, , , , pen, text] = r;
-          const words = text === 'notice' ? this.data.notice : this.data.cstr(text).replace('%s', '');
-          this.windows.push({ rect: { x, y, w, h, pen }, text: words });
+          const [, x, y, w, h, pen, , style, frame, text] = r;
+          const words = text === 'notice' ? this.data.notice : this.data.cstr(text);
+          this.windows.push({ x, y, w, h, pen, style: (style << 16) >> 16, frame: frame !== 0xffff, texts: [words] });
           break;
         }
         case 'print': {
           this.menu = true;
           const top = this.windows[this.windows.length - 1];
-          if (top) top.text = this.data.cstr(0x656);
+          // the menu names its two buttons' draw list (`A4-0x3ADC`)
+          if (top) top.texts.push(format(this.data.cstr(0x656), [BUTTONS]));
           break;
         }
         case 'close': this.windows.splice(Math.max(0, this.windows.length - Math.max(1, r[1]))); break;
@@ -203,49 +203,23 @@ export class TitleScreen {
       for (let p = 0; p < 5; p++) if ((raw[p * 8000 + (i >> 3)] ?? 0) & (0x80 >> (i & 7))) v |= 1 << p;
       screen[i] = v;
     }
-    const colour = (r: number, g: number, b: number) => this.data.palette
-      .map((c, i) => [(((c >> 8) & 15) - r) ** 2 + (((c >> 4) & 15) - g) ** 2 + ((c & 15) - b) ** 2, i])
-      .sort((a, b2) => a[0]! - b2[0]!)[0]![1]!;
-    const light = colour(15, 15, 15), dark = colour(0, 0, 2), edge = colour(9, 9, 11);
-    const box = (x: number, y: number, w: number, h: number, ink: number) => { for (let row = y; row < y + h && row < 200; row++) screen.fill(ink, row * 320 + x, row * 320 + Math.min(320, x + w)); };
     const top = this.windows[this.windows.length - 1];
-    if (!top) return;
-    const { x, y, w, h } = top.rect;
-    box(x, y, w, h, edge);
-    box(x + 2, y + 2, w - 4, h - 4, dark);
+    const art = this.art();
+    if (!top || !art) return;
+    const buttons: ListItem[] = this.data.buttons.map((b, i) => ({ sheet: 'start.icn', x: b.x, y: b.y, flags: 0, frame: b.frame + (i === this.pressed ? 1 : 0) }));
+    const boxes = this.windows.map((w): Box => ({ ...w, lists: { [BUTTONS]: buttons } }));
     if (this.waiting === 'pick') {
-      this.shownSaves().forEach((name, i) => drawText(screen, this.host.large, x + 10, y + 8 + i * 9, `${i + 1}  ${name.slice(0, 20)}`, light));
+      // the program's own list of games is not ported: names of ours in its frame
+      paintBoxes(screen, art, [...boxes.slice(0, -1), { ...top, texts: [this.shownSaves().map((name, i) => `${i + 1}  ${name.slice(0, 20)}`).join('\n')] }]);
       return;
     }
-    this.print(screen, top);
-    if (this.waiting === 'name') drawText(screen, this.host.large, x + 10, y + 24, `> ${this.typed}-`, light);
-    if (this.menu && this.windows.length === 1) {
-      const sheet = this.host.files.get('start.icn');
-      if (sheet) for (const [i, b] of this.data.buttons.entries()) {
-        const cell = prepare(sheet, b.frame + (i === this.pressed ? 1 : 0), 0, this.host.tables);
-        if (cell) paintCell(screen, cell, x + 8 + b.x, y + 8 + b.y, 0);
-      }
-    }
+    if (this.waiting === 'name') boxes[boxes.length - 1] = { ...top, texts: [...top.texts, `${this.typed}-`] };
+    paintBoxes(screen, art, boxes);
   }
 
-  /** `printer.ts` with the two codes it does not take placed here: row (11) and the draw list (5) */
-  private print(screen: Uint8Array, win: Win) {
-    const fonts = { 1: this.host.large, 2: this.host.small };
-    const face = (f: Font): PrintFont => ({ height: f.ysize, baseline: f.baseline, width: s => textWidth(f, s) });
-    // eslint-disable-next-line no-control-regex -- the program's own control codes
-    const text = win.text.replace(/\x05%8x/g, '').replace(/\t\d{3}/g, '').replace(/\r/g, '');
-    // eslint-disable-next-line no-control-regex -- the program's own control codes
-    const parts = text.split(/\x0b(\d{3})/);
-    let font: 1 | 2 = 1, set = '';
-    for (let i = 0; i < parts.length; i += 2) {
-      const row = i ? Number(parts[i - 1]) : 0, part = set + parts[i]!;
-      const at: PrintWindow = { ...win.rect, y: win.rect.y + row, h: win.rect.h - row };
-      for (const [px, py, which, pen, run] of printWindow(part, at, { 1: face(fonts[1]), 2: face(fonts[2]) }, font, false)) drawText(screen, fonts[which], px, py - fonts[which].baseline, run, pen);
-      /* eslint-disable no-control-regex -- the program's own control codes */
-      const last = part.match(/[\x01\x02]/g)?.pop();
-      if (last) font = last.charCodeAt(0) as 1 | 2;
-      set = part.match(/\x03[clr]/g)?.pop() ?? '';
-      /* eslint-enable no-control-regex */
-    }
+  private art(): BoxArt | null {
+    const border = this.host.files.get('scroll.dat');
+    if (!border) return null;
+    return { fonts: { 1: this.host.large, 2: this.host.small }, border, files: n => this.host.files.get(n) ?? null, tables: this.host.tables, exe: this.host.exe, data: dataHunkOf(this.host.exe) };
   }
 }

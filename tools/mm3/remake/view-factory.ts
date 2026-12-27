@@ -12,6 +12,7 @@ import type { Mm3Event, Mm3State } from './engine';
 import { dataHunkOf } from './data-hunk.ts';
 import { FilmPlayer } from './film.ts';
 import { TitleScreen } from './title.ts';
+import { paintBoxes, paintScreenText, type BoxArt } from './boxes.ts';
 import { AUTOSAVE } from '../../remake/slots.ts';
 
 /** the commands the nine buttons stand for outside a fight, as their keys (`OV4+0x7C52`) */
@@ -31,7 +32,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   if (!r.ok) throw new Error(`sheets.json: ${r.status}; run \`npm run mm3:extract\``);
   const sheets = await r.json() as ScreenJson;
   const screen = new Uint8Array(320 * 200), image = c.createImageData(320, 200);
-  let last = '', typed = '', asked: Mm3View['ask'] = null, fighting = false, screenOpen: string | null = null;
+  let last = '', typed = '', asked: Mm3View['ask'] = null, prompted: 'ask' | 'any' | null = null, fighting = false, screenOpen: string | null = null;
   let flashed = '', flashAt = 0, flown = -1, flownAt = 0;
   const back = Uint8Array.from(atob(sheets.back), ch => ch.charCodeAt(0));
   const small = loadFont(sheets.fonts['8']), large = loadFont(sheets.fonts['9']);
@@ -131,6 +132,20 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   })();
   const exe = () => (ctx.state() as Mm3State).world.sound!.exe;
   const tables = bytesOf64(sheets.tables);
+  // the program's windows: its frame tiles, faces and buttons out of the sheets, its tables out of the executable
+  const bytes = new Map<string, Uint8Array | null>();
+  const file = (name: string) => {
+    let b = bytes.get(name);
+    if (b === undefined) bytes.set(name, b = sheets.files[name] ? bytesOf64(sheets.files[name]!) : null);
+    return b;
+  };
+  let art: BoxArt | null = null;
+  const boxArt = () => {
+    if (art) return art;
+    const border = file('scroll.dat'), world = (ctx.state() as Mm3State | undefined)?.world;
+    if (!border || !world?.sound) return null;
+    return (art = { fonts: { 1: large, 2: small }, border, files: file, tables, exe: world.sound.exe, data: dataHunkOf(world.sound.exe) });
+  };
 
   // the title (a new game, after the film, after a lost party) and the lost party's scene take the whole picture too
   const skipTitle = new URLSearchParams(globalThis.location?.search ?? '').get('mm3start') === 'town';
@@ -270,6 +285,11 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         else if (e.key?.length === 1) film?.key(e.key.toUpperCase().charCodeAt(0));
         return true;
       }
+      if (prompted === 'any') {
+        // the program waits for any key
+        if (e.type === 'down') ctx.command({ kind: 'yes', yes: true });
+        return true;
+      }
       if (e.type === 'down' && asked?.kind !== 'text' && switchKey(e.code)) return true;
       const now = panelKey({ ask: asked?.kind ?? null, screen: screenOpen, fight: fighting }, e.code);
       if (now !== undefined) {
@@ -316,6 +336,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         if (ctx.audio?.unlocked) for (const e of (frame?.events ?? []) as Mm3Event[]) if (e.type === 'sound') sound.effect(e.n);
       }
       asked = v.ask;
+      prompted = v.ask ? v.shown.prompt ?? null : null;
       fighting = v.fight !== null;
       screenOpen = screenOf(v);
       // the composer's redraws, played back; how fast the machine ran them is not known
@@ -339,6 +360,8 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const down = performance.now() < pressed.until ? v.frame.buttons[pressed.button] : undefined;
       const panelList = v.frame.panel.map(d => (down && d.x === down[0] && d.y === down[1] && d.sheet !== v.frame.panel[0]?.sheet ? { ...d, frame: d.frame + 1 } : d));
       paintList(screen, sheets, [...panelList, ...v.frame.strip], d => frameSheet(d.sheet, v.frame.roster, sheets.faces));
+      const windows = boxArt(), boxes = windows && v.shown.boxed ? v.shown.boxes ?? [] : [], own = windows && v.shown.boxed;
+      if (windows && v.sign && !v.fight) paintScreenText(screen, windows, v.sign.text, v.sign.lists);
       shown = v;
       hot = [];
       const text = (t: string, x: number, y: number, ink = white, f: Font = small) => drawText(screen, f, x, y, t, ink);
@@ -362,7 +385,8 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       };
       if (v.inn) innPage(v.inn, box, text);
       let bottom = 138;
-      if ((v.ask && v.ask.kind !== 'inn' && v.ask.kind !== 'create') || v.screen) {
+      const promptedByGame = !!(v.ask && windows && v.shown.prompt);
+      if (!promptedByGame && ((v.ask && v.ask.kind !== 'inn' && v.ask.kind !== 'create') || v.screen)) {
         const offered = keyRow(v);
         if (offered.length) {
           let x = 12;
@@ -386,16 +410,28 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
           });
         }
       }
-      const asked2 = v.ask && v.ask.kind !== 'svc' && v.ask.kind !== 'shop' && v.ask.kind !== 'inn' && v.ask.kind !== 'create' ? [v.ask.label, ...(v.ask.kind === 'text' ? [`> ${typed}_`] : [])] : [];
+      const asked2 = v.ask && !promptedByGame && v.ask.kind !== 'svc' && v.ask.kind !== 'shop' && v.ask.kind !== 'inn' && v.ask.kind !== 'create' ? [v.ask.label, ...(v.ask.kind === 'text' ? [`> ${typed}_`] : [])] : [];
       // The program prints no line for a blow in a fight: what happens shows on the monsters and the health bars. Our report
       // of a command's last event is one line at the foot of the view, gone after a moment, so the monsters stay in sight.
       const report = !v.screen && !v.ask && !v.lost && v.fight !== null;
       // in a fight only a list of ours that was asked for (quick reference, information) stays up
       const naming = v.inn?.screen === 'create' && v.inn.stage === 'name';
-      const lines = naming ? [] : v.screen?.lines ?? [...(report ? v.window.filter(l => !v.log.includes(l)) : v.window), ...asked2];
+      const window = own ? [] : v.window;
+      const lines = naming ? [] : v.screen?.lines ?? [...(report ? window.filter(l => !v.log.includes(l)) : window), ...asked2];
       bottom = panel(v.lost ? [...lines, 'The party has fallen.'] : lines, bottom);
       if (report && !lines.length && performance.now() < spoken.until) panel(wrapText(large, spoken.line, 206).slice(-2), 138);
-      else if (!lines.length && !v.fight && !v.inn) panel(v.log.slice(-2), 138);
+      // our last two lines of the log stay off the view where the game's own windows or a sign stand
+      else if (!lines.length && !v.fight && !v.inn && !v.sign && !own) panel(v.log.filter(l => !l.startsWith('A sign: ')).slice(-2), 138);
+      if (boxes.length || promptedByGame) {
+        // a typed answer goes on where the prompt ended, with a mark of ours for a cursor
+        const top = boxes.length - 1;
+        paintBoxes(screen, windows!, v.ask?.kind === 'text' && promptedByGame ? boxes.map((b, i) => (i === top ? { ...b, texts: [...b.texts, `${typed}_`] } : b)) : boxes);
+      }
+      if (promptedByGame && v.ask!.kind === 'yesno') {
+        // the program's two buttons stand where the panel's first two are; with none, a click anywhere answers
+        if (v.shown.prompt === 'any') hot.push({ rect: [0, 0, 320, 200], code: 'KeyY' });
+        else for (const [i, code] of (['KeyY', 'KeyN'] as const).entries()) { const at = v.frame.buttons[i]; if (at) hot.push({ rect: at, code }); }
+      }
       for (let i = 0; i < screen.length; i++) image.data.set([...(sheets.palette[screen[i]!] ?? [0, 0, 0]), 255], i * 4);
       c.putImageData(image, 0, 0);
     },

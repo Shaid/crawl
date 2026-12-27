@@ -17,6 +17,7 @@ import { runTown } from './town.ts';
 import { partySkill } from '../rules6.ts';
 import { crossEdges, setWall, startSquare, wallAt, type CrossHost } from '../walk.ts';
 import type { ImageMem } from '../image-mem.ts';
+import { FORMAT, format, readList, type Box } from './boxes.ts';
 
 /** 'svc': a key of a town service's screen; 'shop': one of the smithy's item screen */
 export type AskKind = 'pick' | 'yesno' | 'text' | 'svc' | 'shop' | 'inn' | 'create';
@@ -26,6 +27,21 @@ export interface SquareIo {
   say(text: string): void;
   /** the text window over the view: opened, added to */
   window(text: string, more: boolean): void;
+  /** the program's own windows, when the host draws them: texts as the program composes them */
+  boxes?: {
+    open(box: Box): void;
+    /** into the newest window */
+    print(text: string, lists?: Box['lists']): void;
+    close(count: number): void;
+    /** what a question is asked with is on screen; `any` = any key answers */
+    prompt(any?: boolean): void;
+    /** the sign's buffer over the view */
+    sign(text: string): void;
+    /** a string of an overlay */
+    string(overlay: number, at: number): string;
+    /** a name the data segment holds a pointer to */
+    name(disp: number): string;
+  };
   sound(n: number): void;
   /** the whole text of a service's screen, in place of the window */
   screen(lines: string[]): void;
@@ -95,6 +111,26 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
     if (a === LOCAL) { local = s.slice(0, n); return; }
     for (let i = 0; i < n; i++) m.w8(a + i, i < s.length ? s.charCodeAt(i) : 0);
   };
+  const boxes = io.boxes;
+  const form = (at: number, ...args: (string | number)[]) => format(boxes!.string(FORMAT.events, at), args);
+  const SIGN = 1, SPEAKER = 2, BUTTONS = 3;
+  /** `R+0x188A` with the program's arguments */
+  const open = (a: number[], text: string, lists?: Box['lists']) => {
+    const [x, y, w, h, pen, , style, frame] = a as number[];
+    boxes?.open({ x: x!, y: y!, w: w!, h: h!, pen: pen!, style: (style! << 16) >> 16, frame: frame !== 0xffff, texts: [text], ...(lists ? { lists } : {}) });
+  };
+  /** the two buttons `OV4+0x13C2E` and a speaker put in the control panel's place (the list at `A4-0x2A56`) */
+  const buttons = () => ({ [BUTTONS]: readList(m, -0x2a56, ['global.icn', 'confirm2.icn']) });
+  const askPick = (label: string) => {
+    if (boxes) {
+      const word = boxes.string(FORMAT.events, FORMAT.pickWords[m.r8(g(-0x104a)) === 1 ? 0 : 1]!);
+      open([0xe7, 0x4a, 0x56, 0x48, 1, 0, 4, 0x18], form(FORMAT.pick, word, m.r8(g(-0x1672))));
+      boxes.prompt();
+    }
+    const v = Number(io.ask('pick', label));
+    boxes?.close(1);
+    return v;
+  };
   const absent = (what: string) => { io.say(`Not in the remake yet: ${what}.`); missing = true; };
   const flag = (base: number, id: number) => ({ at: base + (id >> 3), bit: 0x80 >> (id & 7) });
   const number = (label: string) => Math.max(0, Math.trunc(Number(io.ask('text', label)) || 0));
@@ -103,7 +139,15 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
     call(name, a) {
       const c = () => chr(who(a[0]!));
       switch (name) {
-        case 'yesno': return Number(io.ask('yesno', 'Yes or no? (Y / N)'));
+        case 'yesno': {
+          // `OV4+0x13C2E`: with a value it only waits for a key; without, two buttons take the panel's place
+          const any = (a[0] ?? 0) !== 0;
+          if (boxes) {
+            if (!any) boxes.print(format(boxes.string(FORMAT.events, FORMAT.buttons), [BUTTONS]), buttons());
+            boxes.prompt(any);
+          }
+          return Number(io.ask('yesno', any ? 'Press a key.' : 'Yes or no? (Y / N)'));
+        }
         case 'skill': return partySkill(m, a[0]!) !== 0 ? 1 : 0;
         case 'askNumber': return number('How much? Type a number.');
         case 'fade6': return armourClass(m, c(), 0);
@@ -124,7 +168,7 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
         case 'fc382': return learnSpell(m, a[0]!, {
           nobody: () => { io.say('No one here can learn what is taught at this place.'); },
           wants: () => Number(io.ask('yesno', 'A spell is taught here. Will one of you learn it? (Y / N)')) !== 0,
-          pick: () => Number(io.ask('pick', 'Who learns it? (1-8, Esc)')),
+          pick: () => askPick('Who learns it? (1-8, Esc)'),
           cannot: i => io.say(`${read(chr(i), 16)} cannot learn it.`),
           learned: i => io.say(`${read(chr(i), 16)} learns ${io.spellName(a[0]!)}.`),
         });
@@ -138,7 +182,7 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
     const acts = [[code0, p0], [code1, p1], [code2, p2]] as const;
     const scripted = acts.filter(([c]) => ![0x15, 0x22, 0x23, 0x42].includes(c));
     let k = 0;
-    const ask = () => { const v = Number(io.ask('pick', 'Who tries the lock? (1-8, Esc)')); return v < 0 ? 0xffff : v; };
+    const ask = () => { const v = askPick('Who tries the lock? (1-8, Esc)'); return v < 0 ? 0xffff : v; };
     const r = eventActions(m, {
       picks: { length: 1, shift: ask } as unknown as number[],
       cb: { length: 1, shift: () => { const [c, v] = scripted[k++]!; return takeGive(m, field, 0, 0, c, v, extra); } } as unknown as number[],
@@ -159,14 +203,32 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
         case 'strcpy': write(a[0]!, a[1] === FMT.prompt ? 'Answer:' : str(a[1]!), a[0] === LOCAL ? 100 : 250); return 0;
         case 'format': {
           const [dest, f, arg] = a as [number, number, number];
-          if (dest === g(BUF.sign)) io.say(`A sign: ${plain(read(f === FMT.sign ? g(BUF.line) : arg))}`);
-          else if (f === FMT.again) write(dest, `\n${read(arg)}`, 400);
-          else if (f === FMT.arrive) write(dest, 'You travel on.', 250);      // the program names the place here
-          else write(dest, read(f).replace('%s', read(chr((arg - g(CHAR0)) / CHAR_SIZE), 16)), 400);  // the line with a member's name in it
+          const member = () => read(chr((arg - g(CHAR0)) / CHAR_SIZE), 16);
+          if (dest === g(BUF.sign)) {
+            io.say(`A sign: ${plain(read(f === FMT.sign ? g(BUF.line) : arg))}`);
+            // the sign's buffer, over the view: with a board (the list the program keeps at `A4-0x32C2`) or without
+            if (boxes) {
+              if (f === FMT.sign) boxes.sign(form(FORMAT.sign, SIGN, read(g(BUF.line))));
+              else boxes.sign(form(f, read(arg)));
+            }
+          } else if (f === FMT.again) write(dest, boxes ? form(FORMAT.again, read(arg)) : `\n${read(arg)}`, 400);
+          else if (f === FMT.arrive) {
+            // `%s %s.`: entering or leaving, and the place's name
+            const [, , what, name] = a as number[];
+            const here = m.r8(g(0xdb8)), map = m.r8(g(-0x1665));
+            write(dest, boxes ? form(FORMAT.arrive, boxes.string(FORMAT.events, what!), name === FMT.special ? boxes.string(FORMAT.events, FMT.special)
+              : boxes.name(-0x4946 + 4 * ((map < 0x29 ? map : here) - 1))) : 'You travel on.', 250);
+          } else write(dest, read(f).replace('%s', member()), 400);  // the line with a member's name in it
           return 0;
         }
-        case 'open': io.window(plain(str(a[8]!)), false); return 0;
-        case 'print': io.window(plain(str(a[0]!)), true); return 0;
+        case 'open': {
+          const text = str(a[8]!);
+          io.window(plain(text), false);
+          open(a.slice(0, 8), text);
+          return 0;
+        }
+        case 'print': io.window(plain(str(a[0]!)), true); boxes?.print(str(a[0]!)); return 0;
+        case 'close': boxes?.close(a[0]!); return 0;
         case 'sound': io.sound(a[0]!); return 0;
         case 'rand': return randRange(m, a[0]!, a[1]!);
         case 'cross': crossEdges(m, io.cross); return 0;
@@ -174,7 +236,7 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
         case 'startsq': startSquare(m); return 0;
         case 'setwall': setWall(m, a[0]!, a[1]!, a[2]!, a[3]!); return 0;
         case 'wall': return wallAt(m, a[0]!, a[1]!, a[2]!);
-        case 'pick': { const v = Number(io.ask('pick', 'Who? (1-8, Esc)')); return v < 0 ? 0xffff : v; }
+        case 'pick': { const v = askPick('Who? (1-8, Esc)'); return v < 0 ? 0xffff : v; }
         case 'cond': return testField(m, field, a[0]!, a[1]!, a[2]!, a[3]!, host.at ?? 0);
         case 'take': return takeGive(m, field, a[0]!, a[1]!, a[2]!, a[3]!, a[4]!);
         case 'set': setField(m, field, a[0]!, a[1]!, a[2]!); return 0;
@@ -182,15 +244,35 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
         case 'lock': return lock(a);
         case 'answer': {
           // compared in memory only, as the program does: a yes gives 1, or the number of the destination word
+          // `OV4+0x13B36`: the prompt opens the bottom window, or goes into the one that stands
+          if (boxes) {
+            const prompt = form(FORMAT.answer, local);
+            if (m.r16(g(0x7158)) === 0 || m.r8(g(0x7163)) !== 0) open([0, 0x8f, 0x140, 0x38, 1, 0x96, 4, 0x18], prompt);
+            else boxes.print(prompt);
+            boxes.prompt();
+          }
           const typed = String(io.ask('text', `${plain(local) || 'Answer:'}`)).trim().toLowerCase();
           if (!typed) return 0;
           if (a[0] !== 0) return [BUF.line, BUF.title].some(d => read(g(d)).trim().toLowerCase() === typed) ? 1 : 0;
           return io.words.findIndex(w => w.toLowerCase() === typed) + 1;
         }
-        case 'talk':
-          // OV5+0x23B2 (code): the speaker's name is the line's text; a zero second argument asks yes or no
+        case 'talk': {
+          // `OV5+0x23B2`: the speaker's window with the face in its frame; a first talk asks yes or no, every talk waits
           io.window(`${plain(read(g(BUF.line)))}: ${plain(read(g(BUF.title)))}`, false);
-          return a[1] === 0 ? Number(io.ask('yesno', 'Yes or no? (Y / N)')) : 0;
+          const [face, only, more] = a as [number, number, number];
+          if (boxes) {
+            const file = face > 30 ? `hire${face - 31}.fac` : `eface${String(face).padStart(2, '0')}.out`;
+            // the list at `A4-0x3B64`: the frame and the face, placed by the routine
+            const list = readList(m, -0x3b64, ['frame.out', file], n => (n === 0 ? { x: 1, y: 1, frame: 0 } : { y: 7, frame: 0 }));
+            const said = format(boxes.string(FORMAT.speaker, FORMAT.talk), [read(g(BUF.line)), read(g(BUF.title)), SPEAKER]);
+            if (more) boxes.print(said, { [SPEAKER]: list });
+            else open([8, 8, 0xd8, 0x84, 1, 0, 4, 0x18], said, { [SPEAKER]: list });
+            if (only === 0) boxes.print(format(boxes.string(FORMAT.speaker, FORMAT.talkButtons), [BUTTONS]), buttons());
+            boxes.prompt(only !== 0);
+          } else if (only !== 0) return 0;
+          const answer = Number(io.ask('yesno', only === 0 ? 'Yes or no? (Y / N)' : 'Press a key.'));
+          return only === 0 ? answer : 0;
+        }
         case 'reward': takeFinds(m, io); return 0;
         case 'ebcc': return endingItems(m) ? 1 : 0;
         case 'fbef6': io.say('Something is still missing: what is wanted here has not all been brought.'); return 0;

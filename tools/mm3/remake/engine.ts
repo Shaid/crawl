@@ -35,6 +35,7 @@ import { loadSquareData } from '../events.ts';
 import { keepBlocks, keepMap, type MapFiles } from '../keep.ts';
 import { flagSet, loadMap } from '../rules4.ts';
 import { runSquare, type AskKind, type SquareIo } from './squares.ts';
+import { overlayString, readList, type Box } from './boxes.ts';
 
 export const EXE_NAME = 'Might&MagicIII';
 /** `world.json` of `npm run mm3:extract` */
@@ -47,10 +48,22 @@ export type Mm3Cmd = { kind: 'filmDone' } | { kind: 'move'; code: number } | { k
 /** a command of a fight stopped at one of its screens: the keys so far are played again from the memory before it */
 export interface Sub { code: number; keys: number[]; kind: SubScreen['screen']; lines: string[]; said: number }
 /** a command waiting for input: `code` null = the arrival at the start square */
-export interface Ask { code: number | null; answers: (number | string)[]; kind: AskKind; label: string; window: string[] }
+/** the program's windows on screen (`boxes.ts`), and whether the text lines stand in them */
+export interface Shownwindows {
+  boxes?: Box[] | undefined;
+  /** the lines of `window` are in the program's windows: ours does not show them */
+  boxed?: boolean | undefined;
+  /** the question is asked by the program's own window or buttons; `any` = any key answers it */
+  prompt?: 'ask' | 'any' | undefined;
+  /** the view as it stood when the question was asked: the state itself goes back to before the command */
+  scene?: Mm3View['draws'] | undefined;
+}
+export interface Ask extends Shownwindows { code: number | null; answers: (number | string)[]; kind: AskKind; label: string; window: string[] }
 export type Mm3Event = { type: 'message'; text: string } | { type: 'sound'; n: number };
 export interface Mm3State {
   world: Mm3World; m: ImageMem; log: string[]; ask: Ask | null; window: string[];
+  /** the program's windows as they stand: shown, never read by a rule */
+  shown: Shownwindows;
   /** the thirty roster records; the party's own are copies beside the data segment */
   roster: Uint8Array;
   /** the roster screen or creation page a question is asked on */
@@ -97,6 +110,9 @@ export interface Mm3View {
   /** the screen a command is waiting at, in a fight or out of one */
   screen: { kind: SubScreen['screen']; lines: string[] } | null;
   dark: boolean; party: Member[]; log: string[]; ask: { kind: AskKind; label: string } | null; window: string[];
+  shown: Shownwindows;
+  /** the sign over the view with the board it names */
+  sign: { text: string; lists: Box['lists'] } | null;
 }
 
 /** the values the port stands in for the sheet pointers the list names */
@@ -200,6 +216,7 @@ function olderKept(st: Mm3State, map: number) {
 
 /** the program's map change: keep what the old map held, then its loader places the new map's monsters and objects */
 export function enterMap(st: Mm3State, map: number, from: number | null) {
+  if (from !== map) putString(st.m, SIGN_BUF, '', SIGN_ROOM);
   const { m, world } = st;
   if (from !== null) keepSquares(st, from);
   const files = [fileOf(st, `b${map}`, world.bins.get(map)), fileOf(st, `e${map}`, world.events.get(map)), world.texts.get(map)].map(f => f ?? new Uint8Array(0));
@@ -516,14 +533,40 @@ class NeedInput extends Error {
   readonly kind: AskKind;
   readonly label: string;
   readonly window: string[];
-  constructor(kind: AskKind, label: string, window: string[]) {
+  readonly shown: Shownwindows;
+  constructor(kind: AskKind, label: string, window: string[], shown: Shownwindows) {
     super('input');
-    this.kind = kind; this.label = label; this.window = window;
+    this.kind = kind; this.label = label; this.window = window; this.shown = shown;
   }
 }
 
 /** what one command may ask the player and tell them */
 interface Turn { say(t: string): void; ask(kind: AskKind, label: string): number | string; sound(n: number): void; time(minutes: number): void }
+
+/** the program's windows as the squares open them; a new object each change, so a waiting command keeps its own */
+function boxHost(st: Mm3State, exe: Uint8Array): NonNullable<SquareIo['boxes']> {
+  const put = (boxes: Box[]) => { st.shown = { ...st.shown, boxes, boxed: true }; };
+  const now = () => st.shown.boxes ?? [];
+  return {
+    open: box => put([...now(), box]),
+    print: (text, lists) => {
+      const boxes = now(), top = boxes[boxes.length - 1];
+      const bottom: Box = top ?? { x: 0, y: 0x8f, w: 0x140, h: 0x38, pen: 1, style: 4, frame: true, texts: [] };
+      put([...boxes.slice(0, -1), { ...bottom, texts: [...bottom.texts, text], ...(lists ? { lists: { ...bottom.lists, ...lists } } : {}) }]);
+    },
+    close: count => { if (count > 0 && now().length) put(now().slice(0, Math.max(0, now().length - count))); },
+    prompt: any => { st.shown = { ...st.shown, prompt: any ? 'any' : 'ask' }; },
+    sign: text => putString(st.m, SIGN_BUF, text, SIGN_ROOM),
+    string: (overlay, at) => overlayString(exe, overlay, at),
+    name: disp => dataStrings(exe, [0x7ffe + disp])[0] ?? '',
+  };
+}
+
+/** the sign's buffer (`A4+0x3274`, 150 bytes), cleared by a step and by a change of map as the program clears it */
+const SIGN_BUF = 0x3274, SIGN_ROOM = 0x96;
+function putString(m: ImageMem, at: number, text: string, room: number) {
+  for (let i = 0; i < room; i++) m.w8(g(at) + i, i < text.length && i < room - 1 ? text.charCodeAt(i) : 0);
+}
 
 /** what the loop does after a command: keep the party inside the loaded blocks, redraw, then the square's events */
 function arrive(st: Mm3State, turn: Turn) {
@@ -543,7 +586,8 @@ function arrive(st: Mm3State, turn: Turn) {
     const io: SquareIo = {
       ask: turn.ask, say: turn.say, sound: turn.sound, words: world.words, cross,
       window: (text, more) => { st.window = more ? [...st.window, text] : [text]; },
-      screen: lines => { st.window = lines; },
+      screen: lines => { st.window = lines; st.shown = {}; },
+      ...(world.sound ? { boxes: boxHost(st, world.sound.exe) } : {}),
       ending: () => finish(st, turn),
       discard: () => {
         turn.say('The packs are full, and there is something that must be taken.');
@@ -666,7 +710,7 @@ export function newGame(world: Mm3World, seed: number): Mm3State {
   m.w32(g(SEED), seed >>> 0);
   for (const d of Object.values(SHEET)) m.w32(g(d), sheetMark(d));
   const map = m.r8(g(W.map));
-  const st: Mm3State = { world, m, log: [], ask: null, window: [], kept: {}, told: [], sub: null, film: null, pictures: [], roster: rosterOf(world), inn: null };
+  const st: Mm3State = { world, m, log: [], ask: null, window: [], shown: {}, kept: {}, told: [], sub: null, film: null, pictures: [], roster: rosterOf(world), inn: null };
   loadBlocks(m, map, blockHost(st));
   m.w8(g(W.block), 0);
   m.w8(g(W.outdoors), isOutdoor(map) ? 1 : 0);
@@ -686,7 +730,7 @@ const heard = new WeakMap<Mm3State, number>();
 function command(st: Mm3State, code: number | null, answers: (number | string)[], out: Mm3Event[]) {
   const roster = st.roster.slice();
   st.inn = null;
-  const bytes = st.m.bytes.slice(), log = st.log, window = st.window, kept = st.kept, pictures = st.pictures;
+  const bytes = st.m.bytes.slice(), log = st.log, window = st.window, shown = st.shown, kept = st.kept, pictures = st.pictures;
   let used = 0;
   // the command is played again for every answer: what has sounded once is left out
   const start = out.length, had = answers.length ? heard.get(st) ?? 0 : 0;
@@ -699,12 +743,13 @@ function command(st: Mm3State, code: number | null, answers: (number | string)[]
     say: text => { out.push({ type: 'message', text }); st.log = [...st.log, text].slice(-LOG); },
     ask: (kind, label) => {
       if (used < answers.length) return answers[used++]!;
-      throw new NeedInput(kind, label, st.window);
+      throw new NeedInput(kind, label, st.window, { ...st.shown, scene: viewOf(st).draws });
     },
     sound: n => out.push({ type: 'sound', n }),
     time: minutes => passTime(st, minutes, turn),
   };
   st.window = [];
+  st.shown = {};
   revision.set(st, (revision.get(st) ?? 0) + 1);
   flights.delete(st.m);
   try {
@@ -722,7 +767,8 @@ function command(st: Mm3State, code: number | null, answers: (number | string)[]
     st.pictures = pictures;
     st.log = log;
     st.window = window;
-    st.ask = { code, answers, kind: e.kind, label: e.label, window: e.window };
+    st.shown = shown;
+    st.ask = { code, answers, kind: e.kind, label: e.label, window: e.window, ...e.shown };
     heard.set(st, Math.max(had, fresh()));
     const sounds = out.slice(start).filter(x => x.type === 'sound');
     out.length = 0;
@@ -819,6 +865,7 @@ function move(st: Mm3State, code: number, turn: Turn, out: Mm3Event[]) {
     // 'monster view' (the redraw of nearby monsters after a turn): `arrive` redraws after every command
     missing: what => { if (what !== 'monster view') turn.say(`Not in the remake yet: ${what}.`); },
   };
+  putString(m, SIGN_BUF, '', SIGN_ROOM);
   walk(m, code, host);
   if (out.some(e => e.type === 'sound' && e.n === 0x2a)) turn.say('The lock gives way.');
   else if (picked) turn.say('The lock holds.');
@@ -895,6 +942,14 @@ function partyNow(m: ImageMem): Shown {
   };
 }
 
+/** the sign over the view: the buffer's text while nothing has engaged the party */
+function signOf(m: ImageMem, series: string): Mm3View['sign'] {
+  if (m.r8(g(0x1f73)) !== 0) return null;
+  let text = '';
+  for (let i = 0; i < SIGN_ROOM; i++) { const c = m.r8(g(SIGN_BUF) + i); if (!c) break; text += String.fromCharCode(c); }
+  return text ? { text, lists: { 1: readList(m, -0x32c2, [`${series}wl4.vga`]) } } : null;
+}
+
 export function viewOf(st: Mm3State): Mm3View {
   const { m, world } = st;
   const outdoor = m.r8(g(W.outdoors)) !== 0;
@@ -913,10 +968,11 @@ export function viewOf(st: Mm3State): Mm3View {
   return {
     frame: { ...now.frame, panel: drawList(m, PANEL.list), buttons: buttonRects(m, g(MAIN_TABLE[0]), g(MAIN_TABLE[1]), g(MAIN_TABLE[2]), g(MAIN_TABLE[3])) }, map, x: m.r8(g(W.x)), y: m.r8(g(W.y)), facing: m.r8(g(W.facing)), outdoor, series: world.series(map),
     night: !(minutes >= 0x12c && minutes < 0x4ec), minutes, day: m.r8(g(-0x1327)), year: m.r16(g(-0x1326)),
-    ground, draws: drawList(m), frames: drawn.frames, flash: drawn.flash, flight: flights.get(m) ?? [], turn: flights.has(m) ? revision.get(st) ?? 0 : 0, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, film: st.film, title: st.title === true, lost: lost(m), inn, service: st.ask ? serviceOfAsk(st.ask.label) : null,
+    ground, draws: st.ask?.scene ?? drawList(m), frames: st.ask?.scene ? [st.ask.scene] : drawn.frames, flash: drawn.flash, flight: flights.get(m) ?? [], turn: flights.has(m) ? revision.get(st) ?? 0 : 0, fight: fightView(st), screen: st.sub && { kind: st.sub.kind, lines: st.sub.lines }, film: st.film, title: st.title === true, lost: lost(m), inn, service: st.ask ? serviceOfAsk(st.ask.label) : null,
     pictures: st.pictures, dark: m.r8(g(0x21fb)) !== 0,
     party: now.party,
     log: st.log, ask: st.ask && { kind: st.ask.kind, label: st.ask.label }, window: st.ask ? st.ask.window : st.window,
+    shown: st.ask ?? st.shown, sign: signOf(m, world.series(map)),
   };
 }
 
@@ -958,7 +1014,8 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'hirelings\' pay at dawn, leaving, and the save at sign-in', grade: 'harness', note: 'the save\'s files and map state are not ported' },
   { area: 'the guarded halls\' next wave', grade: 'harness', note: 'the monsters; the reload of their pictures is code grade' },
   { area: 'the inn\'s roster screen and character creation: what each key does', grade: 'harness', note: 'whole screens with scripted keys; the pages are ours. Signing in writing the party into the roster is code grade' },
-  { area: 'the game\'s own menus and page layouts', grade: 'open' },
+  { area: 'the windows of the map squares, the signs and the title', grade: 'harness', note: 'window open, frame and printer against the program on made-up text; not compared with the running game' },
+  { area: 'menus and page layouts of services, member, item and casting screens', grade: 'open' },
   { area: 'music and effects: the player, the effect switch, the maps\' songs', grade: 'harness', note: 'audio.device requests and the player\'s memory; the four channels as we play them are code grade, not compared with a machine, and nobody has listened' },
   { area: 'when songs change (services, party death), which fight and shop sounds reach the player', grade: 'code' },
   { area: 'copy protection', grade: 'open', note: 'not run' },
@@ -1040,10 +1097,10 @@ export function makeMm3Engine(json: WorldJson | null, clock: () => number = () =
         runs.push([i, b64(a.subarray(i, j))]);
         i = j;
       }
-      return new TextEncoder().encode(JSON.stringify({ v: 6, roster: b64(st.roster), inn: st.inn, runs, log: st.log, ask: st.ask, window: st.window, kept: st.kept, told: st.told, sub: st.sub, film: st.film, pictures: st.pictures }));
+      return new TextEncoder().encode(JSON.stringify({ v: 6, roster: b64(st.roster), inn: st.inn, runs, log: st.log, ask: st.ask, window: st.window, shown: st.shown, kept: st.kept, told: st.told, sub: st.sub, film: st.film, pictures: st.pictures }));
     },
     restore(world, bytes) {
-      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; runs: [number, string][]; log: string[]; ask: Ask | null; window: string[]; kept: Record<string, string>; told?: string[]; sub?: Sub | null; film?: number | null; pictures: string[]; roster?: string; inn?: Mm3State['inn'] };
+      const s = JSON.parse(new TextDecoder().decode(bytes)) as { v: number; runs: [number, string][]; log: string[]; ask: Ask | null; window: string[]; shown?: Shownwindows; kept: Record<string, string>; told?: string[]; sub?: Sub | null; film?: number | null; pictures: string[]; roster?: string; inn?: Mm3State['inn'] };
       if (s.v !== 5 && s.v !== 6) throw new Error(`MM3 save version ${s.v}`);
       const m = image(world);
       for (const [at, data] of s.runs) m.bytes.set(unb64(data), at);
@@ -1052,7 +1109,7 @@ export function makeMm3Engine(json: WorldJson | null, clock: () => number = () =
       for (const d of Object.values(SHEET)) m.w32(g(d), sheetMark(d));
       const roster = s.roster ? unb64(s.roster) : rosterOf(world);
       if (!s.roster) partyToRoster(new InnMem(m, roster), ROSTER_AT);      // saves from before the roster: the shipped one, the party written into it
-      const st: Mm3State = { world, m, roster, inn: s.inn ?? null, log: s.log, ask: s.ask, window: s.window, kept: s.kept, told: s.told ?? [], sub: s.sub ?? null, film: s.film ?? null, pictures: s.pictures };
+      const st: Mm3State = { world, m, roster, inn: s.inn ?? null, log: s.log, ask: s.ask, window: s.window, shown: s.shown ?? {}, kept: s.kept, told: s.told ?? [], sub: s.sub ?? null, film: s.film ?? null, pictures: s.pictures };
       startSession(st, clock);
       return st;
     },

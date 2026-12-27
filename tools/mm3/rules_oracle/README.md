@@ -44,3 +44,5 @@ Map keeping (`rules25.py OUT.json.gz --n N`): what `OV4+0x14992` writes of a map
 Title and lost party (`rules27.py OUT.json.gz [--n N]`, vectors `title.json.gz`): `OV3+0x314` and the end of the play loop
 (`OV4+0x7D9E`) run whole as lists of requests, every number the ports read replaced by a made-up one. The manual check is
 stubbed and never run.
+
+Windows (`rules28.py OUT.json.gz [--n N]`, vectors `window.json.gz`, all made-up data): the open `R+0x188A` with further prints through `R+0x3BC`, the frame `R+0x15FC`, the tile painter `R+0x1436` by pixels. `WHY=1` prints why a run has no verdict.

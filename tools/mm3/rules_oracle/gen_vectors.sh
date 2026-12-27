@@ -107,3 +107,4 @@ PY
 .venv/bin/python rules21.py vectors/roster.json.gz --n 220
 .venv/bin/python rules22.py vectors/pass20.json.gz --n 456
 .venv/bin/python rules22.py generated/pass20.json --n 2700
+.venv/bin/python rules28.py vectors/window.json.gz --n 700

@@ -925,3 +925,47 @@ saves, loads and gets on. Two things it met were taken back to the program:
   forward from it may want a skill that the step onto it did not, and back and sideways steps are refused. Harness:
   the program's walk (`OV4+0x72AE`) on the play state refuses all four facings and the three other steps, allows the
   step that led there, and allows the way back when the square's wall word is zeroed (null control).
+
+## 45. The program's windows (2026-12-27)
+
+### 45.1 How a window works
+
+- Open `R+0x188A(x, y, w, h, pen, bpen, style, frame, text)`: a record of 0x2C bytes at `A4-0x1CB4` (count at `A4-0x33B4`). Styles -2 to -4 do not save what is under the window; the others do, and the close puts it back. A frame word of 0xFFFF draws no frame. Then the text is printed and the page flipped. **harness** (the calls of the open), except the saving and restoring: **code**.
+- Close `R+0x1B50(n)` closes the newest `n`. **code**.
+- Frame `R+0x15FC`: 20 tiles of `scroll.dat`, 8 pixels square, five planes and a mask; corners, then four tiles cycling along each side; the inside is filled with pen 17. **harness** (calls; tiles by pixels).
+- Printer `R+0x3BC`: font, inset off (with or without the region written into the window), centre, left, right, dimming of the view, field wipe, draw list, rub out, tab, new line, line position, colour, new page. **harness** (drawing calls on made-up text). The dimming patterns and their anchoring are **code**.
+- Vectors: `rules_oracle/rules28.py`, `vectors/window.json.gz` (made-up data): 588 print sessions equal, 175 frames equal, 140 tiles equal by pixels, 112 runs without a verdict (instruction limit: the program wraps for ever in a window narrower than a word). Null controls (a wider window, the tight flag flipped, another window number, a changed frame and tile) fail. Port: `tools/mm3/printer.ts`, `window.ts`.
+
+### 45.2 The list
+
+84 calls of `R+0x188A`. Sizes are x, y, width, height in hex. "In" = the remake draws the program's window; "ours" = our own plain panel with our wording or layout. Which routine shows what is read from the call and its neighbourhood (**code**), not seen in play.
+
+| Kind | Where | Place | Waits for | Remake |
+|---|---|---|---|---|
+| Square event text | `OV4+0x9B86` | 0,8F,140,38 | nothing of its own; the script's condition | in |
+| Speaker with face and frame | `OV5+0x23B2` | 8,8,D8,84 | yes / no buttons, or any key | in |
+| Yes / no or key wait of a script | `OV4+0x13C2E` | two buttons in the panel | Y, N, Esc; or any key | in |
+| Member picker of a script | `OV4+0xC222` | E7,4A,56,48 | F1 to F8, 1 to 8, Esc | in |
+| Typed answer | `OV4+0x13B36` | the bottom box | a line of text | in (echo and cursor ours) |
+| Sign (not a window: printed on the view with a board) | redraw, `OV4+0x71B4` | view | nothing | in |
+| Arrival and departure line | `OV4+0x9B86` | bottom box, closed at once | nothing | in as text, gone at once like the program's |
+| Title, notice, menu, name | `OV3+0x314` | several | keys and buttons | in |
+| Ending film pages | `OV2` | 50,0,A1,84, no frame | keys | printer in (section 41) |
+| Spell offered by a square | `OV4+0xC382` | bottom box, E7,4A | member pick | ours |
+| Lock or trap report | `OV4+0xE16E` | bottom box | key | ours |
+| Loot hand-out | `OV4+0x13E14` | E2,0,5D,92 | keys | ours |
+| Town services (door, bank, guild, tavern, temple, training, smithy, rumour) | `OV5` (about 14 calls), `OV4+0xF5B6` | 8,8,D8,84 and E2,.. columns | keys | ours |
+| Fight panel, quick fight options | root `0x115E8`, `0x123F2` | E7,1,59,48; E2,0,5D,92 | keys | ours |
+| Quick reference | `R+0xA698` | 0,0,140,92 | key | ours |
+| Member page, item screen, stat boxes, pickers | `OV7` (about 12 calls) | 0,0,140,92 and others | keys | ours |
+| Information page, character page box | `OV4+0xBE26`, `+0xB90C` | 58,1C,A0,D0; 50,1C,B0,78 | key | ours |
+| Casting screen and the spells' own windows | `OV8` (about 10 calls) | E2,0,5D,92 and others | keys | ours |
+| Roster, creation, inn sign-in | `OV3`, `OV6`, `OV4+0x14B04` | several | keys | ours (pages drawn by earlier ports, frames not these) |
+| Short notices (not enough, warnings, whom, hirelings' pay) | root `0xBEF6`, `OV4+0x808E`, `+0xB6F8`, `+0xC704`, `OV7` | 32,4C,D8,30 and near | key | ours |
+| Confirm dialog | `R+0x8A40` | 4B,24,AA,7E or 63,3B,8A,52 | Y, N, Esc | ours |
+| Load-game picker, Corak's notes, memory and error screens, debug screens | root, `OV4+0xC068`, `+0xC9FA` | | | not ported |
+| Check out of the manual | `OV3+0x40` | | | left out on purpose, never read |
+
+### 45.3 In the engine
+
+`remake/squares.ts` keeps the windows the squares open (`st.shown`, saved, read by no rule), `remake/boxes.ts` paints them from the user's files and the program's format strings. A key wait takes any key or click; a two-way question has the program's buttons and Y / N. The sign's text is kept in the program's buffer `A4+0x3274`, cleared by a step and a change of map (**code**), and hidden while a monster is engaged. While a question is open the view keeps the draw list of the moment it was asked: the engine's state goes back to before the command, and the view had shown the previous square (that the program has redrawn by then is **code**). Not compared: the windows on screen against the running game.

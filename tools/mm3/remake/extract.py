@@ -180,6 +180,9 @@ def main():
     for f in faces:
         for n in range(1, 5): add('%s%d.fac' % (f, n))
     for n in range(10): add('hire%d.fac' % n, quiet=True)
+    # the program's windows: the frame's tiles, a speaker's frame and faces, the yes / no buttons
+    for n in ('scroll.dat', 'frame.out', 'confirm2.icn'): add(n)
+    for n in range(31): add('eface%02d.out' % n, quiet=True)
     back = named.get('back.raw') or keyed.get(amiga_hash('back.raw'))
     assert back and len(back) == 40000
     screen = bytearray(320 * 200)
@@ -195,7 +198,7 @@ def main():
     # the ending film's files, by the names the program holds: screens, pictures, speech samples and pages
     ov = overlay(os.path.join(DATA, 'Might&MagicIII'), 2)
     cstr = lambda blob, at: blob[at:blob.index(b'\0', at)].decode('latin-1')
-    wanted = [cstr(ov, at) for at in FILM_NAMES]
+    wanted = [cstr(ov, at) for at in FILM_NAMES] + ['scroll.dat']      # the title's windows have the program's frame
     for disp, at, first, count in ((-0x35c2, 1, 0x50e, 7), (-0x35be, 4, 0xacc, 5)):
         name, base = string_at(disp), struct.unpack_from('>i', ov, first + 2)[0]
         wanted += [name[:at] + chr(base + i) + name[at + 1:] for i in range(count)]
