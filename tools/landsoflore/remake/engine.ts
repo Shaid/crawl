@@ -1317,7 +1317,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
           } else if (s.g.fs[SCENE] && (c.kind === 'move' || c.kind === 'turn')) {
             // the program's movement does not look at the scene byte (code): the party steps or turns, and the
             // scripts for leaving or turning run (the opening of level 1 starts that way)
-            const at = s.g.u16(L.party);
+            const at = s.g.u16(L.party), locked = !!s.g.fs[SCENE] && !!(s.g.u16(0x7fd6) & 2);
             if (c.kind === 'move') s.g.step(c.dir, BUTTON);
             else s.g.turn(c.dir, BUTTON);
             if (!s.held && !s.talk.pages.length && s.g.fs[SCENE]) {
@@ -1325,7 +1325,8 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
               // a conversation no script ended ends when the party leaves the square (ours). The byte alone (function
               // 154) is the scripts' to clear: ending it here would zero DS:7fd6, and the script that then unlocks
               // the controls would find its bit gone
-              if (s.g.u16(L.party) !== at && s.g.u16(0x7fd6) & 2) scene(s, false);
+              // (only one that locked the pad before this step: a screen the step itself opened stays)
+              if (locked && s.g.u16(L.party) !== at) scene(s, false);
             }
           } else if (c.kind === 'more' || c.kind === 'answer' || c.kind === 'select' || c.kind === 'champion') continue;
           else if (c.kind === 'move') s.g.step(c.dir, BUTTON);
@@ -1416,7 +1417,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 5, pick: s.pick, caster: s.caster, page: s.page, set: s.wallSet, scene: s.g.fs[SCENE], layout: [s.g.fs[0x45], s.g.fs[0x46]], words: [s.g.u16(0x20d5), s.g.u16(0x2794), s.g.u16(0x2796)], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), looks: LOOKS.map(([a, n]) => b64(s.g.fs.slice(a, a + n))), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters), ...(k.flying ? [b64(k.flying)] : [])] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, fly: b64(s.g.ds.subarray(FLYING, FLY_END)), flyDue: s.flyDue, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
+        v: 5, pick: s.pick, caster: s.caster, page: s.page, set: s.wallSet, scene: s.g.fs[SCENE], layout: [s.g.fs[0x45], s.g.fs[0x46], s.g.fs[0x47], s.g.fs[0x48]], words: [s.g.u16(0x20d5), s.g.u16(0x2794), s.g.u16(0x2796)], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), looks: LOOKS.map(([a, n]) => b64(s.g.fs.slice(a, a + n))), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters), ...(k.flying ? [b64(k.flying)] : [])] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, fly: b64(s.g.ds.subarray(FLYING, FLY_END)), flyDue: s.flyDue, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },

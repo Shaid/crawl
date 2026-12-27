@@ -49,6 +49,20 @@ describe.skipIf(!existsSync(EXE) || !existsSync(LEVELS))('Lands of Lore engine: 
   it('lets it go once the screen is taken down', async () => {
     expect(await run([...call(146, 1, 1, 1, 0, 0, 0), ...call(147, 0, 0, 0, 0)])).toEqual({ moved: true, lock: 0, byte: 0 });
   });
+  it('keeps a screen the step onto a square opens, with a small one up before', async () => {
+    const a = (await loadAssets(async <T>(p: string) => JSON.parse(readFileSync(join(LEVELS, '..', p), 'utf8')) as T))!;
+    const engine = makeLolEngine(a.levels, a), world = { exe: readFileSync(EXE), ...a };
+    const s = engine.newGame(world, 5) as LolState;
+    engine.step(s, [{ kind: 'champion', n: 0 }]);
+    for (let i = 0; i < 40 && (s.held || s.talk.pages.length); i++) engine.step(s, [i % 2 ? { kind: 'more' } : { kind: 'answer' }]);
+    s.held = null; s.talk.pages = []; s.g.fs[0x44] = 0; s.g.w16(0x7fd6, 0);
+    const g = s.g, here = g.u16(0x7fd0), d = [0, 1, 2, 3].find(k => g.passable(g.newBlock(here, k), k))!, next = g.newBlock(here, d);
+    g.w16(0x7fdf, d);
+    s.script = made([next], 0x0001, call(146, 1, 1, 1, 0, 0, 0));
+    s.g.fs[0x44] = 1; s.g.w16(0x7fd6, 1);
+    engine.step(s, [{ kind: 'move', dir: 'forward' }]);
+    expect([s.g.u16(0x7fd0), s.g.fs[0x44], s.g.u16(0x7fd6) & 2]).toEqual([next, 1, 2]);
+  });
   it('control: the scene byte alone holds nobody', async () => {
     expect(await run(call(154))).toEqual({ moved: true, lock: 0, byte: 1 });
   });

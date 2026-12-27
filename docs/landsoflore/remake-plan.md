@@ -373,6 +373,26 @@ minutes of the aided walk: 10 levels, 427 of 2,699 links; not carried on, and no
 **Not traced.** What runs level functions numbered 1025 to 1027: the port runs 1024 (start) and 1028 (monsters'
 death) only. No link on the way uses them.
 
+## Round 32: one carried-on game (2026-12-27)
+
+A player bot (in `build/lol-remake/r32/`) plays one game by player commands towards the ending. It reached **14 of
+its goals, up to level 7, with a companion**, and stops at the fifteenth. The stop is in the bot and was not examined.
+Aids: health refilled before commands (not counted), 1 money top-up, 35 monsters removed through their death path,
+7 placements beside a square (listed in `build/`). No level key, no flag, thing or wall set by hand. For the
+placements it is not shown that a player has the way: the bot of round 23 walked four of those stretches, but it no
+longer does with the engine of that time either, for a reason not found.
+
+**Two engine faults stopped play, both from round 31's port of functions 146 and 147, fixed with tests.**
+- A screen opened by stepping onto a square was taken down at once if a small one had been up, so the game could not
+  go on from early in level 3 (test `engine-scene.test.ts`).
+- A save left out the two bytes that say the controls are held, so after a load the party could stay held for good
+  (test `engine-looks.test.ts`).
+
+**Level functions 1025 to 1027.** In the program only 1024 appears as a constant before a call; 1028, which does run,
+does not either, so these numbers are computed where they are used. What computes them is not traced.
+
+**Not done:** `FINALE.EXE`.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size
