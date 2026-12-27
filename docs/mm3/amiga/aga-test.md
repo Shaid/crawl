@@ -3,8 +3,14 @@
 This first version opens a 256-colour AGA screen and shows the **same Amiga pictures** as before. It should look
 exactly like the original. The test is whether it starts, looks right, is fast enough and fits in memory.
 
-It has never run on an Amiga or in an emulator of one. Parts of it were checked in a processor simulator on the
-computer, with made-up stand-ins for the Amiga's operating system.
+First short runs in Amiberry (A1200, 2 MB chip, 2026-12-27): it starts and shows the title, the town, an inn and a fight
+like the original; at least 866,136 bytes of chip memory stayed free. It redraws at about two thirds of the original's
+rate (in 4 seconds standing still 8 picture changes against 12, in a fight 12 against 17). Not tried: sound, saving and
+loading, spells, outdoors, long play, a real A1200.
+
+**Quick way on this computer:** `bash scripts/mm3_aga/play.sh aga` or `bash scripts/mm3_aga/play.sh orig` opens that
+version in an Amiberry window on a fresh copy, with the settings below; sections 1 to 3 are then done for you. Close
+the window to end. The memory report is printed. A game saved there stays in that run's folder.
 
 ## 1. Build the two folders
 
@@ -33,13 +39,17 @@ The game asks for drives by name (`MM3-PLAY:`, `MM3-01:` and so on). Each folder
 sets those names up and starts the game.
 
 **Recommended: boot straight into the game**, so that the Workbench screen is not in the way and no memory goes to it.
-On a **copy** of your boot drive, keep `S:Startup-Sequence` under another name and write a new one of three lines:
+On a **copy** of your boot drive, keep `S:Startup-Sequence` under another name and write a new one:
 
+    C:MakeDir RAM:ENV RAM:T
+    C:Assign ENV: RAM:ENV
+    C:Assign T: RAM:T
     C:SetPatch QUIET
     cd DH1:compare-original
     execute start-mm3
 
-For the AGA version change the second line to `cd DH1:install`. `SetPatch` matters: without it the A1200 does not
+Without the first three lines the system stops and asks for a volume called ENV. For the AGA version write
+`cd DH1:install` instead. `SetPatch` matters: without it the A1200 does not
 switch the AGA modes on, and the AGA version says so and stops.
 
 **Or, from a Workbench Shell:** `cd DH1:install`, then `execute start-mm3`. The game tries to close Workbench and
