@@ -48,7 +48,7 @@ export function neighbour(m: Mem, id: number): number {
 }
 
 /** block and in-block position for party-relative coordinates, or null = off the loaded maps */
-function locate(m: Mem, x: number, y: number): { b: number; x: number; y: number } | null {
+export function locate(m: Mem, x: number, y: number): { b: number; x: number; y: number } | null {
   const cur = s8(u8(m, W.block));
   x = s16(x + u8(m, W.blockDx + cur));
   y = s16(y + u8(m, W.blockDy + cur));
@@ -105,7 +105,7 @@ const SLEFT = [[W.x, -1], [W.x, 1], [W.y, 1], [W.y, -1]] as const;
 const SRIGHT = [[W.x, 1], [W.x, -1], [W.y, -1], [W.y, 1]] as const;
 export const TURN_LEFT = [3, 2, 0, 1] as const;
 export const TURN_RIGHT = [2, 3, 1, 0] as const;
-const OPPOSITE = [1, 0, 3, 2] as const;
+export const OPPOSITE = [1, 0, 3, 2] as const;
 /** terrain class of a wilderness square -> the party skill that opens it (0 = never) */
 const TERRAIN_SKILL = [0, 9, 11, 11, 0, 11, 9, 11, 9, 0, 11, 9] as const;
 
@@ -156,7 +156,7 @@ function move(m: Mem, facing: number, h: WalkHost): void {
 }
 
 /** the forward step's way through (`0x7370`), with one map's two guarded halls */
-function advance(m: Mem, facing: number, h: WalkHost, o: WalkOpts): void {
+export function advance(m: Mem, facing: number, h: WalkHost, o: WalkOpts = {}): void {
   if (!o.noSpecial && u8(m, 0x241) === 0x16) {
     const alive = (from: number, to: number) => {
       for (let i = from; i < to; i++) if (((m.r16(g(0xdee + i * 2)) | m.r16(g(0xf42 + i * 2))) & 0xff) !== 0x80) return true;

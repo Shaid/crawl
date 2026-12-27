@@ -43,7 +43,7 @@ const digits = (n: number) => Array.from({ length: n }, (_, i) => `Digit${i + 1}
 const fkeys = Array.from({ length: 8 }, (_, i) => `F${i + 1}`);
 const PANEL = [...letters('ABCDEFGHIKLMNOPRSTUWXY'), ...digits(9), 'Digit0', ...fkeys, 'Enter', 'Space', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'];
 
-export function play(seed: number, steps: number, loaded = loadEngine(), made = 0): Report {
+export function play(seed: number, steps: number, loaded = loadEngine(), made = 0, buttons = false): Report {
   const { engine, world } = loaded;
   let r = seed * 2654435761 >>> 0 || 1;
   const rnd = (n: number) => { r ^= r << 13; r >>>= 0; r ^= r >>> 17; r ^= r << 5; r >>>= 0; return r % n; };
@@ -100,6 +100,8 @@ export function play(seed: number, steps: number, loaded = loadEngine(), made = 
     const hurt = v.party.some(p => p.condition || p.hp < 5);
     if ((hurt && held - lastRest > 60) || rnd(400) === 0) { lastRest = held; plan = []; report.rests++; return 'KeyR'; }
     if (rnd(60) === 0) { plan = []; return rnd(3) ? pick(fkeys) : 'KeyC'; }
+    // the panel's Bash, View, Map and (seldom) Dismiss, when asked for: other keys would change what a seed plays
+    if (buttons && rnd(12) === 0) { plan = []; return pick(['KeyB', 'KeyB', 'KeyB', 'KeyM', 'KeyV', rnd(4) ? 'KeyB' : 'KeyX']); }
     // someone has the experience: look for the training hall
     if (!plan.length && eligible().length && rnd(20) === 0) plan = search(n => n.ask?.kind === 'svc' && /training/i.test(n.window.join(' ')), 2000);
     if (!plan.length && rnd(50) === 0) {
@@ -204,7 +206,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const arg = (n: string, d: number) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : Number(process.argv[i + 1]); };
   const loaded = loadEngine();
   for (let k = 0; k < arg('seeds', 1); k++) {
-    const report = play(arg('seed', 1) + k, arg('steps', 3000), loaded, arg('made', 0));
+    const report = play(arg('seed', 1) + k, arg('steps', 3000), loaded, arg('made', 0), process.argv.includes('--buttons'));
     mkdirSync('build/mm3-longplay', { recursive: true });
     writeFileSync(`build/mm3-longplay/report-${report.seed}.json`, JSON.stringify(report, null, 1));
     console.log(JSON.stringify(report));

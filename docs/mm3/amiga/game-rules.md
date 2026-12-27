@@ -35,7 +35,7 @@ What a remake rules core can take **as is** (harness-verified against the retail
 
 **Pass 6 (section 20):** party skill check `OV4+0x102B6` harnessed (3,000), the absent list re-examined from the footprint side (20.4), starting state and the event stat engine located (20.2, 20.3). **Open (ids in `docs/mm3/TODO.md`; smallest steps in 20.5):** new-game initial party gold/gems/food (BSS zero, file-borne, blocked on a file the corpus lacks);  map and attrib header bytes beyond the loader; encounter groups for the Arena; the per-opcode effects of the event action processor.
 
-**Absent (static census + pass-6 footprint audit, 20.4; not a proof):** surprise, monster flee/morale/surrender, monster spell casting, call-for-help/reinforcement, door **bash** (no string, no code; the lock part of `OV4+0xE16E` is the only door/chest roll found). Method and limits in 19.7: a linear scan of every code hunk for any reference to the monster slot arrays gives a closed list of 18 code regions (plus 2 false positives); each is classified (or listed as unclassified), and none of them is a monster flee/morale/spell routine. The party's run command exists (18.5).
+**Absent (static census + pass-6 footprint audit, 20.4; not a proof):** surprise, monster flee/morale/surrender, monster spell casting, call-for-help/reinforcement, (door **bash** was listed here too: wrong, it exists, 45.16). Method and limits in 19.7: a linear scan of every code hunk for any reference to the monster slot arrays gives a closed list of 18 code regions (plus 2 false positives); each is classified (or listed as unclassified), and none of them is a monster flee/morale/spell routine. The party's run command exists (18.5).
 
 Corrections made while writing are in section 8.
 
@@ -62,7 +62,7 @@ Everything in the status table is expressed as pure functions over the character
 - `mm3-rules-monster-ai` - **done as far as the code allows**: monster turn, turn order, round loop, volley, run command, weapon breaking, loader are harnessed. Surprise, morale/flee, monster spells, call-for-help/reinforcement: absent by a closed code census (19.7), a search result and not a proof. Open (low): the Arena's monster picker `OV5+0x27C8`, the event action that resets a monster slot `OV4+0xAA9A`.
 - `mm3-rules-monster-damage` - **done**: the generator is composed inside `OV4+0x136E2` (19.5). Open (UI only): `OV4+0` group compaction after a kill.
 - `mm3-rules-spells` - **done (75/77 harness + 4 item-command spells)**; spells 24 and 37 are display screens (19.7), Detect Magic is a display mode.
-- `mm3-rules-world` - creation, lock/chest event executor, shops, thievery, rest, clock, traps, training harnessed; **pass 6: the party skill check harnessed (20.1)**. Open: map/attrib header bytes beyond the loader, door bash (absent).
+- `mm3-rules-world` - creation, lock/chest event executor, shops, thievery, rest, clock, traps, training harnessed; **pass 6: the party skill check harnessed (20.1)**. Open: map/attrib header bytes beyond the loader. Door bash exists (45.16).
 - `mm3-rules-tables` - done (16); class names resolved (19.1).
 
 ## 10. The monster's turn (harness) — `R+0xA1DC(monster id)`, 3,000 vectors
@@ -206,7 +206,7 @@ Spell handlers 4, 55, 57, 66 call `OV7+0xF1C(char, mode)`; the mode is the item 
 
 ### 19.7 Search for absent mechanisms, and what stays unexplained
 **Method.** A linear scan of all nine code hunks (every word-aligned opcode, independent of control flow, so code reached only through computed jumps and jump tables is included) for any `d16(A4)`, `lea d16(A4)` or `pea d16(A4)` whose displacement falls in the monster slot arrays: ids `A4+0x173A`, status `A4+0x188E`, HP `A4+0x1492`. Any monster behaviour (flee, morale, summon, spell, reinforcement) must read or write these arrays, so the census is closed for direct references (it cannot see an access through a pointer to the array, which the compiler does not emit for these globals). The scan returns 20 hit regions, two of them false positives (OV5 `0xAC` and OV8 `0x2486`: a single hit each, on the displacement word of a `jsr -N(A4)`, not an instruction start), so **18 real regions**: root `R+0x9754` (visible-group builder), `R+0xA1DC` (monster turn), `R+0x11502` (battle start and command dispatch; `R+0x11506` sets mode 2), `R+0x11F42` (an HP-at-maximum test of a monster slot); OV4 `0x3314` and `0x50B2` (**animation timers**: `A4+0x1096[i]` restarts at `rand(0, A4-0x4210[type])`, display only), `0x9B86` (square-action processor; contains an **event action that resets a monster slot** - status 0, timer, HP `A4-0x6120[type]` - at `0xAA9A..0xAB50`), `0x108EC`, `0x11754`, `0x11FF2`, `0x126E2` (**display-list builders** of the monster view), `0x12C38` (party hit), `0x1307C` (initiative), `0x13B36` (**slot creation**: writes the id, `rand(0, A4-0x4210[type])` timer and default type tables `A4-0x3DCE`/`-0x3E9B` for a new monster slot - part of the map loader), `0x13E14` and `0x14AB4` (loader and a slot loop after it); OV5 `0x27C8` (**The Arena**: monsters from `%s.mon` files); OV8 `0xCB0` (spell 24 display). None is a monster flee, morale, summon or spell routine. **Result: absent by this census, still not a proof** - unclassified: the exact opcode of the event monster-reset, the Arena picker, `OV4+0x14AB4`'s loop.
-**Spells 24 (Identify Monster, `OV8+0xCB0`) and 37 (Detect Monster, `OV8+0x140A`)** are display screens: they read monster tables/positions and draw through the text/window buffers (`A4-0x1A86`, `A4+0x21FE`); no rules content. **Door bash:** no string "bash"/"knock" in any hunk or `.cc` asset and no second roll beside `OV4+0xE16E`: absent (search result).
+**Spells 24 (Identify Monster, `OV8+0xCB0`) and 37 (Detect Monster, `OV8+0x140A`)** are display screens: they read monster tables/positions and draw through the text/window buffers (`A4-0x1A86`, `A4+0x21FE`); no rules content. **Door bash:** an earlier string search found none and called it absent; it is the panel's Bash button (45.16).
 
 ### 19.8 Blocked / not derived
 Starting party gold/food (20.2: BSS zero, file-borne, blocked); (skills: see 20.1); the item-picker screen `OV7+0xF1C` and the player-command dispatcher are UI-bound (the rule effects are entered directly, 19.3/19.4); the Arena and the event monster-reset opcode are located only.
@@ -240,7 +240,7 @@ A two-phase routine (about 5.5 KB, up to `OV4+0xE16E`): phase 1 jump table `OV4+
 - **`MonRang` is read by no harnessed routine** (the doc's single position-routine reader `R+0x9754` is not in a unit); **`MonMagi` is a magic *resistance*** (read by `element`, `mondmg*`, `spellhit`), not a monster spell set - so the only monster "spell-like" content is the special-attack type `MonSpec` (the 16 effects of 5.3) and `AttP`/`DmgT`;
 - the ranged-attack list `A4+0x1F4E` is read only by the volley;
 - a surprise decision would have to read something before the volley's first monster turn; the volley reads the list, `DmgT`, the picture class and the party order only.
-Together with the static census (no other code references the slot arrays) this closes the *absent* items for the pipeline as exercised: **monster-side surprise, flee/morale, monster spells and call-for-help are absent from every harnessed path and from every code reference to the slot arrays** (still not a proof for code that reaches the arrays through a computed pointer, which this compiler does not emit for these globals). Door **bash**: unchanged (absent; no string or second roll). Re-run: `python3 tools/mm3/rules_oracle/audit_monster_reads.py`.
+Together with the static census (no other code references the slot arrays) this closes the *absent* items for the pipeline as exercised: **monster-side surprise, flee/morale, monster spells and call-for-help are absent from every harnessed path and from every code reference to the slot arrays** (still not a proof for code that reaches the arrays through a computed pointer, which this compiler does not emit for these globals). Door **bash** exists after all (45.16): that census followed the monster arrays, which it does not touch. Re-run: `python3 tools/mm3/rules_oracle/audit_monster_reads.py`.
 
 ### 20.5 What stays open, and the smallest next step
 - **Starting gold/gems/food:** closed 2026-12-26 (20.2 correction, 21.4).
@@ -265,8 +265,8 @@ Facing 0 north (y+1), 1 south, 2 east (x+1), 3 west.
 Turns set the facing and the events flag. A step tests one wall mask per facing and direction, runs the clock tick
 and moves. A side is four bits: bit 3 blocks, the low three are the kind. Forward into a blocking side of kind 2 indoors is a **locked door**: a member is picked (`OV4+0xC222`; 0 for a party of
 one), 1 in 4 a trap, then thievery + rand(1,20) against the block's byte `+0x311`; success gives level x difficulty x
-10 experience and writes value 6 (open) on both sides. So a lock can be picked by walking into it (door *bash* stays
-absent). Outdoors, blocked terrain classes are opened by party skills, swimming by skill 14; `A4-0x165D` bypasses.
+10 experience and writes value 6 (open) on both sides. So a lock can be picked by walking into it (forcing it is
+the Bash button, 45.16). Outdoors, blocked terrain classes are opened by party skills, swimming by skill 14; `A4-0x165D` bypasses.
 One map (`A4+0x241` = 0x16) has two guarded halls that send the party back while their monsters live.
 Coverage in the vectors: 23 opened locks, 8 failed, 7 nobody picked, 11 traps, 10 skill passes, 50 hall turn-backs.
 
@@ -672,8 +672,8 @@ Health bar frame: current < 1: 4; above the maximum: 3; equal: 0; at least a qua
 Oracle: `rules_oracle/rules17.py` -> `vectors/frame.json.gz` (400 made-up parties with random tables and sheet marks, 1,500
 hit-test cases, 30 roster places); port `tools/mm3/frame.ts`, test `__tests__/frame.test.ts` (400/400, 1,500/1,500, 30/30;
 null control: sheet marks shifted by one give under 10 matches). The maximum-hit-point routine is stubbed in the harness
-with made-up values. The program's text interpreter, window borders, pressed-button frames and the animated border
-figures (`*.brd`) are not ported.
+with made-up values. The text interpreter and window borders are in 45, the frame's
+figures (`*.brd`) in 45.17.
 
 ## 36. Information screen, exchange of places, fight reports (2026-12-27)
 
@@ -1125,5 +1125,57 @@ title) and the switches is ours.
 - In the engine these wait for a key as the program does. Our log line for them is marked and not drawn on the picture.
 - **Browser pass (round 35):** headless Chromium, keys and some clicks: control panel (both picture sets), the picture
   button, rest report, guild door, finds, a chest's lock and an offered spell (the last two on made-up squares); no
-  console error. A door picked by walking into it still shows our own prompt and line.
+  console error. A door picked by walking into it has the program's prompt since round 36 (45.16).
 
+### 45.16 The panel's other buttons, the choice of a member, the picker of saved games (round 36)
+
+Outside a fight (dispatcher `OV4+0x7C52`, **code**): Bash 3 / B, Dismiss 4 / D, View 5 / V, Map 6 / M; the first two
+take the minute of a step first, and after Bash the square's events run.
+
+- **Bash** (`OV4+0x7B7C`, `R+0x10E44`): with nothing in the way it is a forward step. Else, indoors only: the first two
+  members whose worst condition is not 8 or 11 to 15 take 2 points each; unless the square behind is solid, their might
+  plus rand(1,30) is tried against the block's byte `+0x31B` (side of kind 2), `+0x31C` (kind 4) or `+0x31D` (any other);
+  at or above it the side becomes kind 5, which nothing keeps a step from, on both squares. With nobody fit the program
+  works on the record in front of the first member's; so does the port.
+- **Dismiss** (`R+0x10C82`): refused where the block's byte `+0x30F` is 0, for a party of one, and for the last member who
+  is no hireling. Else the list closes up and the record stays behind its new end, where the next save finds it.
+- **View** (`R+0x11146`): the user's `corak.bin` page for the map, then the texts of `quest.bin` that the party's flags
+  call for, five to a page.
+- **Map** (`R+0x10158`): 16 by 16 squares around the party from the wall words, only those marked; name, place, and the
+  facing with the skill for directions. A mark is a bit of the maze block's 32 bytes at `+0x320`, set on every arrival by
+  `R+0xC934` if the party has the skill of cartography, so it goes with the block when a map is kept.
+- **Wizard Eye** (spell 23, flag `A4-0x165E`, `R+0xC934`, outdoors `OV4+0xFF38`): 7 by 7 squares, marked or not, in the
+  place of the fight's panel, until the flag goes.
+- **Choice of a member** (`OV4+0xC222`: a locked door, squares, spells offered): a party of one is not asked; who cannot
+  act gets a notice and it asks again. The remake had let such a member try.
+- **Saved games** (`R+0xAE44`): ten rows with the highest level in each; a row is marked first (again: unmarked), then
+  taken with Enter or S.
+
+Compared (`rules42.py`, the data segment blanked and filled with made-up maps, tables, names and strings; every window,
+print, draw list, sound, changed byte and return value): generated 400 runs each of bash (176 broken open), dismiss
+(206 dismissed), choice, view and saved games, 200 each of map and little map; committed 40 and 20. 0 different, 0
+without verdict. Null controls (changed string, key, walls, might, harm, skills) fail as they should. **harness**
+(`tools/mm3/{panel-buttons,automap,save-picker}.ts`). Not reached: a list past 1,999 words, where the program shows a
+message of its makers and runs on past its buffer; the longest made-up map had 1,672.
+Ours: X for Dismiss (D is a side step here); the shell's slots in the picker, a level only for games saved from inside,
+the slot's name on the file line; two lines of report after a bash.
+
+### 45.17 The frame round the view and the portraits (round 36)
+
+- **Frame** (`R+0x86A8`, with every redraw): two edges, the compass with a needle for a party that knows directions, three
+  figures of twelve steps (levitation in force; a wall that gives way ahead and the skill to see it; monsters near and
+  the skill to feel them), and four gems for the protections against fire, electricity, cold and poison or acid (`A4-0x1322` on).
+  400 made-up states equal as lists, 0 different. **harness** (`frame.ts` `borderList`). The remake had shown the bare
+  frame until now. The steps are not counted in memory here; 200 ms each is ours.
+- **Portraits:** `charpow.icn` on a member who is hurt, a frame for each kind of harm (`OV4+0xEF38`, `R+0x9F20`, bash);
+  `spfx9.icn` on one who is healed, four frames with a redraw each (`OV8+0x8C`). 400 traps and 400 healings equal in place,
+  frame and order. **harness** (`splats.ts`); for a monster's blow the place and frame were in the older vectors. They
+  stand 400 ms and 120 ms a frame (ours) and are never state.
+- With this no picture of a spell is known to be missing: missiles and bursts are in section 37, the little maps in 45.11
+  and 45.16. That is a reading of the program's file names and their loaders, not a proof.
+- **Browser pass (round 36):** headless Chromium, both picture sets: every button by mouse and by key, dismissing with an F
+  key, save, picker from the panel and from the title; no console error. The locked door and its refusal were looked at
+  through the view host only.
+- **Fault mended:** some outdoor lists name a picture that is empty or missing in its sheet. Mirrored, such an empty picture made our painter
+  loop for ever, which froze the page; it depended on the step of the animation being drawn. It is left out now (`paint.ts`;
+  what the program's blitter does with one is not known).

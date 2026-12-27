@@ -7,6 +7,7 @@ import { type Mem, g } from './rules-mem.ts';
 import { type Call, CHAR0, CHAR_SIZE, charLevel, damageChar, equipBonus, getStat, maxHp, maxSp, randRange, savingThrow, worstCondition, xpNextLevel } from './rules.ts';
 import { castBlocked, levelThreshold, pay, xpShortfall } from './rules2.ts';
 import { wipeCheck } from './rules3.ts';
+import { splat } from './splats.ts';
 
 const s8 = (v: number) => ((v & 0xff) << 24) >> 24;
 const u16 = (v: number) => v & 0xffff;
@@ -205,6 +206,8 @@ export interface TrapOpts { noPowerShield?: boolean; noHalving?: boolean; noElem
  * For kind != 0 each victim saves (OV4+0x82DC, type = kind) repeatedly: every success halves the damage until a failed save or 0. Power Shield (+0x103) is subtracted, floor 0.
  * Target selection by the byte A4+0x70E0: 0 = every member in record order; 1 = only `target`; 2 = the first two members whose worst condition is not 0xC..0xF.
  */
+/** the picture on the portrait by the kind of harm */
+const SPLAT_OF = [0, 6, 1, 2, 3, 4, 5, 0];
 export function trapDamage(m: Mem, dmg: number, kind: number, target: number, opts: TrapOpts = {}): Call[] {
   const calls: Call[] = [];
   const mode = m.r8(g(TRAP.target));
@@ -235,6 +238,7 @@ export function trapDamage(m: Mem, dmg: number, kind: number, target: number, op
       while (save()) { d5 >>= 1; if (d5 === 0) break; }
     }
     calls.push(['cue', [d6]]);
+    splat('hurt', s16(d4), SPLAT_OF[u16(kind)]!);
     if (m.r8(c + 0x103) && !opts.noPowerShield) d5 = s16(d5 - m.r8(c + 0x103));
     if (d5 < 0) d5 = 0;
     if (u16(kind) === 7) { d5 = s16(m.r16(c + 0x126)); m.w8(c + 0x120, 1); }

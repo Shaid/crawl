@@ -94,7 +94,8 @@ export function prepare(sheet: Uint8Array, frame: number, flags: number, data: U
   let ox = s16(u16(sheet, at)), oy = s16(u16(sheet, at + 2)), h = u16(sheet, at + 4);
   const width = u16(sheet, at + 6);
   const row = (width >> 4) * 2 + (width & 15 ? 2 : 0);
-  if (row > 0x28) return null;
+  // an empty picture (outdoor lists name some that are empty or missing in the sheet): nothing to draw, and nothing to mirror (ours)
+  if (row > 0x28 || row === 0) return null;
   const high = flags >> 8, mirror = (flags & 1) !== 0, oneMask = !(high & 0x80) && (high & 0x40) !== 0;
   let planes: Uint8Array, stride = row, bytes = row;
   if (high & 0x80 || oneMask) {

@@ -6,6 +6,7 @@
  * Offsets quoted are into the root CODE hunk (`R+`) or overlay segment N (`OVn+`).
  */
 import { type Mem, g } from './rules-mem.ts';
+import { splat } from './splats.ts';
 
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
 const s8 = (v: number) => ((v & 0xff) << 24) >> 24;
@@ -230,6 +231,7 @@ export function monsterAttack(m: Mem, c: number, slot: number, mon: number, opts
   if (s16(slot) >= 0 && s16(slot) < 8) {
     m.r32(g(0xcaa));
     calls.push(['draw945e', [d6, u16(s16(slot) * 0x26 + 0xb), 0x95, 0]]);
+    splat('hurt', s16(slot), d6);
   }
   d5 = s16(d5 - m.r8(c + 0x103));
   if (d5 < 1) d5 = 0;

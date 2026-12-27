@@ -314,7 +314,7 @@ What is left, nothing of it standing between the party and the end:
 | 3 | Map state: what a map held is kept by a rule of ours, not the program's file (monsters' places; the program forgets types and hit points) | every map | yes, but the two differ |
 | 4 | Time played, so the score's last part | the ending | yes |
 | 5 | The program's message windows and their key waits; quick reference | everywhere | yes: our lines |
-| 6 | Spell pictures other than missiles | fights and casting | yes |
+| 6 | Spell pictures other than missiles: done in round 36 | - | - |
 | 7 | Listening to music and effects against a machine | everywhere | yes |
 | 8 | Copy protection | not run | yes |
 
@@ -349,3 +349,22 @@ rest's windows, the hirelings' pay page and the notices that turn the party back
 for the DOS pictures (the shell's `ViewSurface.switches`). Player bot, eight seeds of 6,000 keys, before and after: the
 same play; only the count of key waits rose (the new pages wait). Re-run `npm run mm3:extract` (the panel's buttons),
 then `mm3:extract:vga`.
+
+## Round 36 (2026-12-27): the panel's last buttons, the frame, the picker of saved games
+
+Done: Bash, Dismiss, View and Map, the choice of a member at a locked door, the picker of saved games in the panel and
+on the title (game-rules 45.16); the little map of the Wizard Eye, the frame round the view with compass, figures and
+gems, and the pictures on hurt or healed portraits (45.17). Correction: door bash exists; sections 1, 19 and 20 had
+called it absent after a string search. Also mended: trap sounds that the engine dropped, F keys at the choice of a
+member, a member who cannot act trying a lock. Player bot, eight seeds and four with made characters, 6,000 keys each,
+and `longplay.ts`, three seeds: the same play as before; `longplay.ts --buttons` also presses the new keys (five seeds,
+no failure). Saves of round 35 load.
+
+The finds window that was once seen to vanish for about two seconds in a browser: not explained. One hand-out after a
+fight, drawn every 50 ms for six seconds on a held clock, stood still. No cause is claimed.
+
+Assets: run `npm run mm3:extract`, then `mm3:extract:vga`.
+
+What still separates the remake from complete: nobody has played it through without aids or listened to it, and nothing
+is compared with the running game; the arena's window and the script items of `mm3-remake-services`; the program's own save
+files; timing (redraws, fades, door pictures); DOS title, film and font. The check out of the manual stays out.

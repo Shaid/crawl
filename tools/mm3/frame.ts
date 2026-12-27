@@ -41,6 +41,29 @@ export function partyList(m: Mem, mark: (slot: number) => number, maximum: (m: M
   return out;
 }
 
+/**
+ * What stands on the frame around the view (`R+0x86A8`, drawn with every redraw of it): the frame's two edges, the compass
+ * with its needle for a party that knows directions, three figures that move while something is up (levitation, a weak
+ * wall ahead, monsters near) and four gems for the protections in force. `skill` = `OV4+0x102B6`. The program counts
+ * each figure's twelve steps in memory; `beat` moves them here, so that looking changes nothing.
+ */
+export const BORDER = { global: 0xc92, gargoyle: 0xc96, grabber: 0xc9a, bat: 0xc9e, gems: 0xca2 } as const;
+export const BORDER_STEPS = 12;
+const DIRECTIONS = 6, SPOT_WALLS = 0x10, DANGER_SENSE = 0x11;
+export function borderList(m: Mem, mark: (slot: number) => number, skill: (k: number) => boolean, beat = 0): Draw[] {
+  const out: Draw[] = [], put = (sheet: number, x: number, y: number, frame: number) => out.push({ sheet: mark(sheet), x, y, flags: 0, frame });
+  const on = (d: number) => m.r8(g(d)) !== 0, step = (counter: number) => (m.r8(g(counter)) + beat) % BORDER_STEPS;
+  put(BORDER.global, 8, 8, 1);
+  put(BORDER.global, 8, 0x77, 0x18);
+  put(BORDER.global, 0x64, 0x7c, 0xb);
+  put(BORDER.global, 0x6e, 0x83, skill(DIRECTIONS) ? m.r8(g(-0x1668)) + 0xf : 0xe);
+  put(BORDER.gargoyle, 8, 0x47, on(-0x1660) ? step(-0x330c) : 0);
+  put(BORDER.grabber, 0xc5, 0x5d, on(0xd3e) && skill(SPOT_WALLS) ? step(-0x330d) : 0);
+  put(BORDER.bat, 0x69, 8, on(-0x330b) && skill(DANGER_SENSE) ? step(-0x330e) : 0);
+  ([[-0x1322, 3, 4], [-0x1320, 0xde, 4], [-0x131e, 2, 0x88], [-0x131c, 0xdf, 0x88]] as const).forEach(([d, x, y], i) => put(BORDER.gems, x, y, 2 * i + Number(m.r16(g(d)) === 0)));
+  return out;
+}
+
 /** a click area: left, top, width, height; the far edges are outside it */
 export type Rect = [number, number, number, number];
 export const rectAt = (rects: readonly Rect[], x: number, y: number): number => rects.findIndex(([l, t, w, h]) => x >= l && x < l + w && y >= t && y < t + h);

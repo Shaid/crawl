@@ -3,7 +3,7 @@
  * picture of colour indices, with the shell's saved games in place of the program's files. Picture, texts, buttons,
  * click areas, numbers and palette are read from the user's files.
  *
- * The windows are the program's (`../printer.ts`, `../window.ts`). Ours, not compared: the list a game is chosen from, how
+ * The windows are the program's (`../printer.ts`, `../window.ts`), and so is the picker of saved games. Ours, not compared: how
  * a typed name is echoed, the fade's pace, and that leaving the program only starts the title again.
  */
 import { paintBoxes, format, type Box, type BoxArt, type ListItem } from './boxes.ts';
@@ -13,6 +13,7 @@ import { titleScreen, type TitleEnd, type TitleRequest } from '../title.ts';
 import { dataHunkOf, dataStrings } from './data-hunk.ts';
 import { textWidth, type Font } from './font.ts';
 import type { Rect } from '../frame.ts';
+import { SavePicker, type OfferedGame } from './save-picker.ts';
 
 /** the program's key code that leaves it; here Ctrl+Q */
 const CANCEL = 0xffff;
@@ -26,7 +27,7 @@ export interface TitleHost {
   tables: Uint8Array;
   large: Font; small: Font;
   /** the games that can be asked for */
-  saves(): string[];
+  saves(): OfferedGame[];
   /** a new game was named */
   create(name: string): void;
   load(name: string): void;
@@ -59,6 +60,8 @@ export class TitleScreen {
   private readonly data: ReturnType<typeof titleData>;
   private film!: Generator<TitleRequest, TitleEnd, number>;
   private waiting: 'key' | 'name' | 'pick' | null = null;
+  private picker: SavePicker | null = null;
+  private taken: string | null = null;
   private windows: Box[] = [];
   private picture = false;
   private menu = false;
@@ -116,9 +119,7 @@ export class TitleScreen {
       return true;
     }
     if (this.waiting === 'pick') {
-      const n = Number(key) - 1;
-      if (code === 'Escape') this.step(CANCEL);
-      else if (n >= 0 && n < this.shownSaves().length) this.step(n);
+      this.choose(this.picker!.press(code));
       return true;
     }
     if (code === 'Enter' || code === 'NumpadEnter') this.key(13);
@@ -133,8 +134,7 @@ export class TitleScreen {
     this.dirty = true;
     const inside = ([l, t, w, h]: Rect) => x >= l && x < l + w && y >= t && y < t + h;
     if (this.waiting === 'pick') {
-      const n = this.pickRects().findIndex(inside);
-      if (n >= 0) this.step(n);
+      this.choose(this.picker!.click(x, y));
       return;
     }
     if (this.waiting === 'name') return;
@@ -143,10 +143,13 @@ export class TitleScreen {
     if (n >= 0) { this.pressed = n; this.key(n); }
   }
 
-  private shownSaves(): string[] { return this.host.saves().slice(0, 9); }
-  private pickRects(): Rect[] {
-    const w = this.windows[this.windows.length - 1] ?? { x: 0, y: 0, w: 320, h: 200 };
-    return this.shownSaves().map((_, i): Rect => [w.x + 8, w.y + 8 + i * 9, w.w - 16, 9]);
+  /** what the picker says: a game, none, or nothing yet */
+  private choose(name: string | null | undefined) {
+    if (name === undefined) return;
+    const n = this.picker!.marked;
+    this.taken = name;
+    this.picker = null;
+    this.step(name === null ? CANCEL : n);
   }
 
   /** carry out requests until one waits for the player */
@@ -185,9 +188,14 @@ export class TitleScreen {
         case 'close': this.windows.splice(Math.max(0, this.windows.length - Math.max(1, r[1]))); break;
         case 'saves': back = this.host.saves().length; break;
         case 'askName': this.typed = ''; this.maxName = r[1]; this.waiting = 'name'; return;
-        case 'pick': this.waiting = 'pick'; return;
+        case 'pick': this.waiting = 'pick'; this.picker = new SavePicker(this.host.exe, this.host.saves()); return;
         case 'create': this.host.create(this.name); break;
-        case 'loadGame': { const name = this.shownSaves()[r[1]]; if (name !== undefined) this.host.load(name); break; }
+        case 'loadGame': {
+          // with one game the program does not ask
+          const name = this.taken ?? this.host.saves()[r[1]]?.name;
+          if (name !== undefined) this.host.load(name);
+          break;
+        }
         default: break;                         // the program's own housekeeping
       }
     }
@@ -208,11 +216,7 @@ export class TitleScreen {
     if (!top || !art) return;
     const buttons: ListItem[] = this.data.buttons.map((b, i) => ({ sheet: 'start.icn', x: b.x, y: b.y, flags: 0, frame: b.frame + (i === this.pressed ? 1 : 0) }));
     const boxes = this.windows.map((w): Box => ({ ...w, lists: { [BUTTONS]: buttons } }));
-    if (this.waiting === 'pick') {
-      // the program's own list of games is not ported: names of ours in its frame
-      paintBoxes(screen, art, [...boxes.slice(0, -1), { ...top, texts: [this.shownSaves().map((name, i) => `${i + 1}  ${name.slice(0, 20)}`).join('\n')] }]);
-      return;
-    }
+    if (this.picker) boxes.push(this.picker.box());
     if (this.waiting === 'name') boxes[boxes.length - 1] = { ...top, texts: [...top.texts, `${this.typed}-`] };
     paintBoxes(screen, art, boxes);
   }

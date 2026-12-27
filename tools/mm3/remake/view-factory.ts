@@ -18,6 +18,8 @@ import { diceStart, diceStep, type Die } from '../roster-windows.ts';
 import { AUTOSAVE } from '../../remake/slots.ts';
 import { VgaLayer } from './vga-layer.ts';
 import { controlShown } from './control-boxes.ts';
+import { SavePicker, type OfferedGame } from './save-picker.ts';
+import { SPLAT_SHEETS, splatAt } from '../splats.ts';
 
 /** the commands the nine buttons stand for outside a fight, as their keys (`OV4+0x7C52`) */
 const OUTSIDE = [...'SCRBDVMIQ'].map(c => c.charCodeAt(0));
@@ -29,6 +31,8 @@ const NAMES = 'games';
 const REPORT_MS = 2000;
 /** how long one step of a missile's flight is shown (the program's redraw time is not known) */
 const FLIGHT_MS = 180;
+/** how long a picture on a portrait stands, and each of the four of a healing (the program redraws once for each; ours) */
+const HURT_MS = 400, HEAL_MS = 120;
 /** a window's pages that appear one by one: how many of its texts stand after `ms` */
 const standing = (texts: number, each: number, ms: number) => Math.min(texts, 1 + Math.floor(ms / each));
 
@@ -39,6 +43,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   const sheets = await r.json() as ScreenJson;
   const screen = new Uint8Array(320 * 200), image = c.createImageData(320, 200);
   let last = '', typed = '', asked: Mm3View['ask'] = null, prompted: 'ask' | 'any' | null = null, fighting = false, screenOpen: string | null = null;
+  let marked = -1, markedAt = 0;
   let flashed = '', flashAt = 0, flown = -1, flownAt = 0;
   // the pages of a window that appear one by one; a key or a click brings them all
   let revealed = '', revealAt = 0, revealing = false;
@@ -203,7 +208,13 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   let mourned = false, saveAs: string | null = null, innOpen = false;
   const names = (): string[] => { try { return JSON.parse(ctx.store?.get(NAMES) ?? '[]') as string[]; } catch { return []; } };
   /** the program saves the game it was told to; the shell's own two slots stand beside the named ones */
-  const savedGames = () => [...names(), ...[AUTOSAVE, 'slot'].filter(n => !names().includes(n))];
+  const savedGames = (): OfferedGame[] => [...names(), ...[AUTOSAVE, 'slot'].filter(n => !names().includes(n))]
+    .map(name => ({ name, level: Number(ctx.store?.get(`level:${name}`)) || null }));
+  /** save as the program does, and note the party's highest level for the picker */
+  const saveAsGame = (name: string, party: Mm3View['party']) => {
+    ctx.saveSlot?.(name);
+    ctx.store?.set(`level:${name}`, String(Math.max(0, ...party.map(p => p.level))));
+  };
   const gameName = () => `name:${ctx.gameId?.() ?? ''}`;
   const openTitle = async () => {
     if (titleStarting) return;
@@ -246,10 +257,8 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
 
   // the control panel's buttons that are the shell's: the save slots (the program's files) and leaving
   const gameTitle = () => ctx.store?.get(gameName()) || 'slot';
-  /** the games offered for loading while ours stands for the program's picker; null = not asked */
-  let picking: string[] | null = null;
-  const PICK = { x: 0x50, y: 0x1c, w: 0xb0, h: 0x78 };
-  const pickRects = (): Rect[] => (picking ?? []).map((_, i): Rect => [PICK.x + 8, PICK.y + 8 + i * 9, PICK.w - 16, 9]);
+  /** the program's picker of saved games, while it is up */
+  let picking: SavePicker | null = null;
   const panelLoad = (name: string) => {
     picking = null;
     last = '';
@@ -260,7 +269,12 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       ctx.command({ kind: 'fight', code: 9 });
     });
   };
-  const pickNone = () => { picking = null; last = ''; ctx.command({ kind: 'fight', code: 9 }); };
+  /** what the picker says: a game, none (the program goes back to its panel), or nothing yet */
+  const picked = (name: string | null | undefined) => {
+    last = '';
+    if (typeof name === 'string') panelLoad(name);
+    else if (name === null) { picking = null; ctx.command({ kind: 'fight', code: 9 }); }
+  };
   const panelEvent = (what: 'effects' | 'music' | 'save' | 'load' | 'quit') => {
     last = '';
     if (what === 'music') setSwitches(!musicOn(), effectsOn());
@@ -269,9 +283,9 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
     else if (!ctx.saveSlot || !ctx.loadSlot) ctx.setStatus('There are no save slots here.');
     else if (what === 'save') {
       const name = gameTitle() || 'slot';
-      ctx.saveSlot(name);
+      saveAsGame(name, shown?.party ?? []);
       ctx.setStatus(`Saved as ${name}.`);
-    } else picking = savedGames().slice(0, 9);
+    } else picking = new SavePicker(exe(), savedGames());
   };
 
   const endFilm = () => {
@@ -319,8 +333,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (title || titleDue) { title?.click(e.x, e.y); return; }
       if (!v) return;
       if (picking) {
-        const n = pickRects().findIndex(r => rectAt([r], e.x, e.y) === 0);
-        if (n >= 0) panelLoad(picking[n]!); else pickNone();
+        picked(picking.click(e.x, e.y));
         return;
       }
       if (revealing) { revealAt = -Infinity; return; }
@@ -371,10 +384,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       }
       if (e.ctrl || e.alt || e.meta) return false;
       if (picking) {
-        if (e.type !== 'down') return true;
-        const name = picking[Number(e.key) - 1];
-        if (name !== undefined) panelLoad(name);
-        else if (e.code === 'Escape') pickNone();
+        if (e.type === 'down') picked(picking.press(e.code));
         return true;
       }
       if (filming) {
@@ -415,7 +425,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         saveAs = null;
         ctx.store?.set(NAMES, JSON.stringify([name, ...names().filter(n => n !== name)].slice(0, 10)));
         ctx.store?.set(gameName(), name);
-        ctx.saveSlot?.(name);
+        saveAsGame(name, v.party);
         titleDue = false;
       }
       for (const e of (frame?.events ?? []) as Mm3Event[]) if (e.type === 'panel') panelEvent(e.what);
@@ -432,7 +442,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (titleDue) { playTitle(); return; }
       // the program saves the game it was named at every sign-in
       const signing = v.inn?.screen === 'roster';
-      if (signing && !innOpen) { const name = ctx.store?.get(gameName()); if (name) ctx.saveSlot?.(name); }
+      if (signing && !innOpen) { const name = ctx.store?.get(gameName()); if (name) saveAsGame(name, v.party); }
       innOpen = signing || (innOpen && v.inn !== null);
       if (sound) {
         // a sound asked for while the browser still holds audio back would be heard late: dropped
@@ -453,12 +463,19 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const early = Math.floor((performance.now() - flashAt) / 200);
       const showing = flying ?? (early < v.flash.length ? v.flash[early]! : null);
       const step = v.frames.length > 1 ? Math.floor(performance.now() / 200) % v.frames.length : 0;
+      // the figures on the frame move with the same beat
+      const turning = v.frame.border.length > 1 ? Math.floor(performance.now() / 200) % v.frame.border.length : 0;
       const last2 = v.log.filter(l => !l.startsWith(TOLD)).at(-1) ?? '', said = `${v.log.length}:${last2}:${v.minutes}:${v.fight?.actor}`;
       if (said !== spoken.said) spoken = { said, line: last2, until: performance.now() + REPORT_MS };
       const pages = v.shown.boxes?.find(b => b.reveal);
       const id = pages ? JSON.stringify(pages.texts) : '';
       if (id !== revealed) { revealed = id; revealAt = performance.now(); }
       const stands = pages ? standing(pages.texts.length, pages.reveal!, performance.now() - revealAt) : 0;
+      if (marked < 0) marked = v.splats.turn; else if (v.splats.turn !== marked) { marked = v.splats.turn; markedAt = performance.now(); }
+      // missiles land first
+      if (flying && markedAt && performance.now() - markedAt < HURT_MS) markedAt = performance.now();
+      const since = performance.now() - markedAt, beat = Math.floor(since / HEAL_MS);
+      const onFaces = markedAt === 0 || flying ? [] : v.splats.list.filter(s => (s.kind === 'heal' ? s.frame === beat : since < HURT_MS));
       revealing = pages !== undefined && stands < pages.texts.length;
       dos = artVga ? vga : null;
       // the roster screen and creation as the program's own pages
@@ -466,7 +483,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (inn?.dice && !dice) { dice = diceStart(); diceAt = performance.now(); }
       if (!inn?.raw) dice = null;
       if (dice && inn?.dice) while (performance.now() - diceAt >= DICE_MS) { diceStep(dice, inn.dice.wide, inn.dice.tall); diceAt += DICE_MS; if (performance.now() - diceAt > 2000) diceAt = performance.now(); }
-      const key = `${picking ? 'P' : ''}${v.control ? `${musicOn()}${effectsOn()}` : ''}${dice ? diceAt : 0}:${stands}:${dos ? 'D' : 'A'}${flying ? `m${at}` : showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
+      const key = `${turning}|${onFaces.length ? `b${beat}` : ''}${picking ? `P${picking.marked}` : ''}${v.control ? `${musicOn()}${effectsOn()}` : ''}${dice ? diceAt : 0}:${stands}:${dos ? 'D' : 'A'}${flying ? `m${at}` : showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
       if (key === last) return;
       last = key;
       const list = { ...v, draws: showing ?? v.frames[step] ?? v.draws };
@@ -487,10 +504,11 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       // a pressed button shows the second frame of its pair for a moment
       const down = performance.now() < pressed.until ? v.frame.buttons[pressed.button] : undefined;
       const panelList = v.frame.panel.map(d => (down && d.x === down[0] && d.y === down[1] && d.sheet !== v.frame.panel[0]?.sheet ? { ...d, frame: d.frame + 1 } : d));
+      const border = v.frame.border[turning] ?? [];
       const frameName = (d: { sheet: number }) => frameSheet(d.sheet, v.frame.roster, sheets.faces);
       if (full_) { /* no panel and no party on a full screen */ }
-      else if (dos) dos.paint(screen, [...panelList, ...v.frame.strip], frameName);
-      else paintList(screen, sheets, [...panelList, ...v.frame.strip], frameName);
+      else if (dos) dos.paint(screen, [...border, ...panelList, ...v.frame.strip], frameName);
+      else paintList(screen, sheets, [...border, ...panelList, ...v.frame.strip], frameName);
       // the control panel is composed here: its switches are the shell's
       const panelState = v.control && (ctx.state() as Mm3State);
       if (v.control && panelState && panelState.world.sound) {
@@ -508,6 +526,9 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         const [still, ...rest] = inn.dice.items;
         paintItems(screen, windows, [still!, ...rest.map((d, i) => ({ ...d, x: dice![i]!.x, y: dice![i]!.y, frame: dice![i]!.frame }))]);
       }
+      if (windows && !full_) paintItems(screen, windows, onFaces.map(s => ({ sheet: SPLAT_SHEETS[s.kind], x: splatAt(s.who)[0], y: splatAt(s.who)[1], flags: 0, frame: s.frame })));
+      // the little map of the Wizard Eye stands over the control panel's place
+      if (windows && v.eye && !inn) paintBoxes(screen, windows, [v.eye]);
       shown = v;
       hot = [];
       const text = (t: string, x: number, y: number, ink = white, f: Font = small) => drawText(screen, f, x, y, t, ink);
@@ -590,8 +611,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         if (v.shown.prompt === 'any') hot.push({ rect: [0, 0, 320, 200], code: 'KeyY' });
         else for (const [i, code] of (['KeyY', 'KeyN'] as const).entries()) { const at = v.shown.inn?.answers?.[i] ?? v.frame.buttons[i]; if (at) hot.push({ rect: at, code }); }
       }
-      // the program's picker of saved games is not ported: our names in its frame
-      if (picking && windows) paintBoxes(screen, windows, [{ ...PICK, pen: 1, style: 4, frame: true, texts: [picking.map((name, i) => `${i + 1}  ${name.slice(0, 20)}`).join('\n')] }]);
+      if (picking && windows) paintBoxes(screen, windows, [picking.box()]);
       if (dos) dos.merge(screen, sheets.palette, image.data);
       else for (let i = 0; i < screen.length; i++) image.data.set([...(sheets.palette[screen[i]!] ?? [0, 0, 0]), 255], i * 4);
       c.putImageData(image, 0, 0);

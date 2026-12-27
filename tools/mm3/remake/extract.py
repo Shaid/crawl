@@ -167,7 +167,15 @@ def main():
     monster_names = {str(t): string_at(-0x4bea + 4 * t) for t in range(90) if 0x7ffe - 0x4bea + 4 * t in ptr_hunk}
     assert named.get('spldesc.bin') and named.get('jester.bin')
     weekdays = [string_at(-0x4422 + 4 * k) for k in range(10)]
-    json.dump({'version': 1, 'weekdays': weekdays, 'tavern': b64(named.get('tavern.bin', b'')), 'spldesc': b64(named['spldesc.bin']), 'jester': b64(named['jester.bin']), 'awards': b64(named.get('award.bin') or keyed[amiga_hash('award.bin')]), 'mazes': mazes, 'party': b64(party), 'roster': b64(roster),
+    # the map button's tiles by wall series (outdoors one sheet), and the two texts of the view button
+    map_sheets = {str(s): string_at(-0x43d2 + 4 * s).lower() for s in sorted(set(series_of[:0x28] + series_of[0x68:0x6a])) if s < 5}
+    for n in sorted(set(map_sheets.values())) + ['out.til']: add(n)
+    # the pictures of a member healed
+    add('spfx9.icn')
+    # the figures and gems on the frame around the view
+    for n in ('gargoyle.brd', 'grabber.brd', 'bat.brd', 'fecp.brd'): add(n)
+    text_file = lambda n: b64(named.get(n) or keyed[amiga_hash(n)])
+    json.dump({'version': 1, 'mapSheets': map_sheets, 'corak': text_file('corak.bin'), 'quests': text_file('quest.bin'), 'weekdays': weekdays, 'tavern': b64(named.get('tavern.bin', b'')), 'spldesc': b64(named['spldesc.bin']), 'jester': b64(named['jester.bin']), 'awards': b64(named.get('award.bin') or keyed[amiga_hash('award.bin')]), 'mazes': mazes, 'party': b64(party), 'roster': b64(roster),
                'bins': {k: b64(m) for k, m in bins.items()}, 'pictures': pictures, 'monsterPictures': monster_pictures, 'monsterNames': monster_names, 'spellNames': spell_names, 'itemNames': item_names,
                'events': {str(i): b64(m) for i in range(1, 121) for m in [member('maze%02d.evt' % i)] if m},
                'texts': {str(i): b64(m) for i in range(1, 121) for m in [texts.get('text%02d.maz' % i)] if m},
@@ -212,7 +220,7 @@ def main():
     # the ending film's files, by the names the program holds: screens, pictures, speech samples and pages
     ov = overlay(os.path.join(DATA, 'Might&MagicIII'), 2)
     cstr = lambda blob, at: blob[at:blob.index(b'\0', at)].decode('latin-1')
-    wanted = [cstr(ov, at) for at in FILM_NAMES] + ['scroll.dat']      # the title's windows have the program's frame
+    wanted = [cstr(ov, at) for at in FILM_NAMES] + ['scroll.dat', 'scroll.icn']      # the title's windows have the program's frame, its picker the arrows
     for disp, at, first, count in ((-0x35c2, 1, 0x50e, 7), (-0x35be, 4, 0xacc, 5)):
         name, base = string_at(disp), struct.unpack_from('>i', ov, first + 2)[0]
         wanted += [name[:at] + chr(base + i) + name[at + 1:] for i in range(count)]

@@ -8,6 +8,7 @@ import { detectList } from './rules7.ts';
 import { type Mem, g } from './rules-mem.ts';
 import { type Call, CHAR0, CHAR_SIZE, charLevel, damageChar, maxHp, partyHit, getStat, randRange, simpleCheck, worstCondition } from './rules.ts';
 import { castPay, castRefund, initiative } from './rules2.ts';
+import { splat } from './splats.ts';
 
 const s16 = (v: number) => ((v & 0xffff) << 16) >> 16;
 const s8 = (v: number) => ((v & 0xff) << 24) >> 24;
@@ -17,7 +18,7 @@ const chr = (i: number) => g(CHAR0) + i * CHAR_SIZE;
 /** scripted inputs of the harness: key presses (R+0x6F46), number-entry results (R+0xB6AA), walkability answers (OV4+0x3DA) */
 /** `next` asks for a key when the list `keys` is not used */
 export interface CastIo { keys: number[]; nums: number[]; walk: number[]; next?: () => number; number?: () => number; walkAt?: (x: number, y: number, mask: number) => number; /** the window of spell 24 or 37 is up until a key */ show?: (spell: number) => void; /** Super Shelter's rest, run while the program's mode says so */ rest?: () => void; /** the notice that the spell failed (`OV8+0x0000`), which waits for a key */ failed?: () => void; /** the item screen a spell opens (`OV7+0x0F1C`); without it the call is logged */ items?: (ch: number, mode: number) => void }
-export interface CastOpts { noHeal?: boolean; noRefund?: boolean; areaPlusOne?: boolean; noCombatRefusal?: boolean; engine?: (anim: number) => void; redraw?: () => void; refused?: () => void; caster?: number }
+export interface CastOpts { noHeal?: boolean; noRefund?: boolean; areaPlusOne?: boolean; noCombatRefusal?: boolean; /** tests: the maximum instead of the rule's */ maxHp?: number; engine?: (anim: number) => void; redraw?: () => void; refused?: () => void; caster?: number }
 
 // ---- A4 globals used by the handlers ----
 export const S = {
@@ -115,18 +116,18 @@ function pickElement(c: Ctx, spell: number): number {
   return d4;
 }
 /** OV8+0x8C(char, amount): heal HP by `amount` (word), clamped to the maximum; nothing for dead / stone / eradicated; wakes (+0x11F = 0) when HP > 0. Logs the four redraws. */
-function heal(c: Ctx, ch: number, amount: number): void {
+export function heal(c: Pick<Ctx, 'm' | 'calls' | 'o'>, ch: number, amount: number): void {
   const m = c.m;
   const cond = worstCondition(m, ch);
   if (cond >= 0xd && cond <= 0xf) return;
-  const mx = s16(maxHp(m, ch));
+  const mx = s16(c.o.maxHp ?? maxHp(m, ch));
   if (s16(m.r16(ch + 0x126)) <= mx) {
     m.w16(ch + 0x126, m.r16(ch + 0x126) + amount);
     if (s16(m.r16(ch + 0x126)) > mx) m.w16(ch + 0x126, mx);
     let i = 0;
     while (i < m.r8(g(S.count)) && chr(i) !== ch) i++;
     const sv = m.r8(g(S.saved32e0)); m.w8(g(S.saved32e0), 0);
-    for (let f = 0; f < 4; f++) { c.calls.push(['redraw', []]); c.o.redraw?.(); }
+    for (let f = 0; f < 4; f++) { splat('heal', i, f); c.calls.push(['redraw', []]); c.o.redraw?.(); }
     m.w8(g(S.saved32e0), sv);
   }
   if (s16(m.r16(ch + 0x126)) > 0) m.w8(ch + 0x11f, 0);

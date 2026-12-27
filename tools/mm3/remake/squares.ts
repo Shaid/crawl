@@ -15,6 +15,7 @@ import { notice } from '../item-windows.ts';
 import { turnedBack } from '../notice-windows.ts';
 import { itemWords } from './item-boxes.ts';
 import { removeItem } from '../items.ts';
+import { pickMember } from '../panel-buttons.ts';
 import { eventActions } from '../rules5.ts';
 import { endingItems } from '../rules7.ts';
 import { runTown } from './town.ts';
@@ -29,6 +30,8 @@ export interface SquareIo {
   /** an answer the player gave, or a request for one (throws) */
   ask(kind: AskKind, label: string): number | string;
   say(text: string, told?: boolean): void;
+  /** the party's square goes on the map (`R+0xC934`) */
+  mark?(): void;
   /** the text window over the view: opened, added to */
   window(text: string, more: boolean): void;
   /** the program's own windows, when the host draws them: texts as the program composes them */
@@ -111,7 +114,7 @@ export function takeFinds(m: ImageMem, io: Pick<SquareIo, 'say' | 'itemName' | '
 }
 
 export function runSquare(m: ImageMem, io: SquareIo): boolean {
-  if (m.r16(g(0x334a)) === 0) return false;
+  if (m.r16(g(0x334a)) === 0) { io.mark?.(); return false; }
   const chr = (i: number) => g(CHAR0) + i * CHAR_SIZE;
   const who = (ptr: number) => (ptr - g(CHAR0)) / CHAR_SIZE;
   let local = '';
@@ -136,16 +139,23 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
   };
   /** the two buttons `OV4+0x13C2E` and a speaker put in the control panel's place (the list at `A4-0x2A56`) */
   const buttons = () => ({ [BUTTONS]: readList(m, -0x2a56, ['global.icn', 'confirm2.icn']) });
-  const askPick = (label: string) => {
-    if (boxes) {
-      const word = boxes.string(FORMAT.events, FORMAT.pickWords[m.r8(g(-0x104a)) === 1 ? 0 : 1]!);
-      open([0xe7, 0x4a, 0x56, 0x48, 1, 0, 4, 0x18], form(FORMAT.pick, word, m.r8(g(-0x1672))));
-      boxes.prompt();
-    }
-    const v = Number(io.ask('pick', label));
-    boxes?.close(1);
-    return v;
-  };
+  /** a trap's harm, with the sounds it asks for */
+  const trap = (damage: number, kind: number, who: number) => { for (const [what, [n]] of trapDamage(m, damage, kind, who)) if (what === 'cue') io.sound(n as number); };
+  /** the program's member picker (`OV4+0xC222`, `../panel-buttons.ts`): one who cannot act is refused, and it asks again */
+  const askPick = (label: string) => pickMember(m, {
+    words: boxes?.exe ? itemWords(boxes.exe) : { string: () => '', name: () => '', list: () => 0 },
+    emit: op => {
+      if (op[0] === 'w') open(op[1], op[2]);
+      else if (op[0] === 'p') boxes?.print(op[1]);
+      else boxes?.close(op[1]);
+    },
+    key: want => {
+      boxes?.prompt(want === 'any');
+      if (want === 'any') { io.say('That one cannot do it now.', !!boxes); io.ask('key', 'Press a key.'); return 13; }
+      const who = Number(io.ask('pick', label));
+      return who < 0 ? 27 : 201 + who;
+    },
+  });
   // the words of the lock's report and of an offered spell (`../learn-windows.ts`)
   const words: ReportWords | null = boxes ? { string: at => boxes.string(FORMAT.events, at), name: disp => boxes.name(disp) } : null;
   /** a window of the program's that any key closes; the wait is there without the window too, so play is the same */
@@ -182,9 +192,9 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
         case 'flagSet': { const f = flag(a[0]!, a[1]!); m.w8(f.at, a[2] ? m.r8(f.at) | f.bit : m.r8(f.at) & ~f.bit); return 0; }
         case 'pay': return pay(m, a[0]!, a[1]!, a[2]!).ok;
         case 'rand': return randRange(m, a[0]!, a[1]!);
-        case 'trap': trapDamage(m, a[0]!, a[1]!, a[2]!); return 0;
+        case 'trap': trap(a[0]!, a[1]!, a[2]!); return 0;
         case 'fb83a': generateItem(m, a[0]!, chr(who(a[1]!)), a[2]!); return 0;
-        case 'fc934': return 0;
+        case 'fc934': io.mark?.(); return 0;
         case 'efba': compactPack(m, a[0]!); return 0;
         case 'f08a': removeItem(m, a[0]!, a[1]!); return 0;
         case 'ffe5c': io.advance(a[0]!); return 0;
@@ -230,7 +240,7 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
       },
     }, acts, extra);
     for (const [name, args] of r.calls) {
-      if (name === 'trap') { io.say('A trap springs!'); trapDamage(m, args[0] as number, args[1] as number, args[2] as number); }
+      if (name === 'trap') { io.say('A trap springs!'); trap(args[0] as number, args[1] as number, args[2] as number); }
       else if (name === 'cue') io.sound(args[0] as number);
     }
     return r.ret;
@@ -280,7 +290,8 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
         case 'cond': return testField(m, field, a[0]!, a[1]!, a[2]!, a[3]!, host.at ?? 0);
         case 'take': return takeGive(m, field, a[0]!, a[1]!, a[2]!, a[3]!, a[4]!);
         case 'set': setField(m, field, a[0]!, a[1]!, a[2]!); return 0;
-        case 'trap': trapDamage(m, a[0]!, a[1]!, a[2]!); return 0;
+        case 'trap': trap(a[0]!, a[1]!, a[2]!); return 0;
+        case 'fc934': io.mark?.(); return 0;
         case 'lock': return lock(a);
         case 'answer': {
           // compared in memory only, as the program does: a yes gives 1, or the number of the destination word

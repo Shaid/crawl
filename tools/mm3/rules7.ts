@@ -51,8 +51,6 @@ export type Pay = { who: number; /** the member's place in the roster */ id: num
  */
 export function payHirelings(m: Mem, o: { freeDead?: boolean } = {}): Pay[] {
   const out: Pay[] = [];
-  const copy = (to: number, from: ArrayLike<number>) => { for (let k = 0; k < CHAR_SIZE; k++) m.w8(to + k, from[k]!); };
-  const record = (i: number) => Array.from({ length: CHAR_SIZE }, (_, k) => m.r8(chr(i) + k));
   for (let i = 0; i < m.r8(g(COUNT)); i++) {
     const id = m.r8(g(PARTY) + i);
     if (id < 20 || m.r8(g(-0x104a)) === 9) continue;
@@ -67,16 +65,21 @@ export function payHirelings(m: Mem, o: { freeDead?: boolean } = {}): Pay[] {
       continue;
     }
     out.push({ who: i, id, level, price, how: 'left' });
-    const kept = record(i);
-    m.w8(g(PARTY) + i, 0xff);
-    closeUp(m);
-    const n = (m.r8(g(COUNT)) - 1) & 0xff;
-    m.w8(g(COUNT), n);
-    copy(chr(n), kept);
-    m.w8(g(PARTY) + n, id);
+    leaveParty(m, i);
     i--;
   }
   return out;
+}
+
+/** a member goes: the list closes up, and the record and roster number stay behind its new end, where the next save finds them */
+export function leaveParty(m: Mem, i: number): void {
+  const id = m.r8(g(PARTY) + i), kept = Array.from({ length: CHAR_SIZE }, (_, k) => m.r8(chr(i) + k));
+  m.w8(g(PARTY) + i, 0xff);
+  closeUp(m);
+  const n = (m.r8(g(COUNT)) - 1) & 0xff;
+  m.w8(g(COUNT), n);
+  for (let k = 0; k < CHAR_SIZE; k++) m.w8(chr(n) + k, kept[k]!);
+  m.w8(g(PARTY) + n, id);
 }
 
 /** `R+0xBE54` */

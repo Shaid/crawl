@@ -32,7 +32,7 @@ describe.skipIf(!present)('mm3 remake: the title and a lost party', () => {
 
   const open = (saves: string[]) => {
     const got = { created: [] as string[], loaded: [] as string[] };
-    const t = new TitleScreen({ ...setup(), saves: () => saves, create: n => got.created.push(n), load: n => got.loaded.push(n), song: () => {} });
+    const t = new TitleScreen({ ...setup(), saves: () => saves.map(name => ({ name, level: 3 })), create: n => got.created.push(n), load: n => got.loaded.push(n), song: () => {} });
     const screen = new Uint8Array(64000);
     const look = (name: string) => { t.advance(200); t.paint(screen); shot(name, screen, t.colours); return screen.slice(); };
     return { t, got, look };
@@ -85,8 +85,24 @@ describe.skipIf(!present)('mm3 remake: the title and a lost party', () => {
     two.t.click(b[0] + 1, b[1] + 1);
     expect(two.t.stage).toBe('pick');
     two.look('title-pick');
+    // a row is marked first, then taken
     two.t.press('Digit2', '2');
+    two.look('title-picked');
+    expect(two.t.stage).toBe('pick');
+    two.t.press('Enter', undefined);
     expect([two.got.loaded, two.t.end]).toEqual([['second'], 'load']);
+    // by mouse: the first row, then the program's button; Escape goes back to the menu
+    const mouse = open(['first', 'second']);
+    past(mouse.t);
+    mouse.t.press('KeyL', 'l');
+    mouse.t.click(60, 30);
+    mouse.t.click(140, 128);
+    expect([mouse.got.loaded, mouse.t.end]).toEqual([['first'], 'load']);
+    const back = open(['first', 'second']);
+    past(back.t);
+    back.t.press('KeyL', 'l');
+    back.t.press('Escape', undefined);
+    expect([back.got.loaded, back.t.stage]).toEqual([[], 'menu']);
   });
 
   it('the lost party\'s scene plays to its end and takes no keys', () => {

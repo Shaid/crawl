@@ -26,7 +26,7 @@ export interface Box {
 /** places in the overlays of the format strings the program composes these windows from */
 export const FORMAT = {
   events: 4, again: 0xb594, sign: 0xb598, sign2: 0xb5ad, sign3: 0xb5be, arrive: 0xb5cf,
-  answer: 0x13c26, pick: 0xc348, pickWords: [0xc36a, 0xc37d], buttons: 0x13d3d,
+  answer: 0x13c26, buttons: 0x13d3d,
   speaker: 5, talk: 0x25ea, talkButtons: 0x2611,
 } as const;
 

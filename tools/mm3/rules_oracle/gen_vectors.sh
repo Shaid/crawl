@@ -126,3 +126,6 @@ PY
 .venv/bin/python rules40.py generated/control-panel.json.gz --n 3000
 .venv/bin/python rules41.py vectors/notice-windows.json.gz --n 150
 .venv/bin/python rules41.py generated/notice-windows.json.gz --n 2000
+# the panel's Bash, Dismiss, View and Map, the little map, the member picker and the picker of saved games
+.venv/bin/python rules42.py vectors/panel-buttons.json.gz --n 40
+.venv/bin/python rules42.py generated/panel-buttons.json.gz --n 400

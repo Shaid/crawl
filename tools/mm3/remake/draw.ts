@@ -3,7 +3,7 @@ import { paintCell, prepare, type Cell } from '../paint.ts';
 import type { Draw } from '../view.ts';
 import { missileOf, SHEET } from '../view.ts';
 import { sheetMark, type Mm3View } from './engine.ts';
-import { FRAME, faceFile } from '../frame.ts';
+import { BORDER, FRAME, faceFile } from '../frame.ts';
 import type { FontJson } from './font.ts';
 
 /** `sheets.json`: the palette, the picture files' own bytes and the program's size-reduction tables */
@@ -52,7 +52,7 @@ export function paintView(screen: Uint8Array, sheets: SheetsJson, v: Pick<Mm3Vie
 export function frameSheet(mark: number, roster: readonly number[], faces: readonly string[]): string | null {
   for (let i = 0; i < 8; i++) if (mark === sheetMark(FRAME.portrait + 4 * i)) return faceFile(roster[i] ?? 0, faces);
   const names: [number, string][] = [[FRAME.dead, 'dse.fac'], [FRAME.protect, 'protect.icn'], [FRAME.restore, 'restore.icn'], [FRAME.bars, 'hpbars.icn'],
-    [FRAME.global, 'global.icn'], [FRAME.buttons, 'main.icn'], [FRAME.fight, 'combat.icn']];
+    [FRAME.global, 'global.icn'], [BORDER.gargoyle, 'gargoyle.brd'], [BORDER.grabber, 'grabber.brd'], [BORDER.bat, 'bat.brd'], [BORDER.gems, 'fecp.brd'], [FRAME.buttons, 'main.icn'], [FRAME.fight, 'combat.icn']];
   return names.find(([slot]) => mark === sheetMark(slot))?.[1] ?? null;
 }
 

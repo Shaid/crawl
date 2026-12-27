@@ -63,7 +63,15 @@ export function panelKey({ ask, screen, fight }: KeyState, code: string): Mm3Cmd
   if (!fight && !ask) {
     const n = /^(?:F|Digit)([1-8])$/.exec(code)?.[1];
     if (code === 'KeyI') return cmd(73);
+    // the panel's other buttons; the program's D for dismissing is a side step here, so that is X (ours)
+    const button = ({ KeyB: 66, KeyX: 68, KeyV: 86, KeyM: 77 } as Record<string, number>)[code];
+    if (button) return cmd(button);
     if (code === 'KeyC' || code === 'KeyR' || n) return cmd(n ? 200 + Number(n) : code === 'KeyR' ? 82 : 67);
+  }
+  // the choice of a member: the program's own F keys (the digits are in the shell's key map)
+  if (ask === 'pick') {
+    const n = /^F([1-8])$/.exec(code)?.[1];
+    return n ? { kind: 'pick', who: Number(n) - 1 } : undefined;
   }
   // the hand-out, the warnings and the reports take any key
   if (ask === 'key') return cmd(13);
