@@ -414,7 +414,7 @@ no walls, every monster too big, facing reversed) differ.
 | 6, 79 `O` | `R+0x1235C` | choose the quick action (hyp) |
 | 7, 73 `I` | `OV4+0xBE26` | information (date and time) |
 | 8, 81 `Q` | `R+0xA698` | quick reference |
-| 9 | `OV4+0xB90C` | character page (hyp) |
+| 9 | `OV4+0xB90C` | control panel (45.13; an earlier reading, "character page", was wrong) |
 | 10-18, 49-51 `1`-`3` | | choose the target monster (`A4-0x3F2B`, `A4+0x715C`) |
 | 201-208 | `OV7+0x0A96` | open member n (F1-F8, hyp) |
 | 240, 241 | | turn left / right |
@@ -961,9 +961,9 @@ saves, loads and gets on. Two things it met were taken back to the program:
 | Item screen | `OV7+0x0F1C` | 0,0,140,6C and 0,65,140,2D | keys, buttons, rows | in (45.6) |
 | Member page, stat boxes, exchange of places | `OV7+0x0A96`, `+0x2F42`, `+0x2660` | 0,0,140,92; 8F wide boxes; 32,70,D8,24 | keys, places | in (45.7) |
 | Information page | `OV4+0xBE26` | 58,1C,A0, height by the effects | any key | in (45.8) |
-| Character page box | `OV4+0xB90C` | 50,1C,B0,78 | key | ours |
+| Control panel (load, save, music, effects, delay, quit, the wizard's help) | `OV4+0xB90C` | 50,1C,B0,78 | keys, buttons | not ported (45.13) |
 | Casting screen and the spells' own windows | `OV8` (about 10 calls) | E2,0,5D,92 and others | keys | in (45.11) |
-| Roster, creation, inn sign-in | `OV3`, `OV6`, `OV4+0x14B04` | several | keys | ours (pages drawn by earlier ports, frames not these) |
+| Roster, creation | `OV3+0x776`, `OV6+0xA1C` | several | keys, places | in (45.14) |
 | Short notices (not enough, warnings, whom, hirelings' pay) | root `0xBEF6`, `OV4+0x808E`, `+0xB6F8`, `+0xC704`, `OV7` | 32,4C,D8,30 and near | key | item screen, not-enough, shut door and full packs in (45.5); the rest ours |
 | Confirm dialog | `R+0x8A40` | 4B,24,AA,7E or 63,3B,8A,52 | Y, N, Esc | the item screen's in (45.5); the other askers ours |
 | Load-game picker, Corak's notes, memory and error screens, debug screens | root, `OV4+0xC068`, `+0xC9FA` | | | not ported |
@@ -1066,4 +1066,33 @@ held. Click areas, the door picture and the button pictures are code grade.
 - Quick fight options `R+0x1235C`: window E2,0,5D,92, the member, the chosen action, Next and Exit. Words at every key wait and the stored action **harness**; click areas **code**.
 - Vectors: `rules_oracle/rules38.py`, `vectors/panel-windows.json.gz`: 300 panels, 150 quick screens (604 key waits), 0 different; the changed-string control fails on every one. No full set.
 - Port: `tools/mm3/panel-windows.ts`, `remake/cast-boxes.ts` (`panelBox`). Blows still have no window: the program holds no text for them; our message line stays. Whether block and run draw anything of their own was not traced.
+
+### 45.13 The control panel `OV4+0xB90C` (round 34, code, not ported)
+
+> **Correction:** sections 27 and 45.2 called this a character page. It is the program's control panel: a window at
+> (0x50,0x1C,0xB0,0x78) with the buttons of `cpanel.icn` for loading, saving, music, effects, the delay (0 to 9), quit,
+> and the wizard's help. Loading and saving are refused in a fight by a notice each; quit and the wizard's help ask
+> first (`R+0x8A40`). The wizard's help takes the party to the first town (the same map call as the Town Portal spell,
+> `OV4+0x97E6`) and takes one level from each member above level 1. The remake has no control panel: the panel button
+> that would open it does nothing (TODO `mm3-remake-control-panel`).
+
+### 45.14 The roster screen and creation (round 34)
+
+- What both screens draw at every wait is composed by `tools/mm3/roster-windows.ts`: window opens (all eight words),
+  prints, sprite draws, the full-screen picture of creation, the askers and notices, and the faces and button lists.
+- Compared (`rules39.py`: the whole screens run with made-up strings and names, drawing recorded at each key wait):
+  committed 30 roster runs (596 waits) and 29 creation runs (719 waits, 1 run without verdict); generated 200 roster
+  runs (4,177 waits) and 181 creation runs (4,948 waits, 19 without verdict); 0 different. Without verdict = the
+  program's class cursor ran past the ten classes. Null controls (a changed string, another face) fail. **harness**.
+- Not compared: the pictures' pixels against the running game; the click places (read from the data tables, **code**);
+  the dice (`R+0xAA80`, **code**, at a rate of ours); the dimming on the way out of the inn (not ported).
+- In play (`remake/inn.ts`, `remake/inn-screen.ts`): the program's pages with clicks and keys; a member's page, its
+  boxes, the item screen and the quick reference open from the roster as in the program (`OV7+0x0A96`); using a thing
+  there does nothing (ours). Creation's typed name takes ten letters.
+- **Browser pass (round 34):** one headless Chromium, mouse and keys, both picture sets: the roster, creation, member
+  page and its boxes (with a click on another portrait while it is up), quick reference, information, the smithy and
+  its item screen, temple, training, casting in and out of a fight, the fight panel and quick fight options. 154 steps,
+  each also played in node: the save made in the browser restored to the same command state every time, no console
+  error. It found nothing of ours to fix in these screens (the differences met first were the script's own: clicks
+  below the visible page). Not covered by it: the guild, finds and locks (looked at earlier through the view host).
 

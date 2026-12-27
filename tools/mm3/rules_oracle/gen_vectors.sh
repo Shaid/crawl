@@ -119,3 +119,6 @@ PY
 # the windows of a lock and of an offered spell
 .venv/bin/python rules36.py vectors/learn-windows.json.gz --n 200
 .venv/bin/python rules36.py generated/learn-windows.json.gz --n 1000
+# the roster screen and creation as their windows and draws
+.venv/bin/python rules39.py vectors/roster-windows.json.gz --n 30
+.venv/bin/python rules39.py generated/roster-windows.json.gz --n 200

@@ -18,6 +18,8 @@ export class VgaLayer {
   readonly rgba = new Uint8ClampedArray(320 * 200 * 4);
   private readonly painter: VgaPainter;
   private readonly back = new Uint8ClampedArray(320 * 200 * 4);
+  private readonly screens: ReadonlyMap<string, Uint8Array>;
+  private readonly palette: number[][];
 
   constructor(amiga: SheetsJson, dos: DosSheets, map: VgaArt['map']) {
     const files = filesOf(dos.files);
@@ -28,6 +30,8 @@ export class VgaLayer {
     const raw = files.get('back.raw');
     if (!raw || raw.length !== 320 * 200) throw new Error('no DOS backdrop in the assets');
     raw.forEach((v, i) => this.back.set([...dos.palette[v]!, 255], 4 * i));
+    this.screens = files;
+    this.palette = dos.palette;
   }
 
   /** `assetBase` is the Amiga folder's; the DOS one is its sibling */
@@ -41,10 +45,13 @@ export class VgaLayer {
     return new VgaLayer(amiga, await get<DosSheets>('sheets.json'), await get<VgaArt['map']>('map.json'));
   }
 
-  /** a new picture: the backdrop, and an index screen with nothing on it */
-  start(screen: Uint8Array) {
-    this.rgba.set(this.back);
+  /** a new picture: the backdrop (or another full screen of the program's), and an index screen with nothing on it */
+  start(screen: Uint8Array, full?: string) {
+    const raw = full ? this.screens.get(full) : undefined;
+    if (raw && raw.length === 320 * 200) raw.forEach((v, i) => this.rgba.set([...this.palette[v]!, 255], 4 * i));
+    else this.rgba.set(this.back);
     screen.fill(CLEAR);
+    return !!raw;
   }
 
   /** paint a list; what the index screen held where it lands is taken away */

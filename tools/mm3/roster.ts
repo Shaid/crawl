@@ -42,6 +42,8 @@ export interface RosterIo {
   store(): void;
   /** told at every place the program draws the list */
   drawn?(v: RosterView): void;
+  /** the window asking which one opens (`on`) or closes */
+  picking?(what: 'delete' | 'remove', on: boolean): void;
 }
 export interface RosterOpts { noStore?: boolean; anyTown?: boolean }
 
@@ -89,14 +91,16 @@ const own = (m: Mem) => Array.from({ length: m.r8(g(PARTY_COUNT)) }, (_, i) => m
 /** `OV3+0x19A2`: a member of the list (returns its place in the list) or of the party (its place); null when given up */
 function pick(m: Mem, io: RosterIo, what: 'delete' | 'remove', top: number, listed: number[]): number | null {
   const v: RosterView = { stage: what === 'delete' ? 'pickDelete' : 'pickRemove', top, listed };
+  io.picking?.(what, true);
+  const done = (at: number | null) => { io.picking?.(what, false); return at; };
   for (;;) {
     let k = io.key(v);
-    if (k === 6 || k === 27) return null;
+    if (k === 6 || k === 27) return done(null);
     if (k >= 7 && k <= 10) { if (what === 'remove') continue; k += 0x2a; }
     if (what === 'delete') {
       if (k >= 201 && k <= 204) k -= 0x98;
-      if (k >= 49 && k <= 52 && top + k - 49 < listed.length) return top + k - 49;
-    } else if (k >= 201 && k <= 208 && k - 201 < m.r8(g(PARTY_COUNT))) return k - 201;
+      if (k >= 49 && k <= 52 && top + k - 49 < listed.length) return done(top + k - 49);
+    } else if (k >= 201 && k <= 208 && k - 201 < m.r8(g(PARTY_COUNT))) return done(k - 201);
   }
 }
 
@@ -206,7 +210,18 @@ export interface CreateIo {
   unchosen?(): void;
   /** where the mouse is, for the click that picks a line (key 86) */
   mouse?(): { x: number; y: number };
+  /** what else the program draws, where it draws it (the cursor is `pick`) */
+  draw?(c: CreateState, what: CreateMark): void;
 }
+export type CreateMark =
+  /** the page of a new character, of another free place, or the figures alone */
+  | ['page', 'full' | 'other' | 'stats']
+  /** a class or alignment taken by Enter or a click, `old` (0xFF: none) giving way to `now` */
+  | ['chosen', 'class' | 'align', 'enter' | 'click', number, number]
+  /** an attribute's button */
+  | ['attr', number, boolean]
+  /** the question of the second attribute opens, and closes */
+  | ['ask', number] | ['asked'];
 export interface CreateOpts { keepRoll?: boolean; noExchange?: boolean }
 
 /** `OV6+0x16EE`: the line under the pointer, 0 for none: 1..7 attributes, 8..17 classes, 18..20 alignments */
@@ -238,11 +253,13 @@ export function createScreen(m: Mem, roster: number, io: CreateIo, o: CreateOpts
   const first = () => c.offered.findIndex(f => f !== 0);
   const shown = () => { read(); io.pick?.(c); };
   const slot = () => { c.place = c.free[c.at]!; c.race = c.place >> 2; c.sex = c.place & 1; };
+  const draw = (what: CreateMark) => { read(); io.draw?.(c, what); };
   /** `OV6+0x670` with the choice highlighted when there is one */
-  const offer = () => {
+  const offer = (kind: 'full' | 'stats') => {
     read();
     const d = first();
     c.cursor = d < 0 ? 0xff : d;
+    draw(['page', kind]);
     if (d >= 0) shown();
   };
   const unchoose = () => { c.cls = 0xff; c.align = 0xff; c.column = 0; };
@@ -259,6 +276,8 @@ export function createScreen(m: Mem, roster: number, io: CreateIo, o: CreateOpts
   };
   const exchange = (a: number) => {
     m.w8(g(SCREEN), 0x56);
+    draw(['attr', a, true]);
+    draw(['ask', a]);
     // `OV6+0x0`: a second attribute, by letter or click; Esc gives it up
     let b = -1;
     // while a second attribute is waited for, the list of lines to click ends after the seven attributes
@@ -271,11 +290,13 @@ export function createScreen(m: Mem, roster: number, io: CreateIo, o: CreateOpts
       if (t !== undefined && t !== a) { b = t; break; }
     }
     m.w16(g(-0x2f64), 0xe3);
+    draw(['asked']);
+    draw(b >= 0 ? ['attr', b, true] : ['attr', a, false]);
     if (b >= 0) {
       if (!o.noExchange) { const x = m.r8(STATS + a); m.w8(STATS + a, m.r8(STATS + b)); m.w8(STATS + b, x); }
       classRequirements(m, STATS, FLAGS);
       unchoose();
-      offer();
+      offer('stats');
     }
     m.w8(g(SCREEN), 4);
   };
@@ -288,7 +309,7 @@ export function createScreen(m: Mem, roster: number, io: CreateIo, o: CreateOpts
     if (!c.free.length) break;
     slot();
     roll();
-    offer();
+    offer('full');
     for (;;) {
       const k = io.key(c, 'command', 0);
       io.sound(0x14);
@@ -296,7 +317,7 @@ export function createScreen(m: Mem, roster: number, io: CreateIo, o: CreateOpts
       if (k === 0 || k === 32 || k === 82) {
         if (!o.keepRoll) roll();
         unchoose();
-        offer();
+        offer('stats');
       } else if (k === 1 || k === 67) {
         m.w8(g(SCREEN), 0xff);
         const built = buildCharacter(m, { name: c.cls !== 0xff && c.align !== 0xff ? io.name() : [] }, c.cls, c.race, c.align, c.sex, STATS, rec(roster, c.place));
@@ -308,8 +329,8 @@ export function createScreen(m: Mem, roster: number, io: CreateIo, o: CreateOpts
       else if (k === 4 || k === 243) { if (c.at + 1 < c.free.length) change = c.at + 1; }
       else if (k === 9) toggle();
       else if (k === 13) {
-        if (c.column === 0) { if (c.cursor !== 0xff) { c.cls = c.cursor; toggle(); } }
-        else { c.align = c.cursor; toggle(); }
+        if (c.column === 0) { if (c.cursor !== 0xff) { draw(['chosen', 'class', 'enter', c.cls, c.cursor]); c.cls = c.cursor; toggle(); } }
+        else { draw(['chosen', 'align', 'enter', c.align, c.cursor]); c.align = c.cursor; toggle(); }
       } else if (k === 240) {
         // with no class offered the program's cursor is 0xFF and it scans on past its list into its own frame: not reproduced
         if (c.column === 0) { for (let j = c.cursor === 0xff ? -1 : c.cursor - 1; j >= 0; j--) if (c.offered[j]) { c.cursor = j; shown(); break; } }
@@ -323,11 +344,12 @@ export function createScreen(m: Mem, roster: number, io: CreateIo, o: CreateOpts
         if (h >= 1 && h <= 7) exchange(h - 1);
         else if (h >= 8 && h <= 17) {
           // a class by click: taken when offered; the other column is highlighted either way
-          if (c.offered[h - 8]) c.cls = h - 8;
+          if (c.offered[h - 8]) { draw(['chosen', 'class', 'click', c.cls, h - 8]); c.cls = h - 8; }
           c.cursor = c.align !== 0xff ? c.align : 0;
           c.column = 1;
           shown();
         } else if (h >= 18) {
+          draw(['chosen', 'align', 'click', c.align, h - 18]);
           c.align = h - 18;
           c.column = 0;
           if (c.cls !== 0xff) { c.cursor = c.cls; shown(); }
@@ -343,6 +365,7 @@ export function createScreen(m: Mem, roster: number, io: CreateIo, o: CreateOpts
         const d = first();
         c.cursor = d < 0 ? 0xff : d;
         c.column = 0;
+        draw(['page', 'other']);
         if (d >= 0) shown();
       }
     }

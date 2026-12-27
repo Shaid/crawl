@@ -39,6 +39,8 @@ import { overlayString, readList, type Box } from './boxes.ts';
 import type { TownShown } from './town-windows.ts';
 import { itemScreenPicture, type ItemShown } from './item-boxes.ts';
 import { memberShown } from './member-boxes.ts';
+import { screenWords, type InnPaper } from './inn-screen.ts';
+import { memberPage } from '../member.ts';
 import { castShown, panelBox } from './cast-boxes.ts';
 import { findsView, type FindsIo } from './finds-boxes.ts';
 
@@ -65,6 +67,8 @@ export interface Shownwindows {
   prompt?: 'ask' | 'any' | undefined;
   /** the program's windows hold everything: none of our lines or key buttons beside them */
   full?: boolean | undefined;
+  /** the roster screen or creation as the program's own pages */
+  inn?: InnPaper | undefined;
   /** the view as it stood when the question was asked: the state itself goes back to before the command */
   scene?: Mm3View['draws'] | undefined;
 }
@@ -591,6 +595,40 @@ class NeedInput extends Error {
 /** what one command may ask the player and tell them */
 interface Turn { say(t: string): void; ask(kind: AskKind, label: string): number | string; sound(n: number): void; time(minutes: number): void }
 
+/**
+ * A member's page asked for on the roster screen (`OV3+0x776` calls `OV7+0x0A96`): the page and its boxes, the item
+ * screen and the quick reference, all inside the command that waits. Using a thing from here does nothing (ours).
+ */
+function innMember(st: Mm3State, turn: Turn, exe: Uint8Array, who: number): void {
+  const { m, world } = st, under = st.shown;
+  const show = (boxes: Box[], areas: TownShown['areas'] | undefined) => { st.shown = { boxes, areas, boxed: true, full: true }; };
+  const asked = (s: SubScreen): number => {
+    const page = memberShown(m, world.stat, s, exe);
+    if (page) show(page.boxes, page.areas);
+    return Number(turn.ask('shop', 'At the roster.'));
+  };
+  const picture = itemScreenPicture(exe);
+  let told: ItemMsg | null = null;
+  const items: ItemHost = {
+    key: w => {
+      const page = picture(m, 0, w, told);
+      if (page) show(page.boxes, page.areas);
+      return Number(turn.ask('shop', 'At the roster.'));
+    },
+    note: msg => { told = msg; },
+    use: () => { turn.say('That cannot be used here.'); },
+    sound: turn.sound,
+  };
+  memberPage(m, who, {
+    ...items,
+    page: (member, place, index) => asked({ screen: 'page', member, ...(place === undefined ? {} : { place }), ...(index === undefined ? {} : { index }) }),
+    exchange: (member, place) => asked({ screen: 'exchange', member, ...(place === undefined ? {} : { place }) }),
+    stat: (member, box, place) => { asked({ screen: 'stat', member, box, ...(place === undefined ? {} : { place }) }); },
+    reference: () => { asked({ screen: 'reference', page: true }); },
+  });
+  st.shown = under;
+}
+
 /** the program's windows as the squares open them; a new object each change, so a waiting command keeps its own */
 function boxHost(st: Mm3State, exe: Uint8Array): NonNullable<SquareIo['boxes']> {
   const put = (boxes: Box[]) => { st.shown = { ...st.shown, boxes, boxed: true }; };
@@ -692,7 +730,15 @@ function arrive(st: Mm3State, turn: Turn) {
       },
       inn: () => {
         saveAtSignIn(st);
-        runInn(m, st.roster, { words: world.inn, ask: turn.ask, panel: v => { st.inn = v && { ...v, shown: partyNow(m) }; }, sound: turn.sound });
+        const exe = world.sound?.exe;
+        const under = st.shown;
+        runInn(m, st.roster, {
+          words: world.inn, ask: turn.ask, panel: v => { st.inn = v && { ...v, shown: partyNow(m) }; }, sound: turn.sound,
+          ...(exe ? {
+            pages: { words: screenWords(exe, world.stat), exe, show: paper => { st.shown = paper ? { inn: paper, boxes: paper.boxes, areas: paper.areas, prompt: paper.prompt, boxed: true, full: true } : under; } },
+            member: (i: number) => { innMember(st, turn, exe, i); return true; },
+          } : {}),
+        });
       },
       tavern: world.tavern, spldesc: world.spldesc, jester: world.jester,
       spellName: id => world.spellNames[id] ?? `spell ${id}`,

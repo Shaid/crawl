@@ -333,3 +333,11 @@ services 0 to 8 are all answered.
 
 Done: the casting screen, its spell list, the spells' own windows, the fight panel and the quick fight options are the program's (game-rules 45.11, 45.12). Player bot, eight seeds of 6,000 keys, before and after: identical output. Not done: character page box `OV4+0xB90C`, remaining notices and askers, roster / creation / inn frames, a browser run. Re-run `npm run mm3:extract`, then `mm3:extract:vga`.
 
+## Round 34 (2026-12-27)
+
+Done: the roster screen and character creation are the program's (game-rules 45.14), a member's page opens from the
+roster, and a mouse and keys pass in a headless browser over the windows (45.14). Player bot, eight seeds of 6,000 keys
+and four with made characters, before and after: identical output. `OV4+0xB90C` is the control panel, not a character
+page (45.13); it is not ported. Not done: that panel, the notices and askers of squares, rest, wages and the fight, a
+mouse control for the picture switch. Re-run `npm run mm3:extract`, then `mm3:extract:vga`.
+

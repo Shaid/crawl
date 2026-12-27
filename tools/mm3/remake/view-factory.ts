@@ -9,10 +9,12 @@ import type { Mm3View } from './engine';
 import { MM3_KEYMAP, panelKey } from './keys';
 import { Mm3Sound } from '../sound/director';
 import type { Mm3Event, Mm3State } from './engine';
+import { NAME_LABEL } from './inn.ts';
 import { dataHunkOf } from './data-hunk.ts';
 import { FilmPlayer } from './film.ts';
 import { TitleScreen } from './title.ts';
-import { paintBoxes, paintScreenText, type BoxArt } from './boxes.ts';
+import { paintBoxes, paintList as paintItems, paintPage, paintScreenText, type BoxArt } from './boxes.ts';
+import { diceStart, diceStep, type Die } from '../roster-windows.ts';
 import { AUTOSAVE } from '../../remake/slots.ts';
 import { VgaLayer } from './vga-layer.ts';
 
@@ -145,6 +147,20 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       else p.notes.slice(-1).forEach(n => text(n, 12, 129, yellow, large));
     }
   };
+  // creation's full screens, decoded once: five planes of 8000 bytes
+  const fulls = new Map<string, Uint8Array | null>();
+  const fullScreen = (name: string, data: Uint8Array | null) => {
+    let out = fulls.get(name);
+    if (out === undefined) {
+      out = data && data.length >= 40000 ? new Uint8Array(64000) : null;
+      if (out) for (let i = 0; i < 64000; i++) for (let p = 0; p < 5; p++) if (data![p * 8000 + (i >> 3)]! & (0x80 >> (i & 7))) out[i]! |= 1 << p;
+      fulls.set(name, out);
+    }
+    return out;
+  };
+  // creation's dice tumble while it waits; the program moves them at every pass of its key loop, whose rate is not known (ours)
+  const DICE_MS = 150;
+  let dice: Die[] | null = null, diceAt = 0;
   // the ending film takes the whole picture and every key; Escape leaves it (ours, the program has no way out)
   let film: FilmPlayer | null = null, filming = false, filmClock = 0, filmError = '';
   const filmButtons = () => (film?.console ? film.consoleKeys.map((k, i): [string, Rect] => [k, [112 + i * 16, 188, 14, 11]]) : []);
@@ -278,13 +294,14 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const send = (code: string) => { const cmd = panelKey(state, code) ?? MM3_KEYMAP[code]?.cmd; if (cmd) ctx.command(cmd); };
       const key = hot.find(h => rectAt([h.rect], e.x, e.y) === 0);
       if (key) { if (key.n !== undefined) ctx.command({ kind: 'fight', code: key.n }); else send(key.code); return; }
-      const who = rectAt(v.frame.portraits, e.x, e.y);
+      const who = v.shown.inn?.raw ? -1 : rectAt(v.frame.portraits, e.x, e.y);
       if (who >= 0) {
         if (v.ask?.kind === 'pick') ctx.command({ kind: 'pick', who });
         else if (v.ask || v.screen) send(`F${who + 1}`);
         else ctx.command({ kind: 'fight', code: 201 + who });
         return;
       }
+      if (v.shown.inn?.raw) return;
       if (v.ask || v.screen) return;
       const button = rectAt(v.frame.buttons, e.x, e.y);
       if (button >= 0) {
@@ -337,7 +354,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (e.code === 'Enter' || e.code === 'NumpadEnter') { ctx.command({ kind: 'type', text: typed }); typed = ''; }
       else if (e.code === 'Escape') { ctx.command({ kind: 'type', text: '' }); typed = ''; }
       else if (e.code === 'Backspace') typed = typed.slice(0, -1);
-      else if (e.key?.length === 1 && typed.length < 30) typed += e.key;
+      else if (e.key?.length === 1 && typed.length < (asked.label === NAME_LABEL ? 10 : 30)) typed += e.key;
       return true;
     },
     render(view, frame) {
@@ -393,11 +410,23 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const stands = pages ? standing(pages.texts.length, pages.reveal!, performance.now() - revealAt) : 0;
       revealing = pages !== undefined && stands < pages.texts.length;
       dos = artVga ? vga : null;
-      const key = `${stands}:${dos ? 'D' : 'A'}${flying ? `m${at}` : showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
+      // the roster screen and creation as the program's own pages
+      const inn = v.shown.inn ?? null;
+      if (inn?.dice && !dice) { dice = diceStart(); diceAt = performance.now(); }
+      if (!inn?.raw) dice = null;
+      if (dice && inn?.dice) while (performance.now() - diceAt >= DICE_MS) { diceStep(dice, inn.dice.wide, inn.dice.tall); diceAt += DICE_MS; if (performance.now() - diceAt > 2000) diceAt = performance.now(); }
+      const key = `${dice ? diceAt : 0}:${stands}:${dos ? 'D' : 'A'}${flying ? `m${at}` : showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
       if (key === last) return;
       last = key;
       const list = { ...v, draws: showing ?? v.frames[step] ?? v.draws };
-      if (dos) {
+      const full_ = inn?.raw ?? null;
+      if (full_) {
+        // a full screen of the program's in place of the play screen
+        if (!(dos && dos.start(screen, full_))) {
+          dos = null;
+          screen.set(fullScreen(full_, file(full_)) ?? back);
+        }
+      } else if (dos) {
         dos.start(screen);
         dos.paint(screen, list.draws, d => sheetName(d.sheet, list));
       } else {
@@ -408,7 +437,8 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const down = performance.now() < pressed.until ? v.frame.buttons[pressed.button] : undefined;
       const panelList = v.frame.panel.map(d => (down && d.x === down[0] && d.y === down[1] && d.sheet !== v.frame.panel[0]?.sheet ? { ...d, frame: d.frame + 1 } : d));
       const frameName = (d: { sheet: number }) => frameSheet(d.sheet, v.frame.roster, sheets.faces);
-      if (dos) dos.paint(screen, [...panelList, ...v.frame.strip], frameName);
+      if (full_) { /* no panel and no party on a full screen */ }
+      else if (dos) dos.paint(screen, [...panelList, ...v.frame.strip], frameName);
       else paintList(screen, sheets, [...panelList, ...v.frame.strip], frameName);
       const windows = boxArt(), own = windows && v.shown.boxed;
       const boxes = windows ? (v.shown.boxes ?? []).map(b => (b.reveal ? { ...b, texts: b.texts.slice(0, stands) } : b)) : [];
@@ -416,7 +446,12 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const layer = dos;
       if (windows) windows.picture = layer ? (into, item) => layer.paint(into, [item], i => i.sheet) : undefined;
       if (windows && v.shown.screen) paintScreenText(screen, windows, v.shown.screen.text, v.shown.screen.lists);
-      if (windows && v.sign && !v.fight) paintScreenText(screen, windows, v.sign.text, v.sign.lists);
+      if (windows && v.sign && !v.fight && !inn) paintScreenText(screen, windows, v.sign.text, v.sign.lists);
+      if (windows && inn) paintPage(screen, windows, inn.draws);
+      if (windows && inn?.dice && dice) {
+        const [still, ...rest] = inn.dice.items;
+        paintItems(screen, windows, [still!, ...rest.map((d, i) => ({ ...d, x: dice![i]!.x, y: dice![i]!.y, frame: dice![i]!.frame }))]);
+      }
       shown = v;
       hot = [];
       const text = (t: string, x: number, y: number, ink = white, f: Font = small) => drawText(screen, f, x, y, t, ink);
@@ -442,7 +477,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         some.forEach((line, i) => text(line, 13, top + 2 + i * large.ysize, white, large));
         return top;
       };
-      if (v.inn) innPage(v.inn, box, text);
+      if (v.inn && !inn) innPage(v.inn, box, text);
       let bottom = 138;
       const promptedByGame = !!(v.ask && windows && v.shown.prompt);
       // where the program's windows hold everything, nothing of ours stands beside them
@@ -497,7 +532,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (promptedByGame && (v.ask!.kind === 'yesno' || v.ask!.kind === 'key')) {
         // the program's two buttons stand where the panel's first two are; with none, a click anywhere answers
         if (v.shown.prompt === 'any') hot.push({ rect: [0, 0, 320, 200], code: 'KeyY' });
-        else for (const [i, code] of (['KeyY', 'KeyN'] as const).entries()) { const at = v.frame.buttons[i]; if (at) hot.push({ rect: at, code }); }
+        else for (const [i, code] of (['KeyY', 'KeyN'] as const).entries()) { const at = v.shown.inn?.answers?.[i] ?? v.frame.buttons[i]; if (at) hot.push({ rect: at, code }); }
       }
       if (dos) dos.merge(screen, sheets.palette, image.data);
       else for (let i = 0; i < screen.length; i++) image.data.set([...(sheets.palette[screen[i]!] ?? [0, 0, 0]), 255], i * 4);

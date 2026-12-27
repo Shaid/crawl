@@ -40,6 +40,18 @@ function box(w: ServiceWindow, lists: Record<number, ListItem[]> = {}): Box {
 
 export const shortShown = (exe: Uint8Array, kind: number, side: number, how: number): ItemShown => ({ boxes: [box(shortNotice(itemWords(exe), kind, side, how))] });
 
+/** the confirm asker (`R+0x8A40`) with its two answer buttons: code 0 is yes */
+export function askShown(m: Mem, exe: Uint8Array, win: ServiceWindow): ItemShown {
+  const list = readList(m, CONFIRM_LIST, [rootString(exe, CONFIRM_SHEET)]);
+  // the two places the program gives the answers (x 0x81 and 0xB9, y 0x70), with its sizes
+  const sizes = buttonRects(m, g(-0x300c), g(-0x3006), g(-0x3004), g(-0x3002));
+  const areas = [0x81, 0xb9].map((x, code) => ({ rect: [x, 0x70, sizes[code]?.[2] || 0x18, sizes[code]?.[3] || 0x14] as [number, number, number, number], code }));
+  return { boxes: [box(win, { [CONFIRM_LIST & 0xffff]: list })], areas };
+}
+
+/** a window of the program's words as a box */
+export const windowBox = (w: ServiceWindow, lists: Record<number, ListItem[]> = {}): Box => box(w, lists);
+
 /** what stands over the item page at a wait; null where the program's window is not ported */
 export function itemShown(m: Mem, exe: Uint8Array, mode: ItemMode, wait: ItemWait, msg: ItemMsg | null): ItemShown | null {
   const w = itemWords(exe);
@@ -47,13 +59,7 @@ export function itemShown(m: Mem, exe: Uint8Array, mode: ItemMode, wait: ItemWai
     const n = msg && itemNotice(m, w, mode, wait.member, msg);
     return n ? { boxes: [box(n)] } : null;
   }
-  if (wait.want === 'confirm') {
-    const list = readList(m, CONFIRM_LIST, [rootString(exe, CONFIRM_SHEET)]);
-    // the two places the program gives the answers (x 0x81 and 0xB9, y 0x70), with its sizes; code 0 is yes
-    const sizes = buttonRects(m, g(-0x300c), g(-0x3006), g(-0x3004), g(-0x3002));
-    const areas = [0x81, 0xb9].map((x, code) => ({ rect: [x, 0x70, sizes[code]?.[2] || 0x18, sizes[code]?.[3] || 0x14] as [number, number, number, number], code }));
-    return { boxes: [box(confirmWindow(m, w, mode, wait), { [CONFIRM_LIST & 0xffff]: list })], areas };
-  }
+  if (wait.want === 'confirm') return askShown(m, exe, confirmWindow(m, w, mode, wait));
   if (wait.want === 'row') {
     const item: ListItem = { sheet: overlayString(exe, 7, PROMPT_SHEET), x: 0xb1, y: 0, flags: 0, frame: 0 };
     return { boxes: [box(promptWindow(w, mode, wait.command), { 1: [item] })] };

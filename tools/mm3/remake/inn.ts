@@ -2,6 +2,8 @@
  * The inn's roster screen and character creation in the remake: the program's order of steps (`../roster.ts`) with our
  * own pages. A question goes through the command's replay, like every town service.
  */
+import { createDraws, rosterDraws, type ScreenWords } from '../roster-windows.ts';
+import { createAreas, diceShown, rosterAreas, Sheet, type InnArea, type InnPaper } from './inn-screen.ts';
 import { createScreen, rosterScreen, ROSTER_SLOTS, OWN_SLOTS, type CreateState, type RosterView } from '../roster.ts';
 import { g, type Mem } from '../rules-mem.ts';
 import { CHAR0, CHAR_SIZE } from '../rules.ts';
@@ -46,6 +48,10 @@ export interface InnHost {
   ask(kind: AskKind, label: string): number | string;
   panel(v: InnView | null): void;
   sound(n: number): void;
+  /** the program's own pages, with the user's executable at hand: what stands on the screen at each wait */
+  pages?: { words: ScreenWords; exe: Uint8Array; show(paper: InnPaper | null): void };
+  /** the member's page of the program (`OV7+0x0A96`) for the member at place `i` of the party; false: not at hand */
+  member?(i: number): boolean;
 }
 export const INN_LABEL = 'At the roster.';
 export const NAME_LABEL = 'Name of the character (10 letters; Enter):';
@@ -68,6 +74,12 @@ export function runInn(m: Mem, roster: Uint8Array, host: InnHost): void {
   const mem = new InnMem(m, roster), w = host.words;
   let notes: string[] = [];
   const take = () => { const n = notes; notes = []; return n; };
+  const pages = host.pages, sheet = pages && new Sheet(mem, pages.exe);
+  /** the program's page as it stands, for the question about to be asked */
+  const shown = (areas: InnArea[] = [], dice?: InnPaper['dice'], prompt?: InnPaper['prompt']) => { if (sheet) pages.show(sheet.paper(areas, dice, prompt)); };
+  /** a window over the page that any key closes */
+  const waited = () => { shown([], undefined, 'any'); host.ask('key', 'Press a key.'); sheet!.close(); };
+  const roster_ = sheet && rosterDraws(mem, pages.words, ROSTER_AT, sheet.emit);
   const inParty = (place: number) => Array.from({ length: mem.r8(g(-0x1672)) }, (_, i) => mem.r8(g(-0x1670) + i)).includes(place);
   const summary = (c: number): string[] => [
     `${nameOf(mem, c)}, level ${mem.r8(c + 0x23)}`,
@@ -91,46 +103,71 @@ export function runInn(m: Mem, roster: Uint8Array, host: InnHost): void {
       classes: w.classes.map((name, i) => ({ name, offered: !!c.offered[i] })), aligns: w.aligns.slice(), cls: c.cls, align: c.align, column: c.column, cursor: c.cursor, notes: said,
     });
     let now: CreateState | null = null;
+    const draws = sheet && createDraws(mem, pages.words, sheet.emit);
+    draws?.start();
     createScreen(mem, ROSTER_AT, {
       key: (c, want, first) => {
         now = c;
-        if (want === 'notice') return 0;           // the program's notice waits for a key; ours is a line of the page
+        // the program's notice waits for a key; without its pages it is a line of ours
+        if (want === 'notice') { if (draws) { waited(); } return 0; }
         page(c, want, first);
+        if (sheet) shown(createAreas(mem, want), diceShown(mem));
         const k = Number(host.ask('create', INN_LABEL));
         said = [];
         return k;
       },
       name: () => {
         page(now!, 'name');
+        draws?.prompt('name');
+        shown();
         const typed = String(host.ask('text', NAME_LABEL));
+        draws?.closePrompt();
         return [...typed].map(ch => ch.charCodeAt(0)).filter(n => n >= 32 && n < 127).slice(0, 10);
       },
       sound: n => host.sound(n),
-      unchosen: () => { said = ['Choose a class and an alignment first.']; },
+      ...(draws ? { pick: draws.pick, draw: draws.draw } : {}),
+      unchosen: () => { said = ['Choose a class and an alignment first.']; draws?.prompt('unchosen'); },
     });
+    if (sheet) { sheet.raw = undefined; sheet.draws = []; }
   };
 
   rosterScreen(mem, ROSTER_AT, {
     key: v => {
       view = v;
       list(v);
+      if (sheet) shown(rosterAreas(mem, Math.min(4, v.listed.length - v.top), v.stage));
       return Number(host.ask('inn', INN_LABEL));
     },
+    ...(roster_ ? { drawn: roster_.drawn, picking: roster_.picking } : {}),
     confirm: (what, who, price) => {
       list(view);
       host.panel({ screen: 'member', place: who, lines: [...summary(record(who)).slice(0, 3), ...(what === 'hire' ? [`Named price: ${price} gold`] : [])] });
-      return Number(host.ask('yesno', CONFIRM[what])) !== 0;
+      roster_?.confirm(what, who, price);
+      shown();
+      const yes = Number(host.ask('yesno', CONFIRM[what])) !== 0;
+      sheet?.close();
+      return yes;
     },
-    say: s => { notes.push(SAID[s.what]); },
+    say: s => {
+      notes.push(SAID[s.what]);
+      if (!sheet) return;
+      list(view);
+      if (s.what === 'short') sheet.short();
+      else if (s.what !== 'noOwn') roster_!.say(s);
+      waited();
+    },
     sound: n => host.sound(n),
     member: i => {
+      if (host.member?.(i)) return;
       const c = g(CHAR0) + i * CHAR_SIZE;
       host.panel({ screen: 'member', place: mem.r8(g(-0x1670) + i), lines: summary(c) });
       host.ask('inn', INN_LABEL);
     },
-    create,
+    create: () => { roster_?.leaving(); create(); },
     store: () => {},                              // the roster is part of the saved game
   });
+  roster_?.exit();
+  pages?.show(null);
   // the fighting order is the order of the party list
   for (let i = 0; i < 8; i++) m.w8(g(-0xc81) + i, i);
   host.panel(null);

@@ -193,6 +193,8 @@ def main():
         add(n)
     # the casting screen's buttons, the elements, the beacon's and the little map of Detect Monster
     for n in ('cast.icn', 'element.icn', 'lloyds.icn', 'detctmon.icn'): add(n)
+    # the roster screen's buttons, and creation: its full-screen picture, its buttons and the three dice
+    for n in ('inn.icn', 'create.raw', 'create.icn', 'dice.vga'): add(n)
     back = named.get('back.raw') or keyed.get(amiga_hash('back.raw'))
     assert back and len(back) == 40000
     screen = bytearray(320 * 200)

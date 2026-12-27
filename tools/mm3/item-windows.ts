@@ -165,8 +165,11 @@ export function confirmWindow(m: Mem, w: ItemWords, mode: ItemMode, wait: Extrac
     const price = m.r8(c + 0xdc + slot) > 0x49 ? 1 : itemPrice(m, c, slot, mode, deal === 'repair' ? 1 : 2) >>> 0;
     text = sprintf(s(0x858), [s(deal === 'repair' ? 0x875 : 0x86c), name, price]);
   }
-  return { open: CONFIRM, texts: [sprintf(w.string(0, 0x8bf8), [text, w.list(CONFIRM_LIST)])] };
+  return confirmOf(w, text);
 }
+
+/** `R+0x8A40(text, 0)`: the asker with its two buttons, around a composed text */
+export const confirmOf = (w: ItemWords, text: string): ServiceWindow => ({ open: CONFIRM, texts: [sprintf(w.string(0, 0x8bf8), [text, w.list(CONFIRM_LIST)])] });
 
 /** the line that asks for a row (`OV7+0x401C`): the words go by the command and the screen's mode (7 as 0) */
 export function promptWindow(w: ItemWords, mode: ItemMode, command: number): ServiceWindow {

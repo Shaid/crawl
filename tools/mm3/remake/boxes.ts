@@ -127,6 +127,19 @@ export function paintBoxes(screen: Uint8Array, art: BoxArt, boxes: readonly Box[
   });
 }
 
+/** prints and sprites on the screen itself, in order: window 0 keeps its place and font from one print to the next */
+export function paintPage(screen: Uint8Array, art: BoxArt, draws: readonly (['p', string, NonNullable<Box['lists']>] | ['s', string, number, number, number])[]) {
+  const set = paintSet(art);
+  const win = newWindow(0, 0, 320, 200, 1, -4, set.print[1].baseline);
+  for (const d of draws) {
+    if (d[0] === 'p') printInto(screen, art, set, win, 0, d[1], d[2]);
+    else paintItems(screen, art, [{ sheet: d[1], frame: d[2], x: d[3], y: d[4], flags: 0 }], 0, 0);
+  }
+}
+
+/** items of a list, painted as they are */
+export const paintList = (screen: Uint8Array, art: BoxArt, items: readonly ListItem[]) => paintItems(screen, art, items, 0, 0);
+
 /** text printed on the screen itself (window 0): a sign over the view */
 export function paintScreenText(screen: Uint8Array, art: BoxArt, text: string, lists: Box['lists']) {
   const set = paintSet(art);
