@@ -21,11 +21,12 @@ export type ItemWait =
   | ({ want: 'confirm'; member: number; page: number; slot: number; deal?: ShopOp } & Partial<Shelf>)
   | { want: 'message'; member: number; page: number };
 export type ItemMsg =
-  | { what: 'worn' } | { what: 'class'; item: number } | { what: 'conflict'; item: number; other: number } | { what: 'ringsFull' } | { what: 'medalsFull' }
+  /** `slot` names the item a message is about; `at` tells the program's three texts for a cursed item apart */
+  (| { what: 'worn' } | { what: 'class'; item: number } | { what: 'conflict'; item: number; other: number } | { what: 'ringsFull' } | { what: 'medalsFull' }
   | { what: 'cannotEquip'; item: number } | { what: 'cursed' } | { what: 'full'; member: number } | { what: 'notHere' }
   | { what: 'condition'; condition: number } | { what: 'fromPage' } | { what: 'noPower' } | { what: 'cannotUse' } | { what: 'necessary'; item: number }
-  | { what: 'noNeed'; item: number } | { what: 'notBroken' } | { what: 'identified'; item: number; slot: number } | { what: 'short' }
-  | { what: 'notRechargeable' } | { what: 'tooPowerful' } | { what: 'notEnchantable' };
+  | { what: 'noNeed'; item: number } | { what: 'notBroken' } | { what: 'identified'; item: number } | { what: 'short'; kind: number; side: number }
+  | { what: 'notRechargeable' } | { what: 'tooPowerful' } | { what: 'notEnchantable' }) & { slot?: number; at?: 'give' | 'remove' | 'discard' };
 export interface ItemHost {
   key(w: ItemWait): number;
   /** told before the key that dismisses it */
@@ -155,10 +156,10 @@ export function itemScreen(m: Mem, ch: number, mode: ItemMode, host: ItemHost, o
     else if (mode === 6) told(enchantItem(view, c, slot, frame(cmd) + 0x40), slot);
     else if (id() === 0) return 0;
     else if (cmd === 0) {
-      if (id() > 0x47) say({ what: 'cannotEquip', item: id() });
+      if (id() > 0x47) say({ what: 'cannotEquip', item: id(), slot });
       else equip(m, c, slot, wait, say);
     } else if (cmd === 1) {
-      if (m.r8(c + 0x90 + slot) & 0x40) say({ what: 'cursed' });
+      if (m.r8(c + 0x90 + slot) & 0x40) say({ what: 'cursed', at: 'remove' });
       else m.w8(c + 0x7d + slot, 0);
     } else if (cmd === 2) return use(slot) ? 1 : 0;
     else if (cmd === 3) {
@@ -168,7 +169,7 @@ export function itemScreen(m: Mem, ch: number, mode: ItemMode, host: ItemHost, o
         let k: number;
         do k = host.key({ want: 'confirm', ...at(), slot }); while (![0, 89, 1, 27, 78].includes(k));
         if (k === 0 || k === 89) { removeItem(m, c, slot); compactPack(m, c); if (mode === 8) return 2; }
-      } else say(cursed ? { what: 'cursed' } : { what: 'necessary', item: id() });
+      } else say(cursed ? { what: 'cursed', at: 'discard' } : { what: 'necessary', item: id(), slot });
     }
     return 0;
   }
@@ -184,7 +185,8 @@ export function itemScreen(m: Mem, ch: number, mode: ItemMode, host: ItemHost, o
     for (const [what, args] of calls) {
       if (what === 'remove') removeItem(m, c, slot);
       else if (what === 'refresh') compactPack(m, g(0) + ((args as number[])[0]! - 0x1000000));
-      else if (what === 'short') { host.note({ what: 'short' }); }
+      // `OV4+0xB6F8`: its notice waits for a key
+      else if (what === 'short') { const [kind, side] = args as number[]; host.note({ what: 'short', kind: kind!, side: side! }); host.key({ want: 'message', ...at() }); }
       else if (what === 'cue') host.sound?.((args as number[])[0]!);
       else if (what === 'identify') {
         host.note({ what: 'identified', item: id(), slot });
@@ -193,7 +195,7 @@ export function itemScreen(m: Mem, ch: number, mode: ItemMode, host: ItemHost, o
         const text = (args as number[])[0]!;
         say(mode === 1 ? { what: 'full', member: index(buyer) } : mode === 4 ? { what: 'notRechargeable' } : mode === 6 ? { what: 'notEnchantable' }
           : mode === 5 ? (m.r8(c + 0xed) ? { what: 'full', member: index(c) } : { what: 'tooPowerful' })
-            : text === NOT_BROKEN ? { what: 'notBroken' } : { what: 'noNeed', item: id() });
+            : text === NOT_BROKEN ? { what: 'notBroken' } : { what: 'noNeed', item: id(), slot });
       }
     }
   }
@@ -214,10 +216,10 @@ export function itemScreen(m: Mem, ch: number, mode: ItemMode, host: ItemHost, o
     // the member page in a fight bars using: the battle's own command (mode 7) does not
     if (m.r8(g(-0x33a5))) { say({ what: 'fromPage' }); return false; }
     const id = m.r8(c + 0xdc + slot);
-    if (!(m.r8(c + 0x7d + slot) || id === 0x63 || (id >= 0x46 && id <= 0x48) || id === 0x64)) { say({ what: 'cannotUse' }); return false; }
+    if (!(m.r8(c + 0x7d + slot) || id === 0x63 || (id >= 0x46 && id <= 0x48) || id === 0x64)) { say({ what: 'cannotUse', slot }); return false; }
     const flags = m.r8(c + 0x90 + slot);
-    if (flags & 0xc0) { say({ what: 'cannotUse' }); return false; }
-    if (!m.r8(c + 0xef + slot) && id !== 0x48 && id !== 0x64 && id !== 0x63) { say({ what: 'noPower' }); return false; }
+    if (flags & 0xc0) { say({ what: 'cannotUse', slot }); return false; }
+    if (!m.r8(c + 0xef + slot) && id !== 0x48 && id !== 0x64 && id !== 0x63) { say({ what: 'noPower', slot }); return false; }
     const left = (id === 0x63 ? 2 : flags & 0x3f) - 1;
     m.w8(c + 0x90 + slot, left & 0xff);
     if (left < 1) { removeItem(m, c, slot); compactPack(m, c); }
@@ -254,7 +256,7 @@ export function itemScreen(m: Mem, ch: number, mode: ItemMode, host: ItemHost, o
       // buying: the member keys choose who buys
       if (mode === 1) { buyer = chr(battle() ? m.r8(g(-0xc81) + i) : i); m.w32(g(0x3270), buyer); continue; }
       if (selected < 0) { c = chr(battle() ? m.r8(g(-0xc81) + i) : i); page = 0; continue; }
-      if (m.r8(c + 0x90 + selected) & 0x40) { say({ what: 'cursed' }); continue; }
+      if (m.r8(c + 0x90 + selected) & 0x40) { say({ what: 'cursed', at: 'give' }); continue; }
       // given to the party's i-th character record, whatever the order in a fight
       const t = chr(i);
       if (m.r8(t + 0xed)) say({ what: 'full', member: i });

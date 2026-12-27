@@ -31,7 +31,8 @@ export interface ServiceHost {
   confirm(screen: ServiceScreen): boolean;
   /** the item screen (`OV7+0x0F1C`) from the smithy: buying (1) or one's own things (2); gives back the member it ends on */
   items(member: number, mode: 1 | 2): number;
-  say(what: 'closed' | 'short' | 'blocked' | 'full' | 'empty'): void;
+  /** `pool`: kind and side for the notice of `OV4+0xB6F8` */
+  say(what: 'closed' | 'short' | 'blocked' | 'full' | 'empty', pool?: [kind: number, side: number]): void;
   /** `OV4+0xFE5C` */
   time(minutes: number): void;
   /** `OV4+0xB64A` */
@@ -105,7 +106,7 @@ function hall(m: Mem, h: ServiceHost, o: ServiceOpts) {
     if (k === 0 || k === ESC) return;
     if ((k === 1 || k === 0x54) && need === 0) {
       const r = levelUp(flags, chr(member), member, need, SCRATCH, { noPay: o.noLevelCost, clock: () => h.time(0x5a0), effects: () => h.endEffects(1) });
-      for (const [what] of r.calls) if (what === 'short') h.say('short'); else if (what === 'msg') h.say('blocked');
+      for (const [what, args] of r.calls) if (what === 'short') h.say('short', args as [number, number]); else if (what === 'msg') h.say('blocked');
       if (r.stop === 'ok') look();
     } else if (k >= 201 && k <= 208 && k - 201 < size(m)) { member = k - 201; look(); }
   }
@@ -135,7 +136,7 @@ function temple(m: Mem, h: ServiceHost, o: ServiceOpts) {
       if (k === 0 || k === ESC) break;
       if (k === 1 || k === 0x48) {
         if (!cost.heal) continue;
-        if (!pay(m, 0, cost.heal >>> 0, 0).ok) { h.say('short'); continue; }
+        if (!pay(m, 0, cost.heal >>> 0, 0).ok) { h.say('short', [0, 0]); continue; }
         for (const at of [0x112, 0x110, 0x10e, 0x10c, 0x10a, 0x108, 0x22, 0x24, 0x21, 0x1f, 0x1d, 0x1b, 0x19, 0x17, 0x15]) m.w8(c + at, 0);
         m.w16(c + 0x126, maxHp(m, c));
         const curse = m.r8(c + 0x113);
@@ -144,7 +145,7 @@ function temple(m: Mem, h: ServiceHost, o: ServiceOpts) {
         minutes += 0x5a0;
       } else if (k === 2 || k === 0x44) {
         if (!cost.donate) continue;
-        if (!pay(m, 0, cost.donate >>> 0, 0).ok) { h.say('short'); continue; }
+        if (!pay(m, 0, cost.donate >>> 0, 0).ok) { h.say('short', [0, 0]); continue; }
         for (let i = 0; i < size(m); i++) {
           const bit = (town(m) - 1) & 0xffff, at = chr(i) + 0x106 + (bit >> 3);
           m.w8(at, m.r8(at) | (0x80 >> (bit & 7)));
@@ -154,7 +155,7 @@ function temple(m: Mem, h: ServiceHost, o: ServiceOpts) {
         if (gifts === u8(m, -0x1327) % 10) for (const at of [0x105, 0x104, 0x103, 0x102]) m.w8(c + at, gifts || 10);
       } else if (k === 3 || k === 0x55) {
         if (!cost.curse) continue;
-        if (!pay(m, 0, cost.curse >>> 0, 0).ok) { h.say('short'); continue; }
+        if (!pay(m, 0, cost.curse >>> 0, 0).ok) { h.say('short', [0, 0]); continue; }
         m.w8(c + 0x113, 0);
         for (let i = 0; i < 18; i++) if (m.r8(c + 0x90 + i) & 0x40) m.w8(c + 0x90 + i, m.r8(c + 0x90 + i) ^ 0x40);
         minutes += 0x5a0;
@@ -181,11 +182,11 @@ function bankSide(m: Mem, h: ServiceHost, side: 0 | 1, o: ServiceOpts) {
     if (k === 2 || k === ESC) return;
     if (k !== 0 && k !== 1 && k !== 0x45 && k !== 0x4f) continue;
     const gems = k === 1 || k === 0x45 ? 1 : 0;
-    if (m.r32(g(POOL[side][gems])) === 0) { h.say('empty'); continue; }
+    if (m.r32(g(POOL[side][gems])) === 0) { h.say('empty', [gems, side]); continue; }
     const n = h.amount(screen) >>> 0;
     screen.info = { before: was, moved: true };                          // the program writes the new sums over the side window
     if (!n) continue;
-    if (!pay(m, gems, n, side).ok) { h.say('short'); continue; }
+    if (!pay(m, gems, n, side).ok) { h.say('short', [gems, side]); continue; }
     const to = g(POOL[o.swapBank ? side : 1 - side]![gems]);
     m.w32(to, (m.r32(to) + n) >>> 0);
   }
@@ -239,7 +240,7 @@ function bar(m: Mem, h: ServiceHost, o: ServiceOpts) {
     if (k === 0 || k === ESC) break;
     if (k === 1 || k === 0x44) {
       if (castBlocked(m, c).blocked) { h.say('blocked'); continue; }
-      if (!pay(m, 0, 1, 0).ok) { h.say('short'); continue; }
+      if (!pay(m, 0, 1, 0).ok) { h.say('short', [0, 0]); continue; }
       drank = true;
       if (randRange(m, 1, 100) < 26) m.w8(c + 0x11a, m.r8(c + 0x11a) + 1);
       told('good');
@@ -248,13 +249,13 @@ function bar(m: Mem, h: ServiceHost, o: ServiceOpts) {
       const stock = u8(m, -0x3b42 + here(m) - 1) * size(m) * 3;
       if (m.r16(g(-0x1318)) >= stock) h.say('full');
       else if (pay(m, 0, m.r16(g(-0x3b3c) + 2 * (here(m) - 1)), 0).ok) m.w16(g(-0x1318), stock);
-      else h.say('short');
+      else h.say('short', [0, 0]);
     } else if (k === 3 || k === 0x54) {
       if (castBlocked(m, c).blocked) { h.say('blocked'); continue; }
       if (!drank) { told('drink'); continue; }
       drank = false;
       if (m.r8(c + 0x11a)) { told('drunk'); continue; }
-      if (!pay(m, 0, 1, 0).ok) { h.say('short'); continue; }
+      if (!pay(m, 0, 1, 0).ok) { h.say('short', [0, 0]); continue; }
       // the counter of the tips given out lives in the map's header
       const count = g(-0xde) + ((u8(m, 0xdb9) << 24) >> 24) * 0x340 + 0x310;
       const base = u8(m, -0x3b32 + here(m) - 1), n = m.r8(count) + base;
@@ -340,7 +341,7 @@ function spellList(m: Mem, h: ServiceHost, member: number, browse: boolean) {
     while (!browse && a !== 0 && a !== 0x59 && a !== 1 && a !== ESC && a !== 0x4e) a = h.key(about);
     // (sic) a yes while only reading buys all the same, membership or not
     if (a !== 0 && a !== 0x59) continue;
-    if (!pay(m, 0, price(spell), 0).ok) { h.say('short'); continue; }
+    if (!pay(m, 0, price(spell), 0).ok) { h.say('short', [0, 0]); continue; }
     m.w8(c + 0x53 + place, m.r8(c + 0x53 + place) + 1);
     offer = guildOffer(m, c, browse);
     clamp();

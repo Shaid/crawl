@@ -32,6 +32,10 @@ export interface SquareIo {
     open(box: Box): void;
     /** into the newest window */
     print(text: string, lists?: Box['lists']): void;
+    /** a window over the lines of ours, which stay */
+    over(box: Box): void;
+    /** the user's executable, for windows composed elsewhere */
+    exe?: Uint8Array;
     close(count: number): void;
     /** a town service's windows in place of what stood; `alone`: nothing of ours beside them */
     service(shown: import('./town-windows.ts').TownShown, alone: boolean): void;
@@ -280,7 +284,7 @@ export function runSquare(m: ImageMem, io: SquareIo): boolean {
         case 'fbef6': io.say('Something is still missing: what is wanted here has not all been brought.'); return 0;
         default:
           if (name === 'svc7' && io.arena) { io.arena(); return 0; }
-          if (name.startsWith('svc')) return runTown(m, io, Number(name.slice(3)), { time: io.time, endEffects: io.endEffects, itemName: io.itemName, spellName: io.spellName });
+          if (name.startsWith('svc')) return runTown(m, io, Number(name.slice(3)), { time: io.time, endEffects: io.endEffects, itemName: io.itemName, spellName: io.spellName, exe: io.boxes?.exe });
           return 0;                                          // screen redraws and buffers of the program's own screen
       }
     },

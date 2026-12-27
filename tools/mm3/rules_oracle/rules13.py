@@ -168,7 +168,8 @@ def venue_part(d):
 
 def venue(rnd, n):
     e = build(); Rc = Rec(e); out = []; failed = []; pristine = None
-    quiet(e, e.ov(7, 0x4E08), 'identifytext'); quiet(e, e.ov(4, 0xB6F8), 'short')
+    quiet(e, e.ov(7, 0x4E08), 'identifytext')
+    # `OV4+0xB6F8` (not enough) runs: its notice waits for a key
     other = {}
     while len(out) < n:
         mode = VENUE[len(out) % len(VENUE)]

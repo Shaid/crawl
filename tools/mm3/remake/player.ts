@@ -409,6 +409,8 @@ export function* brain(mem: Memory, made: number, first: Mm3View): Brain {
     const from = here(v), c = cell(from);
     yield* press('KeyW');
     if (here(v) !== from) { mem.trans.set(`${from}/${d}`, here(v)); c.blocked.delete(d); return; }
+    // a shut door is a notice to dismiss: a try that led nowhere, like a wall
+    if (v.ask?.kind === 'svc' && v.log.slice(-2).some(t => t.includes('shut at this hour'))) yield* press('Escape');
     if (v.fight || v.lost || (v.ask && v.ask.kind !== 'pick')) return;
     const tries = (c.tried.get(d) ?? 0) + 1;
     c.tried.set(d, tries);

@@ -56,6 +56,11 @@ describe.skipIf(!present)('mm3 town services in the engine', () => {
   it('keeps shut doors shut', () => {
     for (const [service, minutes] of [[BANK, 100], [SMITHY, 100], [TAVERN, 600], [TRAINING, 100]] as const) {
       const st = atDoor(service, minutes);
+      // the program's notice waits for a key; where its words are not established (the training hall) nothing waits
+      if (service === TRAINING) { expect(st.ask, `service ${service}`).toBeNull(); continue; }
+      expect(st.ask?.kind, `service ${service}`).toBe('svc');
+      expect(engine.view(st).shown.boxes?.length, `service ${service}`).toBe(1);
+      steps(st, key(27));
       expect(st.ask, `service ${service}`).toBeNull();
     }
   });

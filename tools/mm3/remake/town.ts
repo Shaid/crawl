@@ -11,7 +11,11 @@ import { itemPrice } from '../rules4.ts';
 import { g } from '../rules-mem.ts';
 import type { ImageMem } from '../image-mem.ts';
 import { plain, type SquareIo } from './squares.ts';
+import type { Box } from './boxes.ts';
 import { townShown } from './town-windows.ts';
+import { itemShown, itemWords, shortShown } from './item-boxes.ts';
+import { overlayString } from './boxes.ts';
+import type { ItemMode } from '../items.ts';
 
 const AMOUNT = 'How much? Type a number.', FOOD = 'Buy food? (Y / N)', SMITHY = 'At the smithy.';
 const NAMES = { guild: 'the guild', jester: 'the jester', smithy: 'the smithy', bank: 'the bank', inn: 'the inn', tavern: 'the tavern', temple: 'the temple', training: 'the training hall' } as const;
@@ -136,12 +140,28 @@ export function serviceOfAsk(label: string): ServiceSong | null {
 }
 
 export interface TownHost {
+  /** the user's executable, for the program's windows */
+  exe?: Uint8Array | undefined;
   /** a sound of the item screen's deals */
   sound?(n: number): void;
   itemName(id: number): string;
   time(minutes: number): void;
   endEffects(mode: number): void;
   spellName(id: number): string;
+}
+
+/** `OV5`'s strings for a shut door, by service, and for full food packs */
+const SHUT: Partial<Record<string, number>> = { bank: 0x9ce, tavern: 0x1588, guild: 0xe98, temple: 0x203a, smithy: 0x2360 };
+const FOOD_FULL = 0x15fc;
+
+/** the program's window for a notice of a service; null where its words are not established */
+function notice(exe: Uint8Array, service: string, what: keyof typeof SAID, pool?: [number, number]): Box | null {
+  if ((what === 'short' || what === 'empty') && pool) return shortShown(exe, pool[0], pool[1], what === 'empty' ? 1 : 0).boxes[0]!;
+  const at = what === 'closed' ? SHUT[service] : what === 'full' ? FOOD_FULL : undefined;
+  if (at === undefined) return null;
+  const words = itemWords(exe);
+  // `R+0xBEF6`
+  return { x: 0x2a, y: 0x4c, w: 0xe0, h: 0x30, pen: 1, style: 4, frame: true, texts: [words.string(0, 0xbf76), overlayString(exe, 5, at)] };
 }
 
 /** the value the square's script looks at */
@@ -157,7 +177,9 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
   const block = (bytes: Uint8Array) => { let parts: string[] | null = null; return (i: number) => plain((parts ??= new TextDecoder('latin1').decode(bytes).split('\0'))[i] ?? ''); };
   const words: Words = { tavern: block(io.tavern), spell: host.spellName, about: block(io.spldesc), joke: block(io.jester) };
   // the program's windows where they are ported; a word of ours stays beside them in our own panel
+  let current: ServiceScreen | null = null;
   const show = (s: ServiceScreen) => {
+    current = s;
     io.screen(lines(m, s, words, notes));
     const shown = io.boxes && townShown(m, s, io.boxes, words);
     if (shown) io.boxes!.service(shown, notes.length === 0);
@@ -188,22 +210,32 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
       return v !== 0;
     },
     items: (member, mode) => {
-      let ended = false;
+      let ended = false, told: ItemMsg | null = null;
       const r = itemScreen(m, chr(member), mode, {
         key: w => {
           io.screen(itemLines(m, w, mode, host.itemName, notes));
+          const over = host.exe && itemShown(m, host.exe, mode as ItemMode, w, told);
+          if (over) for (const b of over.boxes) io.boxes?.over(b);
           const k = Number(io.ask('shop', SMITHY));
           if (w.want === 'message') notes = [];
           return k;
         },
-        note: msg => { notes = [dealt(msg, host.itemName)]; },
+        note: msg => { notes = [dealt(msg, host.itemName)]; told = msg; },
         use: () => { ended = true; },                      // nothing is used at the smithy
         sound: n => io.sound(n),
       });
       notes = [];
       return ended ? member : r.member;
     },
-    say: what => { notes.push(SAID[what]); io.say(SAID[what]); },
+    // the program's notices wait for a key: those whose words are its own do so here
+    say: (what, pool) => {
+      io.say(SAID[what]);
+      const over = host.exe && notice(host.exe, service, what, pool);
+      if (!over) { notes.push(SAID[what]); return; }
+      if (current) show(current);
+      io.boxes?.over(over);
+      io.ask('svc', `In ${NAMES[service]}.`);
+    },
     time: host.time,
     endEffects: host.endEffects,
     signedIn: () => { signed = { x: m.r8(g(-0x1667)), y: m.r8(g(-0x1666)) }; io.say('The party is signed in here. A day passes.'); },

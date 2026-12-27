@@ -49,3 +49,6 @@ Windows (`rules28.py OUT.json.gz [--n N]`, vectors `window.json.gz`, all made-up
 
 Town service windows (`rules29.py OUT.json.gz [--n N]`, vectors `service-windows.json.gz`): the screens of `rules14.py` with
 the window routines recorded; every string is made up before the run. `EXPLORE=<service>` prints one run (scratch only).
+
+Item screen windows (`rules30.py OUT.json.gz [--n N]`, vectors `item-windows.json.gz`): the screens of `rules13.py` with the window routines recorded and the name routine run; every string is overwritten by made-up text first. `EXPLORE=1` prints windows with the program's own (scratch only).
+

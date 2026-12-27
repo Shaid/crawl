@@ -19,7 +19,7 @@ import { partySkill } from '../rules6.ts';
 import { cellAt, crossEdges, loadBlocks, walk, MOVE, W, type BlockHost, type WalkHost } from '../walk.ts';
 import { composeIndoor, composeOutdoor, drawList, redrawIndoor, redrawOutdoor, missileMark, missileOf, SHEET, type Draw } from '../view.ts';
 import { engaged, FIGHT, fightCommand, castOutside, openMember, itemHost, monstersAct, partyShoot, SHOOT_KEY, startFight, type FightEvent, type FightHost, type SubScreen } from '../fight.ts';
-import { itemScreen, type ItemHost, type ItemMsg, type ItemWait } from '../items.ts';
+import { itemScreen, type ItemHost, type ItemMode, type ItemMsg, type ItemWait } from '../items.ts';
 import { spellCost } from '../rules2.ts';
 import { dataHunkOf, dataStrings } from './data-hunk.ts';
 import { SONG_FILES, type SoundSet } from '../sound/director.ts';
@@ -37,6 +37,7 @@ import { flagSet, loadMap } from '../rules4.ts';
 import { runSquare, type AskKind, type SquareIo } from './squares.ts';
 import { overlayString, readList, type Box } from './boxes.ts';
 import type { TownShown } from './town-windows.ts';
+import { itemShown } from './item-boxes.ts';
 
 export const EXE_NAME = 'Might&MagicIII';
 /** `world.json` of `npm run mm3:extract` */
@@ -47,7 +48,7 @@ export type Mm3Cmd = { kind: 'filmDone' } | { kind: 'move'; code: number } | { k
   /** the title's `Start a New Game` */
   | { kind: 'start' };
 /** a command of a fight stopped at one of its screens: the keys so far are played again from the memory before it */
-export interface Sub { code: number; keys: number[]; kind: SubScreen['screen']; lines: string[]; said: number }
+export interface Sub { code: number; keys: number[]; kind: SubScreen['screen']; lines: string[]; said: number; /** the program's window over our lines */ shown?: Shownwindows }
 /** a command waiting for input: `code` null = the arrival at the start square */
 /** the program's windows on screen (`boxes.ts`), and whether the text lines stand in them */
 export interface Shownwindows {
@@ -369,8 +370,10 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
     loaded = to;
   };
   const base = fightHost(st, turn);
+  let told_: ItemMsg | null = null;
   const host: FightHost = {
     ...base,
+    note: e => { if (e.e === 'item') told_ = e.msg; base.note?.(e); },
     nextKey: screen => { if (used < keys.length) return keys[used++]!; throw new NeedKey(screen); },
     // the hand-out with full packs (`OV4+0x13FD0`, code): the item screen on the first member until room is made
     discard: () => {
@@ -401,12 +404,15 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
     // what was said stays said; the memory goes back and the command is played again with the next key
     emit();
     // described before the memory goes back: the screen shows what the keys so far have done
-    const lines = subLines(st, e.screen);
+    const s = e.screen, exe = st.world.sound?.exe;
+    const over = s.screen === 'items' && exe ? itemShown(m, exe, (s.mode ?? (inside ? 7 : 0)) as ItemMode, s.wait, told_) : null;
+    // under a notice or a question the list of things stays, as the program's page does
+    const lines = subLines(st, over && s.screen === 'items' && s.wait.want !== 'row' ? { ...s, wait: { want: 'command', member: s.wait.member, page: s.wait.page, selected: -1 } } : s);
     m.bytes.set(before);
     st.told = told;
     st.pictures = pictures;
     st.kept = kept;
-    st.sub = { code, keys, kind: e.screen.screen, lines, said: events.length };
+    st.sub = { code, keys, kind: e.screen.screen, lines, said: events.length, ...(over ? { shown: over } : {}) };
     return;
   }
   st.sub = null;
@@ -511,6 +517,7 @@ function pageLines(st: Mm3State, i: number): string[] {
 
 function itemMessage(st: Mm3State, msg: ItemMsg): string {
   switch (msg.what) {
+    case 'short': return 'You do not have enough for that.';
     case 'worn': return 'One like it is worn already.';
     case 'class': return `This class cannot use the ${itemName(st, msg.item)}.`;
     case 'conflict': return `Take off the ${itemName(st, msg.other)} first.`;
@@ -559,9 +566,12 @@ function boxHost(st: Mm3State, exe: Uint8Array): NonNullable<SquareIo['boxes']> 
       put([...boxes.slice(0, -1), { ...bottom, texts: [...bottom.texts, text], ...(lists ? { lists: { ...bottom.lists, ...lists } } : {}) }]);
     },
     service: (shown, alone) => { st.shown = { boxes: shown.boxes, screen: shown.screen, areas: shown.areas, boxed: alone }; },
+    // a notice of ours to dismiss, over lines of ours that stay
+    over: box => { st.shown = { ...st.shown, boxes: [...now(), box], boxed: false }; },
     close: count => { if (count > 0 && now().length) put(now().slice(0, Math.max(0, now().length - count))); },
     prompt: any => { st.shown = { ...st.shown, prompt: any ? 'any' : 'ask' }; },
     sign: text => putString(st.m, SIGN_BUF, text, SIGN_ROOM),
+    exe,
     string: (overlay, at) => overlayString(exe, overlay, at),
     name: disp => dataStrings(exe, [0x7ffe + disp])[0] ?? '',
   };
@@ -599,14 +609,17 @@ function arrive(st: Mm3State, turn: Turn) {
         const was = m.r8(g(-0x104a));
         m.w8(g(-0x104a), 1);
         let notes = '';
+        let told_: ItemMsg | null = null;
         const host: ItemHost = {
           key: w => {
             io.screen([...itemLines(st, w, 8), ...(notes ? [notes] : [])]);
+            const over = world.sound && itemShown(m, world.sound.exe, 8, w, told_);
+            if (over) for (const b of over.boxes) io.boxes?.over(b);
             const k = Number(turn.ask('shop', 'The packs are full.'));
             notes = '';
             return k;
           },
-          note: msg => { notes = itemMessage(st, msg); },
+          note: msg => { notes = itemMessage(st, msg); told_ = msg; },
           use: () => {},
           sound: n => turn.sound(n),
         };
@@ -977,7 +990,7 @@ export function viewOf(st: Mm3State): Mm3View {
     pictures: st.pictures, dark: m.r8(g(0x21fb)) !== 0,
     party: now.party,
     log: st.log, ask: st.ask && { kind: st.ask.kind, label: st.ask.label }, window: st.ask ? st.ask.window : st.window,
-    shown: st.ask ?? st.shown, sign: signOf(m, world.series(map)),
+    shown: st.ask ?? st.sub?.shown ?? st.shown, sign: signOf(m, world.series(map)),
   };
 }
 

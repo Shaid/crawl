@@ -262,6 +262,10 @@ The printer, the frame and the window open are ported and compared (game-rules 4
 
 Doors, the columns of training, temple, smithy, bank and tavern, and the jester are the program's windows (game-rules 45.4). Still ours: guild, item screens, arena, short notices, confirm dialog, member and casting screens, fight panel, quick reference.
 
+## Round 28 (2026-12-27): notices and the item screen's questions
+
+The item screen's notices and yes / no questions, its row prompt, the not-enough notices of the services and the shut doors are the program's windows (game-rules 45.5). Next, in order: the guild and its spell list; the item screen's page (its composed text already comes out of `rules30.py`'s runs) and the member page; information, finds, traps; casting and fight panel; moving service pictures.
+
 ## Order of work to a finished game
 
 Found by going through the ports' host calls and the event commands of the user's maps (106 maze records), not by

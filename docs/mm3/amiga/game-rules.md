@@ -962,8 +962,8 @@ saves, loads and gets on. Two things it met were taken back to the program:
 | Information page, character page box | `OV4+0xBE26`, `+0xB90C` | 58,1C,A0,D0; 50,1C,B0,78 | key | ours |
 | Casting screen and the spells' own windows | `OV8` (about 10 calls) | E2,0,5D,92 and others | keys | ours |
 | Roster, creation, inn sign-in | `OV3`, `OV6`, `OV4+0x14B04` | several | keys | ours (pages drawn by earlier ports, frames not these) |
-| Short notices (not enough, warnings, whom, hirelings' pay) | root `0xBEF6`, `OV4+0x808E`, `+0xB6F8`, `+0xC704`, `OV7` | 32,4C,D8,30 and near | key | ours |
-| Confirm dialog | `R+0x8A40` | 4B,24,AA,7E or 63,3B,8A,52 | Y, N, Esc | ours |
+| Short notices (not enough, warnings, whom, hirelings' pay) | root `0xBEF6`, `OV4+0x808E`, `+0xB6F8`, `+0xC704`, `OV7` | 32,4C,D8,30 and near | key | item screen, not-enough, shut door and full packs in (45.5); the rest ours |
+| Confirm dialog | `R+0x8A40` | 4B,24,AA,7E or 63,3B,8A,52 | Y, N, Esc | the item screen's in (45.5); the other askers ours |
 | Load-game picker, Corak's notes, memory and error screens, debug screens | root, `OV4+0xC068`, `+0xC9FA` | | | not ported |
 | Check out of the manual | `OV3+0x40` | | | left out on purpose, never read |
 
@@ -978,3 +978,12 @@ saves, loads and gets on. Two things it met were taken back to the program:
 - Click areas: x, y, width, height tables at `A4-0x31BE` (training), `-0x31F4` (bank), `-0x3182` (the others); the area's number is the key code. **code**.
 - Compared (`rules29.py`, made-up strings): 300 whole runs, 3,815 key waits, windows (all eight words) and their words equal, 0 different; null controls (another member, a moved window, a changed string) fail. **harness** for training, temple, smithy, bank, tavern menu and its three replies. The tavern's rumour and tip box, the food question, the jester's window, pictures, buttons and click areas are **code** grade; none was compared with the running game.
 - Not ported: the guild's windows, the smithy's item screen (`OV7`), the arena, the short notices `R+0xBEF6` / `OV4+0xB6F8` and the confirm dialog `R+0x8A40`: these stay our panels. Port: `tools/mm3/service-windows.ts`, `remake/town-windows.ts`.
+
+### 45.5 Notices and the item screen's questions (round 28)
+
+- `R+0xBEF6(text)`: window (0x2A,0x4C,0xE0,0x30; 1, 0x96, 4, 0x18) opened with a fixed root string and the text printed into it; any key. `OV4+0xB6F8(what, side, how)`: window (0x32,0x4C,0xD8,0x30), "not enough" (`how` 0) or "nothing to move" (1), words from two data-segment lists. `R+0x8A40(text, 0)`: window (0x63,0x3B,0x8A,0x52), a list of two answer buttons named in the string; Y, N, Esc or a button.
+- Item screen (overlay 7): the item's name `OV7+0x05CC`; "which item?" (0x32,0x67,0xD8,0x24), words by command and mode (`A4-0x455E`, 7 counts as 0); class refusal `OV7+0x087A` and worn-thing clashes `OV7+0x2764` in their own 0x32 window; the sell, buy, repair, identify and discard questions; the other messages through `R+0xBEF6`. A not-enough notice waits for its own key inside a deal.
+- Compared (`rules30.py`, every string overwritten by made-up text of the same length): 220 whole item screens, 1,157 windows at a key wait, all eight open words and the texts, 0 different; 12 short notices equal. Null controls (every string changed, another member) fail. **harness**. Correction: the item screen port went on after a not-enough notice without its key; `rules13.py --venue` now runs the notice and the vectors are regenerated.
+- In play: the smithy's and every item screen's notices and questions, a service's not-enough and nothing-to-move notices (now a key wait), shut bank, tavern, guild, temple and smithy, and full food packs (the choice of these strings by service is **code**). Click places of the two answers are **code**. Under them the list of things is still our panel.
+- Not ported: the list of what an identified item does (`OV7+0x4E08`) and its window; the "blocked" notice of a service; the notices of squares, rest, wages, the inn and the fight; the confirm askers outside the item screen.
+
