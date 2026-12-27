@@ -11,16 +11,17 @@ import { NATIVES, NATIVE_INFO } from '../natives.ts';
 import type { Decos, LevelFiles } from './level-data.ts';
 import { decorationHit, loadDecoration, tileLayers, view as viewDraw, type ViewMemory, type ViewOp } from '../view-draw.ts';
 import { campButton, floorButtons, throwAreas, inArea, needleTable, padAt, padButtons, rowAt, rowButtons, type PadButton } from '../frame.ts';
-import { giveItem, levelNative, killInBlock, swingSound, scriptTimers, setParty, useUp, lockParty, lookNative, padAction } from '../level-natives.ts';
+import { giveItem, levelNative, setWall, killInBlock, swingSound, scriptTimers, setParty, useUp, lockParty, lookNative, padAction } from '../level-natives.ts';
 import { campEnd, campPass, campStart, type CampHost, type CampState } from '../camp.ts';
 import { clearAt, clearMonsters, monsterTimer, MONSTER_TIMERS, TURN_STATE } from '../monster-turn.ts';
-import { changePoints, hurt, monsterBlow, partyLost, shockAll, timedTick } from '../monster-blow.ts';
+import { changePoints, experience, hurt, monsterBlow, partyLost, shockAll, timedTick } from '../monster-blow.ts';
 import { attack, attackNative } from '../attack.ts';
+import { breath, scriptNative, type ScriptHost } from '../script-natives.ts';
 import { flyingTimer, landThrown, launchNative, monsterShot, moveContents, throwHand, FLYING, FLY_PERIOD, FLY_SLOT, FLY_SLOTS, type FlyHost } from '../flying.ts';
 import { BLOOD, moveMonster, setState, type MonsterHost } from '../monsters.ts';
 import { deleteItem } from '../inventory.ts';
 import { defineKind, drawMonster, placeMonster, setShapes, FRAMES, KIND, KINDS, MONSTERS, PARTS, SLOT, VARIANTS, type MonsterView } from '../monsters.ts';
-import { drawItems, drop, placeOf, pickAt, pickDraws, pickUp, placeInLevel, placeLevel, putDown, storeLevel, type FloorHost, type FloorView } from '../floor.ts';
+import { drawItems, drop, placeOf, unlink, pickAt, pickDraws, pickUp, placeInLevel, placeLevel, putDown, storeLevel, type FloorHost, type FloorView } from '../floor.ts';
 import { drawItemShape, SCREEN_H, SCREEN_W } from '../blit.ts';
 import { newCompass, swingCompass, type Compass, type CompassOp } from '../compass.ts';
 import { chosenSpell, closeList, itemFunction, learnSpell, magicButton, newList, pickMember, pickNone, spellTable, strengthButton, within, type MagicHost, type Spell } from '../magic.ts';
@@ -120,7 +121,7 @@ export interface LolWorld { levels: LevelFiles[]; exe: Uint8Array; decos: Decos;
 export interface LolState {
   /** the member whose inventory page is open, or -1 */
   page: number;
-  world: LolWorld; level: number; g: LolRules; script: EmcScript; emc: EmcState | null;
+  world: LolWorld; level: number; /** the wall set on the walls: a level script may change to the second one */ wallSet: string; g: LolRules; script: EmcScript; emc: EmcState | null;
   events: LolEvent[]; tick: number; doorsAt: number;
   /** the program's 60 Hz clock as the monster timers see it, and when each of the two is next due */
   clock: number; due: [number, number]; /** the members' timed effects (record 3, period 15) */ effectsDue: number; /** the flying things (record 4, period 1) */ flyDue: number; /** a rest under way */ camp: CampState | null; missing: Record<number, number>; told: Set<string>;
@@ -153,8 +154,8 @@ const DOOR_TICKS = 5;
 const BUTTON = { flags: 0, needsMember: 0 };
 /** the level-start function of a level script (the program calls it with every event bit) */
 const INIT = 0x400;
-/** functions of the `.INI` scripts that load files the export has already taken out */
-const LOADING = new Set([10, 22, 86, 107, 148]);
+/** the function that loads a named file, which the export has already taken out */
+const LOADING = new Set([148]);
 
 function host(st: () => LolState) {
   return (name: string, args: number[]): number => {
@@ -202,6 +203,22 @@ function host(st: () => LolState) {
 }
 
 const s16 = (v: number) => (v << 16) >> 16;
+
+/** what the later levels' functions have done by routines ported elsewhere */
+function scriptHost(s: LolState): ScriptHost {
+  return {
+    sound: id => { if (id !== 0xffff) s.events.push({ type: 'sound', id }); },
+    soundAt: (id, b) => heard(s, id, b),
+    unlink: (item, b) => unlink(s.g, item, b, floor(s)),
+    crush: b => s.g.call('killMonsters', b),
+    setWall: (b, side, wall) => setWall(s.g, b, side, wall),
+    experience: (m, skill, amount) => experience(s.g, m, skill, amount, fighting(s)),
+    kindByte: (kind, at) => s.world.kinds?.[kind]?.[at] ?? 0,
+    message: (id, args) => { const m = named(getString(s.g, s.world.text, s.level, id), args, [partyName(s)]); say(s.g, s.world.text, s.talk, m.line, m.args); },
+    turn: dir => s.g.turn(dir, BUTTON),
+    finale: () => note(s, 'The game is finished here: the program starts its closing program, which the remake does not play.'),
+  };
+}
 
 /** `067a:02f5`: an effect from a block, fainter with the distance and behind walls, not heard past fifteen squares */
 function heard(s: LolState, id: number, block?: number): void {
@@ -276,7 +293,7 @@ function note(s: LolState, text: string): void {
   s.events.push({ type: 'note', text });
 }
 
-interface Held { ini: boolean; level: number; ip: number; w: [number, number][]; what: string; /** waiting for a timed script */ tim?: { slot: number; loop: boolean } }
+interface Held { ini: boolean; level: number; ip: number; w: [number, number][]; what: string; /** waiting for a timed script */ tim?: { slot: number; loop: boolean }; /** the scripts this one was run from, innermost first: each goes on when this has ended */ after?: Held[] }
 
 function timPorts(s: LolState): TimPorts {
   const text = (id: number) => getString(s.g, s.world.text, s.level, id);
@@ -293,6 +310,8 @@ function timPorts(s: LolState): TimPorts {
     sound: id => s.events.push({ type: 'sound', id }),
     scene: on => scene(s, on),
     random: () => s.g.rand(),
+    // `057f:08cd`: 0 and 2 fade out (the word is 1 or 2), 1 and 5 in (0); 3 and 4 leave it (code)
+    fade: what => { const word = [1, 0, 2, null, null, 0][what]; if (word !== null && word !== undefined) s.g.w16(0x20d5, word); },
     skipped: what => { s.missing[79] = (s.missing[79] ?? 0) + 1; note(s, `${what}.`); },
   };
 }
@@ -358,6 +377,7 @@ function timNative(k: number, s: LolState, e: EmcState, ask: { tim: Held['tim'] 
 /** one function of a script, run to its end or to a wait for the reader */
 function runFunction(s: LolState, e: EmcState, what: string, ini = false): void {
   if (s.held) return;                                    // one script waits at a time
+  const outer = s.emc;
   s.emc = e;
   const ask: { tim: Held['tim'] | null } = { tim: null };
   try {
@@ -366,7 +386,12 @@ function runFunction(s: LolState, e: EmcState, what: string, ini = false): void 
         const native = NATIVES[k];
         if (native) return native(s.g, state);
         // 2d2c:1613 loads the wall set: the files are chosen at export, its second and third word are the shading
-        if (k === 9) { s.shade = [state.arg(1), state.arg(2)]; return 1; }
+        if (k === 9) {
+          s.shade = [state.arg(1), state.arg(2)];
+          const set = scriptText(s, state.arg(0)).toLowerCase();
+          if (s.world.vmps[set]) s.wallSet = set;
+          return 1;
+        }
         // a sound (ITEM.INF's swing and miss), by its number
         if (k === 87) { s.events.push({ type: 'sound', id: state.arg(0) }); return 1; }
         // picture and timing only, nothing read back: 2 redraws the view, 6 waits, 95 runs the screen's upkeep,
@@ -385,7 +410,10 @@ function runFunction(s: LolState, e: EmcState, what: string, ini = false): void 
           move: (at, x, y) => moveMonster(s.g, at, x, y, host()),
         });
         if (set !== null) return set;
-        if (LOADING.has(k)) return 0;
+        const later = scriptNative(s.g, k, state, scriptHost(s));
+        if (later !== null) return later;
+        // 93 (`0fbe:333f`) frees the monsters' shapes: nothing to do here
+        if (LOADING.has(k) || k === 93) return 0;
         const item = itemNative(k, s, state);
         if (item !== null) return item;
         if (k === 122) s.tim.said = false;               // a new spoken line
@@ -400,6 +428,14 @@ function runFunction(s: LolState, e: EmcState, what: string, ini = false): void 
         note(s, `Script function ${k}${info ? ` (${info[0]})` : ''} is not ported yet.`);
         return 0;
       });
+      const inner = s.held as Held | null;
+      if (inner) {
+        // a script run from inside this one waits for the reader: this one goes on after it
+        const w: [number, number][] = [];
+        e.w.forEach((v, i) => { if (v) w.push([i, v]); });
+        (inner.after ??= []).push({ ini, level: s.level, ip: e.ip, w, what });
+        return;
+      }
       if (s.talk.waiting || ask.tim) {
         const w: [number, number][] = [];
         e.w.forEach((v, i) => { if (v) w.push([i, v]); });
@@ -412,7 +448,7 @@ function runFunction(s: LolState, e: EmcState, what: string, ini = false): void 
   } catch (err) {
     s.events.push({ type: 'error', text: `${what}: ${err instanceof Error ? err.message : String(err)}` });
   } finally {
-    s.emc = null;
+    s.emc = outer;
   }
 }
 
@@ -423,18 +459,32 @@ function resume(s: LolState, chosen: number): void {
   s.held = null;
   s.talk.waiting = false;
   s.talk.buttons = null;
-  const files = s.world.levels.find(l => l.level === h.level)!;
-  const e = new EmcState(h.ini ? loadEmc(files.ini) : s.script);
-  for (const [i, v] of h.w) e.w[i] = v;
-  e.ip = h.ip;
-  e.set(EMC.result, chosen);
-  runFunction(s, e, h.what, h.ini);
+  const goOn = (from: Held, result: number | null) => {
+    const files = s.world.levels.find(l => l.level === from.level)!;
+    const e = new EmcState(from.ini ? loadEmc(files.ini) : from.level === s.level ? s.script : loadEmc(files.inf));
+    for (const [i, v] of from.w) e.w[i] = v;
+    e.ip = from.ip;
+    if (result !== null) e.set(EMC.result, result);
+    runFunction(s, e, from.what, from.ini);
+  };
+  goOn(h, chosen);
+  // then the scripts it was run from, one after another
+  const rest = [...(h.after ?? [])];
+  while (rest.length && !s.held) goOn(rest.shift()!, null);
+  const waits = s.held as Held | null;
+  if (waits && rest.length) (waits.after ??= []).push(...rest);
   changeLevel(s);
 }
 
+/** how deep one script may run another before the remake stops (ours: the program's stack would end first) */
+const DEEPEST = 8;
+let depth = 0;
+
 /** 0845:1343: a level function runs when its event mask holds one of the flags */
 function runScript(s: LolState, fn: number, flags: number, item = 0, member = 0xffff, target = 0, wait = 0): void {
-  if (s.emc) return;                                     // a script's own natives do not start another here
+  // a script may run another: a step, a turn or a thing put down by a script runs the square's own (`0845:1343`
+  // gives each run a state of its own, code). A change of level asked for waits for the outermost one (ours)
+  if (depth >= DEEPEST) return;
   const e = new EmcState(s.script);
   e.reset();
   if (!e.start(fn) || !(flags & e.mask())) return;
@@ -445,8 +495,19 @@ function runScript(s: LolState, fn: number, flags: number, item = 0, member = 0x
   e.setVariable(4, wait & 0xffff);
   e.setVariable(5, fn);
   e.setVariable(6, (s.g.u8(L.lastDir) << 24) >> 24);
-  runFunction(s, e, `script ${fn}`);
-  changeLevel(s);
+  const nested = !!s.emc;
+  // one run from inside another, after an earlier one of them began to wait: it is run when that one has ended
+  const waits = s.held as Held | null;
+  if (nested && waits) {
+    const w: [number, number][] = [];
+    e.w.forEach((v, i) => { if (v) w.push([i, v]); });
+    (waits.after ??= []).push({ ini: false, level: s.level, ip: e.ip, w, what: `script ${fn}` });
+    return;
+  }
+  depth++;
+  try { runFunction(s, e, `script ${fn}`); }
+  finally { depth--; }
+  if (!nested) changeLevel(s);
 }
 
 function changeLevel(s: LolState): void {
@@ -485,6 +546,7 @@ function loadLevel(s: LolState, n: number): void {
   if (!files) throw new Error(`level ${n} is not extracted`);
   const g = s.g;
   s.level = n;
+  s.wallSet = files.wallSet;
   g.w8(0x7fe5, n);
   s.script = loadEmc(files.inf);
   g.ds.fill(0, L.blocks, L.blocks + 0x2800);
@@ -560,7 +622,7 @@ function jump(s: LolState, n: number): void {
 function makeState(world: LolWorld): LolState {
   const { ds, fs } = loadSegments(world.exe);
   const g = new LolRules({ call: host(() => st) }, ds, fs);
-  const st: LolState = { world, level: 0, g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, clock: 0, due: [...MONSTER_TIMERS.first], effectsDue: 0, flyDue: 0, camp: null, missing: {}, told: new Set(), kept: {}, pending: null,
+  const st: LolState = { world, level: 0, wallSet: '', g, script: { code: new Uint8Array(0), order: [], text: new Uint8Array(0) }, emc: null, events: [], tick: 0, doorsAt: 0, clock: 0, due: [...MONSTER_TIMERS.first], effectsDue: 0, flyDue: 0, camp: null, missing: {}, told: new Set(), kept: {}, pending: null,
     shapes: [], cache: new Uint8Array(0x1388), datName: '', shpName: '', doorName: '', shade: [0, 0], talk: emptyTalk(), held: null, champion: -1, pick: false, spell: null, caster: 0, tim: emptyTimRun(), compass: newCompass(), compassOps: [], pointer: null, page: -1 };
   return st;
 }
@@ -819,7 +881,7 @@ function viewMemory(s: LolState): ViewMemory {
   const exe = s.world.exe, g = s.g;
   // the eight light tables are not built here: their pointers carry the level, counted from 1, to the painter
   for (let i = 0; i < 8; i++) { g.w16(0x7c72 + 4 * i, i + 1); g.w16(0x7c74 + 4 * i, 0); }
-  return { g, vmp: s.world.vmps[s.world.levels.find(l => l.level === s.level)!.wallSet]!, far: (seg, ofs) => exe[0x3800 + seg * 16 + ofs] ?? 0, shape: ptr => shapeSize(s, ptr) };
+  return { g, vmp: s.world.vmps[s.wallSet]!, far: (seg, ofs) => exe[0x3800 + seg * 16 + ofs] ?? 0, shape: ptr => shapeSize(s, ptr) };
 }
 
 function floorView(s: LolState, m: ViewMemory): FloorView {
@@ -887,7 +949,9 @@ function fighting(s: LolState): FlyHost {
     shot: (at, code, facing) => {
       if (code & 0xc000) monsterShot(g, at, code, facing, h);
       else if (code === 1) shockAll(g, h);
-      else if (code === 4) note(s, 'A monster uses a ranged attack. This kind is not in yet.');
+      // the call for help prints its line (`0845:01c4`)
+        else if (code === 3) say(g, s.world.text, s.talk, getString(g, s.world.text, s.level, 0x401a), [], g.u8(0x21db + 2));
+        else if (code === 4) breath(g, { roll: (times, sides) => g.roll(times, sides), sound, hurt: (m, damage, by, skill, type) => { hurt(g, m, damage, by, skill, type, h); } });
     },
     attackScript: (m, item, target, wait) => itemScript(s, m, item, 0x400, target, wait),
     blockBlow: (block, member, item, target, wait) => runScript(s, block, 0x400, item, member, target, wait),
@@ -1012,7 +1076,7 @@ function loadMonsterShapes(s: LolState, file: string, slot: number, anim: number
 }
 
 /** script functions 12, 15 to 18 and 73; null for any other */
-const SHOW_ONLY = new Set([26, 36, 37, 38, 42, 74, 181, 57, 58, 99, 106, 140, 141, 142, 143, 188]);
+const SHOW_ONLY = new Set([26, 36, 37, 38, 42, 106, 142, 143, 152, 159, 164, 177, 181, 182, 185, 188]);
 
 function itemNative(k: number, s: LolState, e: EmcState): number | null {
   if (k === 114) return launchNative(s.g, Array.from({ length: 9 }, (_, i) => e.arg(i)), fighting(s));
@@ -1082,9 +1146,11 @@ function itemNative(k: number, s: LolState, e: EmcState): number | null {
   // the script asks for a piece of music by its number (100; 99 loads it, which the remake has no need of)
   if (k === 100) { s.events.push({ type: 'music', track: e.arg(0) }); return 1; }
   if (k === 99) { s.events.push({ type: 'load-music', track: e.arg(0) }); return 1; }
-  // sound (36, 42, 57, 58, 74, 99, 106), a picture effect (181), portraits (26), the pages of a scene (140 to 143) and the speaking of a sum (188): nothing a
-  // script reads back and nothing the remake shows (hyp, by name of the calls)
-  if (SHOW_ONLY.has(k)) return 1;
+  // pictures the remake does not show: portraits (26, 36, 42), screen pages (37, 38, 159, 185), a scene's buttons
+  // (142, 143), a burst of particles (152), a picture over the view (164), pictures and animations that wait
+  // (177, 182), a shake (181); a spoken sum (188) and stopping speech (106). Read from the code: none of them answers
+  // or writes anything a script reads
+  if (SHOW_ONLY.has(k)) { if (k === 106) s.events.push({ type: 'hush' }); return 1; }
   return null;
 }
 
@@ -1282,7 +1348,6 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     view(s) {
       const g = s.g, block = g.u16(L.party);
       const exe = s.world.exe;
-      const set = s.world.levels.find(l => l.level === s.level)!.wallSet;
       const draw = viewDraw(viewMemory(s));
       draw.walls(block, g.u16(L.dir));
       draw.scene();
@@ -1302,7 +1367,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
         return out;
       });
       return {
-        level: s.level, wallSet: set, block, x: block & 31, y: block >> 5, facing: g.u16(L.dir) & 3,
+        level: s.level, wallSet: s.wallSet, block, x: block & 31, y: block >> 5, facing: g.u16(L.dir) & 3,
         tiles: tileLayers(g.ds), ops: drawn, compass: g.u16(0x806a) & 0x4000 ? s.compassOps.slice() : [], pad: padButtons(exe), hasCompass: !!(g.u16(0x806a) & 0x4000),
         label: s.tim.label === null ? null : exitLabel(s, s.tim.label),
         spells: s.champion < 0 ? [] : [0, 1, 2, 3].flatMap(i => {
@@ -1325,7 +1390,7 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
     },
     save(s) {
       return new TextEncoder().encode(JSON.stringify({
-        v: 5, pick: s.pick, caster: s.caster, page: s.page, scene: s.g.fs[SCENE], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters), ...(k.flying ? [b64(k.flying)] : [])] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, fly: b64(s.g.ds.subarray(FLYING, FLY_END)), flyDue: s.flyDue, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
+        v: 5, pick: s.pick, caster: s.caster, page: s.page, set: s.wallSet, scene: s.g.fs[SCENE], layout: [s.g.fs[0x45], s.g.fs[0x46]], words: [s.g.u16(0x20d5), s.g.u16(0x2794), s.g.u16(0x2796)], champion: s.champion, party: [b64(s.g.fs.slice(RECORDS, RECORDS + 4 * RECORD)), b64(s.g.fs.slice(ITEMS, ITEMS + ITEM_COUNT * ITEM))], row: b64(s.g.ds.slice(ROW, HAND + 2)), talk: s.talk, held: s.held, shade: s.shade, tim: s.tim, level: s.level, shapes: s.shapes, cache: b64(s.cache), names: [s.datName, s.shpName, s.doorName], door: b64(s.g.fs.slice(0x58a, 0x592)), monsters: b64(s.g.fs.slice(MONSTERS, KINDS)), kept: Object.fromEntries(Object.entries(s.kept).map(([n, k]) => [n, [b64(k.blocks), b64(k.globals), ...(k.monsters ? [b64(k.monsters), ...(k.flying ? [b64(k.flying)] : [])] : [])]])), tick: s.tick, doorsAt: s.doorsAt, clock: s.clock, fly: b64(s.g.ds.subarray(FLYING, FLY_END)), flyDue: s.flyDue, due: s.due, effectsDue: s.effectsDue, camp: s.camp, turn: TURN_STATE.map(([a, b]) => b64(s.g.ds.subarray(a, b))), timers: b64(s.g.ds.subarray(...SCRIPT_TIMERS)), missing: s.missing,
         ds: SAVED.map(([at, n]) => b64(s.g.ds.subarray(at, at + n))),
       }));
     },
@@ -1362,6 +1427,12 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       s.champion = j.champion ?? 0;
       s.pick = !!(j as { pick?: boolean }).pick; s.caster = (j as { caster?: number }).caster ?? 0;
       s.g.fs[SCENE] = j.scene ?? 0;
+      // the scene's panel layout, the fade word and the cursors of functions 136 and 157
+      const extra = j as { layout?: number[]; words?: number[] };
+      extra.layout?.forEach((v, i) => { s.g.fs[0x45 + i] = v; });
+      extra.words?.forEach((v, i) => s.g.w16([0x20d5, 0x2794, 0x2796][i]!, v));
+      const set = (j as { set?: string }).set;
+      if (set && world.vmps[set]) s.wallSet = set;
       s.page = j.page ?? -1;
       if (j.row) s.g.ds.set(unb64(j.row), ROW);
       if (j.party) { const [r, i] = j.party.map(unb64); s.g.fs.set(r!, RECORDS); s.g.fs.set(i!, ITEMS); } else if (s.champion >= 0) join(s, s.champion);
@@ -1374,17 +1445,17 @@ export function makeLolEngine(levels: LevelFiles[] | null, assets?: Pick<LolWorl
       return [
         { area: 'steps, turns, passability', grade: 'harness' },
         { area: 'doors and wall switches', grade: 'harness', note: 'the click rectangle of a decoration included; the rectangle test itself read from the code; door timing read from the code' },
-        { area: 'level scripts', grade: 'harness', note: `the interpreter and ${Object.keys(NATIVES).length} of the game's functions; the others are reported and do nothing` },
+        { area: 'level scripts', grade: 'harness', note: `the interpreter and ${Object.keys(NATIVES).length} of the game's functions; those the later levels add (script-natives, harness); the rest only show something and are stepped over` },
         { area: 'level loading and level changes', grade: 'code', note: 'wall table and the level-change function harness; the order of a level\'s start read from the code' },
         { area: 'what a level keeps when left', grade: 'hyp', note: 'squares and global words; the program\'s own store is not traced' },
         { area: 'text and answers', grade: 'harness', note: 'unpacking, the font, line breaking and button places; which window and colour a line takes is read from the code; no speech, speaker names or portraits; answers asked from a timed script (.TIM) are not reached yet' },
         { area: '3D view', grade: 'harness', note: 'walls, decorations and doors as the program\'s draw calls; painted by ports of the drawer, tile blitter and shade tables (harness); things on the floor (the item pass, harness); monsters (their pass, harness)' },
         { area: 'monsters', grade: 'harness', note: 'kinds, placing, the view and their turn (noticing, walking, chasing, waiting before a blow) on the program\'s clock; when they are paused and what a level left keeps of them is ours' },
-        { area: 'monsters\' blows, hit points, falling, the lost party', grade: 'harness', note: 'to hit, damage, special effects, the members\' timed effects; of the ranged attacks one special kind is not ported; what the program shows when the party is lost is not ported' },
+        { area: 'monsters\' blows, hit points, falling, the lost party', grade: 'harness', note: 'to hit, damage, special effects, the members\' timed effects; what the program shows when the party is lost is not ported' },
         { area: 'things on the floor, in the hand and in the inventory row', grade: 'harness', note: 'lists, drawing, picking up and putting down; which click area is tried first is read from the code' },
         { area: 'things in flight (thrown, shot, moved by scripts)', grade: 'harness', note: 'flight, what stops it, landing and who is struck; the click areas that throw are read from the code' },
         { area: 'the party\'s attack, death of monsters, experience', grade: 'harness', note: 'with made-up weapon scripts; the user\'s ITEM.INF is run in play but not compared; the click areas and the mark of a blow are read from the code' },
-        { area: 'magic', grade: 'harness', note: 'the panel\'s buttons, costs, spells 0 to 2 and 4 to 9 and the healing\'s choice; spell 3 is not ported; spell pictures play but are not compared by pixels' },
+        { area: 'magic', grade: 'harness', note: 'the panel\'s buttons, costs, spells 0 to 9 and the healing\'s choice; spell pictures play but are not compared by pixels' },
         { area: 'shops, sound', grade: 'open' },
       ];
     },

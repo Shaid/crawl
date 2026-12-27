@@ -41,7 +41,9 @@ export async function loadAssets(json: <T>(path: string) => Promise<T | null | u
   const lj = await json<LevelsJson>('levels.json'), dj = await json<DecoJson>('deco.json');
   if (!lj || !dj) return null;
   const levels = parseLevels(lj), vmps: Record<string, Uint16Array> = {};
-  for (const set of new Set(levels.map(l => l.wallSet))) {
+  // a set with a number has a second one beside it that a level script changes to (level 22)
+  const sets = levels.flatMap(l => (/\d$/.test(l.wallSet) && l.wallSet.startsWith('yvel') ? ['yvel1', 'yvel2'] : [l.wallSet]));
+  for (const set of new Set(sets)) {
     const s = await json<SetJson>(`wallsets/${set}.json`);
     if (!s) return null;
     vmps[set] = vmpWords(s.vmp);

@@ -58,6 +58,8 @@ export interface TimPorts {
   /** the conversation starts or ends */
   scene(on: boolean): void;
   random(): number;
+  /** action 5: which fade of the colours (not shown) */
+  fade(what: number): void;
   /** something the remake does not do yet */
   skipped(what: string): void;
   /** action 3: a new item for the pack */
@@ -145,5 +147,8 @@ function exec(r: TimRun, p: TimPorts, a: number[]): void {
   else if (n === 10) p.clearText();
   else if (n === 11 || n === 12) p.music(a[1]!, n === 12);
   else if (n === 14) p.sound(a[1]!);
-  else if (n !== 2 && n !== 5 && n !== 9) p.skipped(`Timed-script action ${n} is not ported yet`);
+  // 5 fades the colours (its word is kept), 2 does nothing; 8 (view drawn again), 9 (screen upkeep), 15 and 16
+  // (a portrait moves or stops) are pictures the remake does not show
+  else if (n === 5) p.fade(a[1]!);
+  else if (n !== 2 && n !== 8 && n !== 9 && n !== 15 && n !== 16) p.skipped(`Timed-script action ${n} is not ported yet`);
 }

@@ -245,6 +245,32 @@ differs. Taken now: run the user's driver offline for clips (as `eotb3:sound` do
   lines; `-- --no-voices` leaves them out, `-- --voices-only` makes only them).
 - Open: nobody has listened; a TypeScript `ALFX.DRV`; scripts that wait for a line to end.
 
+## Round 29: the rest of the levels, from their scripts (2026-12-27)
+
+The closed list, by a probe of every script (29 levels, the things' script, the start-up script) and the 139 timed
+scripts (rules § 4.22 and § 9). Before: 30 functions unhandled, numbers from 10 of function 4, attack codes 3 and 4,
+the second wall set, scripts inside scripts, two timed actions. After: none. In the order of what play needs:
+
+| Order | What | Functions | State |
+|---|---|---|---|
+| 1 | changes the world | 51, 101, 132, 137, function 9 in play, attack code 4 | ported |
+| 1 | changes the party | 107, 160, 175 | ported |
+| 1 | a script's flow | scripts inside scripts, 4 (10 to 13), 50, 131, 136, 151, 153, 157, 163, 165, 168, 183 | ported |
+| 2 | words other code reads | 57, 58, 134, 140, 141, 166, 186, timed action 5 | ported (the words) |
+| 3 | shows or sounds | 29, 96, 121, 174, attack code 3, 105 (the end) | ported; 105 says it in the log |
+| 4 | shows only | 93, 142, 143, 152, 159, 164, 177, 181, 182, 185; timed actions 8, 15, 16 | stepped over |
+
+What is left to a game that can be finished:
+
+1. **The ending** (`FINALE.EXE`, a separate program): not looked at. Without it the game ends with a line.
+2. **Proof that the game can be finished.** Nothing has been played through past level 3 (aided). A route from a new
+   game to the end, with health refilled, is the next real test: it finds wrong behaviour that random play cannot.
+   Estimate 3 to 6 rounds, mostly on what stops the bot.
+3. **What scripts read and the remake answers its own way:** scripts do not wait for a line to end (187), a key wait
+   has come at once (129), a level change inside a nested script waits for the outer one.
+4. **Pictures not shown** (row 4 above) and the program's shop and lost-party screens: about 2 rounds, not needed to
+   finish.
+
 ## Estimate
 
 The inventory page is done. The first levels playable with fighting by hand weapons: about 9 rounds of this size

@@ -35,7 +35,7 @@ export function scriptTimers(g: LevelMemory, clock: number): number[] {
 }
 
 /** `130a:0360`: a square's wall on one side, or on all four (-1); a wall of automap kind 0x11 marks the square */
-function setWall(g: LevelMemory, block: number, side: number, value: number): void {
+export function setWall(g: LevelMemory, block: number, side: number, value: number): void {
   const at = 0x8203 + 10 * block;
   if (side === 0xffff) {
     for (let i = 0; i < 4; i++) g.w8(at + i, value);

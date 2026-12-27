@@ -169,8 +169,8 @@ included; **code**). Money is the signed word DS:81e0 with five coin piles at DS
 not compared). The numbers of a line spoken by function 122 follow its string number on the script's stack
 (**code**). One purchase has been made by mouse from a prepared state (the shop screen declared open); no way to
 that screen by walking has been found, and only two level functions both test and take money. No general sale was
-found in the scripts (one function takes the held thing and moves money; not tried). Sound, portraits and page
-effects of a shop (26, 36, 42, 57, 58, 99, 100, 106, 140 to 143, 188) are silent stand-ins (**hyp**). Leaving a shop
+found in the scripts (one function takes the held thing and moves money; not tried). Portraits and page
+effects of a shop (26, 36, 42, 142, 143, 188) are not shown (**code**; the others named here before are ported, § 4.22). Leaving a shop
 by walking: § 4.14.
 
 ### 4.4 The play screen (2026-12-27)
@@ -568,13 +568,13 @@ program's input holds the keys back was not checked in a running game.
 
 Script functions 4, 76, 90, 103, 104, 110 and 133 are ported (**harness**, `rules_oracle/partyfn.py`, 400 made-up cases,
 none without verdict; the movement routines, the die, the party's size and the maker and packer under 76 are stood in
-for). A script that a scripted step would start does not run inside the running one (**ours**; the program's may).
+for). A script that a scripted step would start did not run inside the running one until round 29 (§ 4.22).
 A probe of every function called by the scripts of levels 1 to 5 leaves one unhandled: 117 (`0fbe:22fb`), which
 goes through the things and monsters on a block and needs the flying things (since ported, § 4.17).
 
 Level 22 loads its walls from one archive holding two numbered sets (`YVEL1`, `YVEL2`); the export had looked for a set
 without a number and left the level out. Its 588 sampled views draw with the same calls as the program
-(`view-census.ts 7`, `view_levels.py 22`; null control 0 equal). Switching to the second set in play is not ported.
+(`view-census.ts 7`, `view_levels.py 22`; null control 0 equal). Switching to the second set in play: § 4.22.
 
 ### 4.16 Playing through level 3 (2026-12-27, round 23)
 
@@ -621,7 +621,7 @@ monster 157, party 78, range 83; item told of flight 243. Launches by member / m
 106, type 1 65 / 79 / 134. Null controls (changing the expected side): flights turned 90 of 100 differ, no wall stops
 them 44, the party a square off 93. One made-up world is cut short (the program's sum of harms for nobody reads stray
 memory: no verdict), and made-up weapon scripts in this mode do not read a monster's field (stray memory for an empty
-slot). Attack code 4 (`2da0:002a`, levels 19 and 21) is not ported. The program looks the flying size up in the kind
+slot). Attack code 4 (`2da0:002a`, levels 19 and 21): § 4.22. The program looks the flying size up in the kind
 table by the item's **number**; the port keeps that and takes no flag past the table's end.
 
 **Drawing** (`2cda` +0x1791, in the item pass; `floor.ts` `flightLook`): a kind with flag 0x1000 whose item has
@@ -791,6 +791,40 @@ come before the line has ended. V switches voices off and on. Music repeats wher
 neither ends nor repeats in 360 s is cut at 120 s and repeated whole. Effects are mixed as clips: they do not take a
 channel away from the music, and the FM clips are our OPL2 model, never compared with a chip.
 
+### 4.22 The later levels' functions, scripts inside scripts, the breath (2026-12-27, round 29)
+
+A probe of every function the scripts of all 29 levels, the things and the start-up name (175 numbers, 12,704 calls)
+left 30 unhandled. All are ported or stepped over now (§ 9). `tools/landsoflore/script-natives.ts`, **harness**
+(`rules_oracle/scripts29.py`, 1,800 made-up cases, 0 without verdict, all equal; changing the deciding argument makes
+each function that takes one disagree; drawing, sound and the ported routines under them are stood in for): functions
+4 (10 to 13), 29, 50, 51, 57, 58, 96, 101, 107, 131, 132, 134, 136, 137, 140, 141, 151, 153, 157, 160, 163, 165, 166,
+168, 174, 175, 183, 186 and the breath. 105 and 121 are **code**. Of 140 and 141 only the words a script can see are
+compared (DS:7fd6 bit 2, far 45 / 46), not the panels' places. Quirks kept as the program has them: 136 follows the
+block table by the thing's number; 165 looks at no member when one is named; the breath asks whether the member of a
+running counter is present and hurts the member of another.
+
+- **A script runs scripts** (**code**). `0845:1343` gives each run a state of its own, so a step, a turn or a thing
+  put down by a script runs the square's script inside the running one. One that waits for the reader holds those it
+  was run from, and those the same call still has to run, until it has ended. Stopped at a depth of 8 (ours); a
+  change of level asked for inside waits for the outermost script (ours; the program loads at once).
+- **Function 9** in play changes the wall set (level 22). **Attack code 3**, the call for help, prints its line;
+  **code 4** (`2da0:002a`, levels 19 and 21) hurts each member it reaches by the level's number plus 10.
+- **Timed scripts:** the user's 139 use commands 1, 2, 3, 6, 7, 20, 21, 23, 24, 25 and 29, all ported. Of the actions
+  of command 25, 5 (a colour fade: only DS:20d5 is kept), 8, 9, 15 and 16 only show something, 2 does nothing (**code**).
+- **Stepped over** (nothing a script reads is answered or written, **code**): 2, 6, 26, 27, 31, 32, 36 to 38, 42, 89,
+  93, 95, 106 (the remake stops its speech), 138, 139, 142, 143, 152, 159, 164, 177, 178, 181, 182, 185, 188; 10, 22,
+  86 and 148 load files the export has taken out. Not shown in consequence: fades, the shake, a burst of particles, a
+  picture laid over the view (164), full pictures (138, 139, 182), portraits and two animations. 152 draws from the
+  die in the program and not here. 129 answers at once (ours), 187 that no line is playing (ours).
+
+**Run over every level** (remake only, `build/lol-remake/r29/wander.ts`): each level loaded through its set-up
+scripts, random player commands, health refilled before every command and the party set on random squares (debug
+aids): 2,000 commands a level, twice. No exception, no script error, no function unanswered; a save read back gives
+the same bytes and the same next step (10 per level and run). The longest wait was a timed script of about 270
+commands that ends. This finds faults of ours that stop the engine, not wrong behaviour. The 15 level changes written
+with constant arguments arrive at their square (`links.ts`); 55 more call sites of function 60 take variables and
+were not asked for.
+
 ## 5. Clocks
 
 The sound library calls 2318:0002 at 60 Hz (2db6:0000, code); it counts 16 words at DS:384c. The program's timers are
@@ -846,12 +880,12 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 3 | `0fbe:0053` | 433 | 6 | dice | harness, ported |
 | 48 | `0fbe:0e81` | 396 | 8 | set one of the game's variables by number (square, direction, item in hand, ...) | harness, ported |
 | 56 | `0fbe:1239` | 307 | 1 | place a monster | harness, ported |
-| 14 | `2d50:0043` | 0 | 285 | - | open |
+| 14 | `2d50:0043` | 0 | 285 | one kind of item (start-up script) | code (`remake/kinds.ts`) |
 | 28 | `0fbe:0a4a` | 274 | 5 | the party's direction | harness, ported |
 | 18 | `0fbe:04a8` | 199 | 60 | a property of an item | harness, ported |
 | 17 | `0fbe:03fc` | 228 | 0 | make an item and put it into the level | harness, ported |
 | 83 | `0fbe:1a1d` | 211 | 0 | the item in hand | harness, ported |
-| 26 | `0fbe:08cb` | 209 | 0 | animate a character's portrait | hyp |
+| 26 | `0fbe:08cb` | 209 | 0 | run a portrait animation | code, stepped over (picture or sound only) |
 | 73 | `0fbe:181b` | 204 | 3 | make an item and put it in the empty hand | harness, ported |
 | 55 | `0fbe:1126` | 200 | 3 | copy a rectangle of the screen | code |
 | 148 | `2d2c:00b6` | 199 | 4 | load a named file (067a:084d) | hyp |
@@ -860,154 +894,154 @@ called are left out. 175 of 192 are called, 12704 calls; the 20 ported ones make
 | 35 | `0fbe:0b0f` | 173 | 0 | set the eight words of one of a character's entries (16 bytes each, from +0x15) | harness, ported |
 | 111 | `0fbe:1fa0` | 131 | 8 | print a message | code |
 | 99 | `0fbe:1df1` | 134 | 0 | sound or music call | hyp |
-| 36 | `0fbe:0c11` | 133 | 0 | a routine of the sound and speech unit (130a:0c28) | hyp |
+| 36 | `0fbe:0c11` | 133 | 0 | start a portrait animation | code, stepped over (picture or sound only) |
 | 27 | `2d5f:00de` | 121 | 0 | free a loaded animation | code |
 | 100 | `0fbe:1e0e` | 121 | 0 | sound or music call | hyp |
 | 49 | `0fbe:0f94` | 111 | 0 | open or shut the door of a block | harness, ported |
 | 15 | `0fbe:0341` | 108 | 2 | make an item | harness, ported |
 | 69 | `0fbe:170f` | 103 | 0 | set up to three answer buttons | code |
-| 6 | `0fbe:0273` | 90 | 2 | wait a number of ticks | stand-in (code) |
+| 6 | `0fbe:0273` | 90 | 2 | wait a number of ticks | code, stepped over |
 | 78 | `0fbe:1910` | 91 | 0 | load a timed animation script (.TIM) | code |
 | 80 | `0fbe:19e1` | 89 | 0 | release a timed animation script | code |
 | 117 | `0fbe:22fb` | 89 | 0 | move the things and monsters on a block to a block (§ 4.17) | harness, ported |
-| 4 | `0fbe:0168` | 85 | 0 | press the movement button of a number: step, turn, or step to a compass direction; 10 to 13 not ported | harness, ported |
+| 4 | `0fbe:0168` | 85 | 0 | press the movement button of a number: step, turn, step to a compass direction, or (10 to 13) turn to face one | harness, ported |
 | 34 | `0fbe:0aa2` | 85 | 0 | clear the text window | code |
-| 2 | `0fbe:014b` | 80 | 0 | redraw the view | stand-in (code) |
+| 2 | `0fbe:014b` | 80 | 0 | redraw the view | code, stepped over (picture or sound only) |
 | 12 | `0fbe:0322` | 68 | 12 | delete the item in hand | harness, ported |
 | 63 | `2d2c:00a7` | 78 | 1 | define a monster kind | harness, ported |
 | 11 | `2d2c:0093` | 76 | 1 | load a kind's shapes | harness, ported |
 | 79 | `0fbe:19ad` | 77 | 0 | run a timed animation script | hyp |
 | 47 | `0fbe:0dd3` | 69 | 6 | read one of the game's variables by number | harness, ported |
-| 106 | `0fbe:1f39` | 73 | 0 | - | open |
+| 106 | `0fbe:1f39` | 73 | 0 | stop speech and the speaker's window | code, ported (the sound stops) |
 | 60 | `2d2c:00ca` | 71 | 0 | change level: the new level, the square and the direction | harness, ported |
-| 42 | `0fbe:0d17` | 69 | 0 | - | open |
-| 58 | `0fbe:11db` | 64 | 3 | - | open |
+| 42 | `0fbe:0d17` | 69 | 0 | end a portrait animation | code, stepped over (picture or sound only) |
+| 58 | `0fbe:11db` | 64 | 3 | the colours fade in (DS:20d5 = 0) | harness, ported (not shown) |
 | 103 | `0fbe:1e6c` | 67 | 0 | the member who manages a skill, against a die, or -1 | harness, ported |
 | 65 | `0fbe:155a` | 55 | 11 | - | harness, ported |
-| 57 | `0fbe:11cb` | 58 | 6 | - | open |
+| 57 | `0fbe:11cb` | 58 | 6 | the colours fade out (DS:20d5 = 1) | harness, ported (the fade is not shown) |
 | 122 | `0fbe:24e9` | 60 | 0 | a spoken line with its text | code |
 | 72 | `0fbe:17d9` | 59 | 0 | set one of the three script timers | harness, ported |
-| 96 | `0fbe:1a93` | 57 | 0 | - | open |
+| 96 | `0fbe:1a93` | 57 | 0 | an effect from a square (the party's for -1) | harness, ported |
 | 114 | `0fbe:2188` | 54 | 3 | launch a thing into flight (§ 4.17) | harness, ported |
 | 52 | `0fbe:1063` | 55 | 0 | change a square's wall back and forth between two | harness, ported |
-| 41 | `0fbe:0c8a` | 49 | 3 | - | open |
+| 41 | `0fbe:0c8a` | 49 | 3 | a scene picture into the hidden page | code, ported |
 | 85 | `0fbe:1a27` | 49 | 0 | give a monster a thing to carry | harness, ported |
 | 91 | `0fbe:1b20` | 47 | 0 | do something to a monster (state, hit points, place, facing, flags) | harness, ported |
-| 147 | `2d5f:00c0` | 45 | 0 | - | open |
-| 95 | `0fbe:1cea` | 40 | 2 | run the screen's upkeep | stand-in (code) |
-| 139 | `2d5f:0098` | 42 | 0 | show a picture | stand-in (code) |
-| 70 | `0fbe:1784` | 40 | 1 | - | open |
-| 89 | `0fbe:1ad1` | 41 | 0 | let go of a picture buffer | hyp |
-| 138 | `2d5f:0093` | 40 | 0 | show a picture | stand-in (code) |
-| 107 | `2d2c:00c5` | 39 | 0 | - | open |
-| 146 | `2d5f:00bb` | 37 | 0 | - | open |
-| 19 | `0fbe:0677` | 9 | 27 | - | open |
-| 29 | `0fbe:319d` | 36 | 0 | - | open |
-| 9 | `2d2c:0089` | 35 | 0 | - | open |
+| 147 | `2d5f:00c0` | 45 | 0 | a shop's screen ends | code, ported |
+| 95 | `0fbe:1cea` | 40 | 2 | the screen's upkeep | code, stepped over (picture or sound only) |
+| 139 | `2d5f:0098` | 42 | 0 | show a picture | code, stepped over (picture or sound only) |
+| 70 | `0fbe:1784` | 40 | 1 | money received or paid | harness, ported |
+| 89 | `0fbe:1ad1` | 41 | 0 | let go of a picture buffer | code, stepped over (picture or sound only) |
+| 138 | `2d5f:0093` | 40 | 0 | show a picture | code, stepped over (picture or sound only) |
+| 107 | `2d2c:00c5` | 39 | 0 | set the lamp's level (DS:81dc), answer the old one | harness, ported |
+| 146 | `2d5f:00bb` | 37 | 0 | a shop's screen begins | code, ported |
+| 19 | `0fbe:0677` | 9 | 27 | read a member's field | harness, ported |
+| 29 | `0fbe:319d` | 36 | 0 | the champion's call (an effect picked by the place of a champion) | harness, ported |
+| 9 | `2d2c:0089` | 35 | 0 | the wall set of the level, and its shading; level 22 changes to its second set in play | code, ported (the set by name) |
 | 39 | `0fbe:0c5a` | 33 | 0 | the picture fades to black (`0845:08d9`; DS:20d5 = 2) | harness, ported (the fade is not shown) |
 | 30 | `2d2c:00de` | 31 | 0 | set a word (DS:0cf4) | harness, ported |
-| 10 | `2d2c:008e` | 29 | 0 | - | open |
-| 86 | `2d2c:00ac` | 29 | 0 | - | open |
-| 88 | `0fbe:177a` | 29 | 0 | - | open |
-| 174 | `2d7d:0025` | 28 | 0 | - | open |
+| 10 | `2d2c:008e` | 29 | 0 | load the grid file | code; done at export |
+| 86 | `2d2c:00ac` | 29 | 0 | load a file by name (2d2c:0000) | code; done at export |
+| 88 | `0fbe:177a` | 29 | 0 | wait for an answer | code, ported |
+| 174 | `2d7d:0025` | 28 | 0 | an effect, with a shake of the view | harness, ported (no shake) |
 | 102 | `0fbe:1e28` | 27 | 0 | how many things lie on a square | harness, ported |
 | 45 | `0fbe:0db9` | 26 | 0 | read one of the level's 16 global words | harness, ported |
 | 127 | `0fbe:25d1` | 25 | 1 | take a monster off the level | harness, ported |
-| 140 | `2d5f:009d` | 26 | 0 | - | open |
-| 132 | `0fbe:2798` | 25 | 0 | - | open |
+| 140 | `2d5f:009d` | 26 | 0 | a scene takes the panels (DS:7fd6 bit 2, far 45 / 46) | harness, ported (the state words; the panels are not redrawn) |
+| 132 | `0fbe:2798` | 25 | 0 | a wall takes the next of a list of numbers | harness, ported |
 | 92 | `0fbe:1c17` | 18 | 5 | - | harness, ported |
 | 150 | `0fbe:2a1f` | 21 | 1 | - | harness, ported |
 | 24 | `2d2c:00a2` | 21 | 0 | load the door pictures and set what each door stage lets through | harness, ported |
 | 133 | `0fbe:27f6` | 21 | 0 | does anybody have a thing of a kind (pack, hand, worn) | harness, ported |
-| 136 | `0fbe:2922` | 21 | 0 | - | open |
-| 141 | `2d5f:00a2` | 21 | 0 | - | open |
+| 136 | `0fbe:2922` | 21 | 0 | the next thing on a square that lies at a place (cursor DS:2794; follows the block table by the thing's number) | harness, ported |
+| 141 | `2d5f:00a2` | 21 | 0 | and gives them back | harness, ported (the state words) |
 | 46 | `0fbe:0d8c` | 20 | 0 | set one of the level's 16 global words | harness, ported |
 | 187 | `0fbe:33b5` | 9 | 11 | speak a recorded line, stop it, or ask whether one plays | code; no line is played, the two questions answered |
 | 110 | `0fbe:1f4e` | 19 | 0 | is the member of that number in the party | harness, ported |
-| 135 | `0fbe:28cc` | 19 | 0 | - | open |
-| 155 | `2d5f:00ca` | 18 | 0 | - | open |
-| 20 | `0fbe:079e` | 1 | 16 | - | open |
+| 135 | `0fbe:28cc` | 19 | 0 | arm a timed script's buttons | code, ported |
+| 155 | `2d5f:00ca` | 18 | 0 | clear it | code, ported |
+| 20 | `0fbe:079e` | 1 | 16 | set a member's field | harness, ported |
 | 21 | `2d2c:0098` | 17 | 0 | load a set of wall decorations (pictures and records) | harness, ported |
-| 22 | `2d2c:009d` | 17 | 0 | - | open |
+| 22 | `2d2c:009d` | 17 | 0 | load a file of the wall set (2d2c:035c) | code; done at export |
 | 68 | `0fbe:162c` | 17 | 0 | send a waiting monster to a place | harness, ported |
-| 82 | `2d5f:0115` | 17 | 0 | - | open |
-| 51 | `0fbe:313b` | 15 | 0 | - | open |
-| 81 | `2d5f:0110` | 15 | 0 | - | open |
-| 154 | `2d5f:00c5` | 15 | 0 | - | open |
-| 40 | `0fbe:0c6a` | 14 | 0 | - | open |
+| 82 | `2d5f:0115` | 17 | 0 | close it | code, ported |
+| 51 | `0fbe:313b` | 15 | 0 | set or clear a square's automap mark | harness, ported |
+| 81 | `2d5f:0110` | 15 | 0 | open a conversation | code, ported |
+| 154 | `2d5f:00c5` | 15 | 0 | set the far byte 0x44 | code, ported |
+| 40 | `0fbe:0c6a` | 14 | 0 | the play screen comes back after a fade | code, ported |
 | 53 | `2d2c:00d4` | 14 | 0 | load a decoration record | harness, ported |
 | 54 | `2d2c:00cf` | 14 | 0 | set the decoration number of the door walls | harness, ported |
 | 71 | `0fbe:17b8` | 14 | 0 | is the number at most the word at DS:81e0 | harness, ported |
 | 130 | `0fbe:269d` | 0 | 14 | somebody's words | code, ported (words only) |
-| 116 | `0fbe:22dc` | 13 | 0 | - | open |
-| 156 | `2d5f:00cf` | 13 | 0 | - | open |
-| 185 | `0fbe:33a8` | 13 | 0 | - | open |
-| 37 | `0fbe:0c40` | 10 | 2 | screen pages swapped (drawing) | code, stepped over |
-| 38 | `0fbe:0c4d` | 10 | 2 | screen pages swapped back (drawing) | code, stepped over |
+| 116 | `0fbe:22dc` | 13 | 0 | is the pack's row full | harness, ported |
+| 156 | `2d5f:00cf` | 13 | 0 | read it | code, ported |
+| 185 | `0fbe:33a8` | 13 | 0 | black out the view | code, stepped over (picture or sound only) |
+| 37 | `0fbe:0c40` | 10 | 2 | screen pages swapped | code, stepped over (picture or sound only) |
+| 38 | `0fbe:0c4d` | 10 | 2 | screen pages swapped back | code, stepped over (picture or sound only) |
 | 76 | `0fbe:1870` | 12 | 0 | make a thing and put it in the pack; dropped again when the pack is full | harness (stand-ins under it), ported |
-| 172 | `0fbe:2f13` | 12 | 0 | - | open |
+| 172 | `0fbe:2f13` | 12 | 0 | take a kind out of the row | harness, ported |
 | 176 | `0fbe:2f7d` | 1 | 10 | - | code, ported |
-| 189 | `0fbe:3457` | 11 | 0 | - | open |
+| 189 | `0fbe:3457` | 11 | 0 | a price | harness, ported |
 | 16 | `0fbe:037f` | 10 | 0 | put an existing item on a square | harness, ported |
 | 59 | `0fbe:122c` | 6 | 4 | the play screen comes back after a full picture | code, ported |
-| 134 | `0fbe:28b5` | 10 | 0 | - | open |
-| 152 | `0fbe:2aff` | 10 | 0 | - | open |
-| 163 | `0fbe:2e01` | 9 | 0 | - | open |
+| 134 | `0fbe:28b5` | 10 | 0 | set DS:4be0 (the timed script a click runs) | harness, ported |
+| 152 | `0fbe:2aff` | 10 | 0 | a burst of particles (draws from the die) | code, stepped over (picture or sound only) |
+| 163 | `0fbe:2e01` | 9 | 0 | read a byte of an animation's slot and clear it | harness, ported |
 | 178 | `2d5f:00ed` | 9 | 0 | set a picture's speed | stand-in (code) |
 | 109 | `0fbe:20c5` | 0 | 8 | - | harness, ported |
 | 123 | `0fbe:254c` | 8 | 0 | is the first monster with a tag no longer waiting | harness, ported |
-| 188 | `0fbe:342b` | 8 | 0 | - | open |
+| 188 | `0fbe:342b` | 8 | 0 | speak a sum | code, stepped over (picture or sound only) |
 | 75 | `2d74:002a` | 7 | 0 | somebody joins the party, or leaves it: the number, or its negative; leaving clears the first such member's present bit and, if it was the current one, makes the first current | harness, ported (the adding is compared in `party.py`) |
 | 112 | `0fbe:20df` | 4 | 3 | an item is used up: taken off its square if it lies on one, then freed | harness, ported |
 | 113 | `0fbe:2126` | 0 | 6 | - | harness, ported |
-| 179 | `2d5f:00e3` | 6 | 0 | - | open |
-| 181 | `0fbe:30f8` | 5 | 1 | - | open |
+| 179 | `2d5f:00e3` | 6 | 0 | lock the controls | code, ported |
+| 181 | `0fbe:30f8` | 5 | 1 | shake the view | code, stepped over (picture or sound only) |
 | 97 | `0fbe:1d58` | 3 | 2 | heal by a thing: a member or all | harness, ported |
 | 124 | `0fbe:25aa` | 5 | 0 | set the word at DS:20d7 | harness, ported |
-| 142 | `2d5f:00a7` | 5 | 0 | - | open |
+| 142 | `2d5f:00a7` | 5 | 0 | draw a scene's button | code, stepped over (picture or sound only) |
 | 173 | `0fbe:2f3f` | 0 | 5 | cast a spell for a thing or a member | harness, ported |
 | 190 | `0fbe:34b8` | 5 | 0 | the language of the texts (DS:20db, signed) | harness, ported |
 | 64 | `0fbe:151c` | 0 | 4 | - | harness, ported |
 | 90 | `0fbe:0110` | 4 | 0 | the table byte (DS:531e) for the wall on a side of a block | harness, ported |
 | 104 | `0fbe:1f05` | 4 | 0 | how many monsters are left | harness, ported |
-| 131 | `0fbe:2725` | 4 | 0 | - | open |
-| 143 | `2d5f:00ac` | 4 | 0 | - | open |
-| 151 | `0fbe:2a97` | 4 | 0 | - | open |
-| 153 | `0fbe:2ba4` | 4 | 0 | - | open |
-| 157 | `0fbe:2c12` | 4 | 0 | - | open |
+| 131 | `0fbe:2725` | 4 | 0 | how many monsters carry one of a list of tags | harness, ported |
+| 143 | `2d5f:00ac` | 4 | 0 | take it away | code, stepped over (picture or sound only) |
+| 151 | `0fbe:2a97` | 4 | 0 | the monster of a number on a square, or the first | harness, ported |
+| 153 | `0fbe:2ba4` | 4 | 0 | a point of a square as seen from a side | harness, ported |
+| 157 | `0fbe:2c12` | 4 | 0 | the members present, one a call (DS:2796) | harness, ported |
 | 158 | `0fbe:2c5c` | 3 | 1 | - | harness, ported |
 | 167 | `0fbe:2eca` | 3 | 1 | the block beside a block | harness, ported |
-| 180 | `2d5f:00e8` | 4 | 0 | - | open |
-| 31 | `2d5f:0124` | 3 | 0 | - | open |
-| 32 | `2d5f:0129` | 3 | 0 | - | open |
+| 180 | `2d5f:00e8` | 4 | 0 | free them | code, ported |
+| 31 | `2d5f:0124` | 3 | 0 | set up a clickable picture area | code, stepped over (picture or sound only) |
+| 32 | `2d5f:0129` | 3 | 0 | take it down | code, stepped over (picture or sound only) |
 | 115 | `0fbe:2290` | 2 | 1 | - | harness, ported |
 | 129 | `0fbe:2647` | 0 | 3 | has a key or click cut the wait short | stand-in: at once |
-| 165 | `0fbe:2e3f` | 3 | 0 | - | open |
-| 182 | `2d0a:002f` | 3 | 0 | - | open |
+| 165 | `0fbe:2e3f` | 3 | 0 | who has a thing of a kind (with a member named the program looks at nobody) | harness, ported |
+| 182 | `2d0a:002f` | 3 | 0 | a full picture that waits | code, stepped over (picture or sound only) |
 | 184 | `0fbe:336f` | 2 | 1 | - | code, ported |
-| 50 | `0fbe:0fe7` | 2 | 0 | - | open |
-| 93 | `0fbe:333f` | 2 | 0 | - | open |
+| 50 | `0fbe:0fe7` | 2 | 0 | has a member, in places 0 to 3, a thing whose use is 0 or 2 | harness, ported |
+| 93 | `0fbe:333f` | 2 | 0 | free the monsters' shapes | code; nothing to do |
 | 108 | `0fbe:2087` | 0 | 2 | - | harness, ported |
 | 120 | `2d86:0034` | 1 | 1 | the party learns a spell | harness, ported (the routine; the argument passing is read) |
-| 164 | `2d46:004d` | 2 | 0 | - | open |
+| 164 | `2d46:004d` | 2 | 0 | a picture laid over the view | code, stepped over (picture or sound only); not shown |
 | 171 | `0fbe:05fa` | 0 | 2 | change a thing's kind or value | harness, ported |
-| 186 | `2d5f:0138` | 2 | 0 | - | open |
-| 13 | `2d50:003e` | 0 | 1 | - | open |
+| 186 | `2d5f:0138` | 2 | 0 | the pointer's shape and its bit | harness, ported (the bit) |
+| 13 | `2d50:003e` | 0 | 1 | how many kinds of item there are (start-up script) | code (`remake/kinds.ts`) |
 | 62 | `0fbe:1515` | 0 | 1 | - | harness, ported |
 | 74 | `0fbe:308b` | 0 | 1 | the sound of a swing with a kind of thing | harness, ported |
 | 84 | `0fbe:3244` | 0 | 1 | can the member pay for a spell | harness, ported |
-| 101 | `0fbe:334b` | 1 | 0 | - | open |
-| 105 | `0fbe:3282` | 1 | 0 | - | open |
-| 121 | `0fbe:24b4` | 1 | 0 | - | open |
-| 125 | `2d77:0020` | 1 | 0 | - | open |
-| 126 | `0fbe:25c4` | 1 | 0 | - | open |
-| 137 | `0fbe:29f0` | 1 | 0 | - | open |
-| 159 | `0fbe:2cbe` | 1 | 0 | - | open |
-| 160 | `0fbe:2cf4` | 1 | 0 | - | open |
-| 166 | `0fbe:2e7d` | 1 | 0 | - | open |
-| 168 | `0fbe:2ec1` | 1 | 0 | - | open |
+| 101 | `0fbe:334b` | 1 | 0 | every monster on a square is taken away (`0845:155d`) | harness, ported |
+| 105 | `0fbe:3282` | 1 | 0 | the end: the program starts `FINALE.EXE` | code, ported as a line; the closing program is not ported |
+| 121 | `0fbe:24b4` | 1 | 0 | a line with numbers in the text window | code, ported |
+| 125 | `2d77:0020` | 1 | 0 | answers 1 | code |
+| 126 | `0fbe:25c4` | 1 | 0 | redraw | code, stepped over (picture or sound only) |
+| 137 | `0fbe:29f0` | 1 | 0 | a thing leaves its square's list (`07bc:0367`) | harness, ported |
+| 159 | `0fbe:2cbe` | 1 | 0 | redraw a member's panel, or all | code, stepped over (picture or sound only) |
+| 160 | `0fbe:2cf4` | 1 | 0 | one thing of a kind is taken from the row or a member | harness, ported |
+| 166 | `0fbe:2e7d` | 1 | 0 | fade in from another palette | harness, ported (the word) |
+| 168 | `0fbe:2ec1` | 1 | 0 | the current member | harness, ported |
 | 169 | `0fbe:2ef6` | 0 | 1 | a thing is put in the hand | code, ported |
 | 170 | `2cef:0039` | 0 | 1 | - | harness, ported (no picture) |
-| 175 | `2d5f:00d4` | 1 | 0 | - | open |
-| 177 | `0fbe:3081` | 1 | 0 | - | open |
-| 183 | `0fbe:3218` | 1 | 0 | - | open |
+| 175 | `2d5f:00d4` | 1 | 0 | experience up to the next level of a skill; answers the levels gained | harness, ported |
+| 177 | `0fbe:3081` | 1 | 0 | an animation with effects | code, stepped over (picture or sound only) |
+| 183 | `0fbe:3218` | 1 | 0 | the square beside a square | harness, ported |
