@@ -1,7 +1,7 @@
 # MM3 remake: showing the DOS VGA pictures
 
 Presentation only: the engine (Amiga rules, Amiga draw lists) is unchanged; no state, memory or dice are touched.
-Round 1 (everything outside the engine's files) is done; round 2 wires it into the shell. Grades: **harness** = compared
+Round 1 built the painter and the frame map; round 2 wired them into the shell. Grades: **harness** = compared
 with the DOS program's own code under Unicorn; **code** = read; **hyp** = guess.
 
 ## Pieces (`tools/mm3/dos/`)
@@ -14,8 +14,10 @@ with the DOS program's own code under Unicorn; **code** = read; **hyp** = guess.
 | `translate.ts`, `match.ts` | which DOS frame stands for each Amiga frame -> `engine/map.json` |
 | `compose.ts`, `bitmaps.ts` | an Amiga draw list painted with DOS pictures into an RGBA picture |
 | `compare.ts`, `listcompare.ts`, `render.ts`, `files.ts` | the measurements below (Node tools) |
+| `contact.ts` | contact sheets for looking at the frame map (`build/mm3-dos/`) |
+| `../remake/vga-layer.ts` | the shell's art layer |
 
-npm script (to add to `package.json`; run after `mm3:extract`, and again whenever that changes):
+npm script (in `package.json`; run after `mm3:extract`, and again whenever that changes):
 
 ```
 "mm3:extract:vga": "python3 tools/mm3/dos/vga_extract.py && npx tsx tools/mm3/dos/translate.ts",
@@ -69,8 +71,10 @@ This answers most of TODO `mm3-dos-blit-variants`: the other variants are clip, 
 - **Different pictures**: `flrbeam.pic`, `flrelec.pic` (Amiga kept for the latter), `shakle.pic` placement, `topj.vga`.
   Town wall sets are the same drawings recoloured (the DOS town is blue where the Amiga's is grey).
 - **Names**: `snowtree.vga` = DOS `snotree.vga`, `firelizrd.mon` = `firelzrd.mon`. No DOS file under the same name:
-  `scroll.dat` (window border), the ending film's files (the DOS ending is a different film), `guild.out`, `train.out`
-  (DOS has `guild1/2.out`, `train1..4.out`: which to use is open).
+  `scroll.dat` (window border), the ending film's files (the DOS ending is a different film).
+- **Split pictures**: the DOS game holds `guild.out` in `guild1/2.out` and `train.out` in `train1..4.out`. The
+  extractor keeps them as `name`, `name#1`, ...; the matcher looks through all their frames and takes the closest
+  (the map's `p`). All 16 frames of the two were looked at and agree (the DOS program itself was not read).
 - **Raw screens** (7): the DOS ones are 320x200 bytes. `back.raw` is the same layout (colour closeness 0.95).
 - **Fonts**: the DOS font is not decoded; keep the Amiga disk fonts.
 
@@ -83,9 +87,12 @@ centred on the Amiga picture's bottom line. Amiga bits 14/15 (storage form) are 
 as `R+0x2398` does. Water: the DOS sheet once, before the first item that is not sky. Without a DOS picture the Amiga's
 is painted in the Amiga's colours (`painter.fallbacks` lists them).
 
-`map.json` is worked out from the pictures (silhouette and colour at the same place), not typed in. 277 files, 1,795
-frames, 539 under another number or form. Grade: looked at for walls, scenery and a few monsters; **not** looked at frame
-by frame. Attack frames of monsters with look-alike frames may be off by one pose.
+`map.json` is worked out from the pictures (silhouette and colour at the same place), not typed in. 279 files, 1,811
+frames, 548 under another number or form. Looked at by contact sheet, frame by frame: all 81 monster files (no wrong
+pose found; the blurred frames of `ghost.mon` are the least certain), the two split town pictures, the outdoor scenery,
+`global.icn`, `pow11/12.icn`, `hpbars.icn`, `charpow.icn`. The far sizes of outdoor scenery (frames 3, 4, 7, 8) are
+stand-ins: the DOS version has no ready-made picture, so a shrunk one of about that size is used and its outline differs.
+**Not** looked at: walls frame by frame, indoor objects, faces.
 
 ## Amiga list or DOS list?
 
@@ -108,39 +115,29 @@ compared with the running DOS game.
 All items of 22,016 views (368,725): 15 name no picture (a ground slot the map leaves empty; the Amiga painter skips
 them too); only `flrelec.pic` fell back.
 
-## Wiring round
+## In the shell
 
-**Switch**: off by default; `?mm3art=vga`, F9 (no MM3 key uses it), kept in the title store (`art`: `vga` / `amiga`), as
-`ctx.store` keeps `music`. Offer it only if `dosvga/engine/sheets.json` and `map.json` load; otherwise say the command.
-The shell's `assetBase` is the Amiga folder: the DOS folder is its sibling.
+Off by default. F9, or `?mm3art=vga`; kept in the title store (`art`). Without the DOS assets one status line names the
+command. There is **no mouse control**: the shell's place for a title's switches belongs to the shared screens, which MM3
+does not use, and `ctx.side` is shown with the debug views only.
 
-**Layers** (the surface is true colour, so each picture brings its own palette):
-
-1. art layer, RGBA: DOS `back.raw`, then the view list, then panel and strip lists through `VgaPainter`;
-2. the existing index screen, started as `CLEAR` (255, `draw.ts`) instead of `back`, takes everything the shell draws
-   itself (names, boxes, windows, signs, text);
-3. per pixel: index screen where it is not 255 (Amiga palette), else the art layer.
-
-**Places in `view-factory.ts` that ask for a picture**:
-
-| Place | VGA mode |
+| Picture | Pictures used with the switch on |
 |---|---|
-| `screen.set(back)` | fill 255; art layer starts as DOS `back.raw` |
-| `paintView(screen, ...)` | `painter.paintList(art, draws, d => sheetName(d.sheet, v))` |
-| `paintList(screen, [...panelList, ...strip], frameSheet)` | same, on the art layer |
-| `innPage` / `portrait()` (drawn over our black boxes) | paint to the art layer **and** set those pixels of the index screen back to 255: `blit` needs a cover output |
-| `paintScreenText`, `paintBoxes` (program windows with faces, frames) | stay Amiga in the first cut; later pass them a picture source that knows both |
-| monster bars, rings, own boxes, `drawText` | unchanged |
-| film, title, lost-party scene (`FilmPlayer`, `TitleScreen`) | stay Amiga (DOS has another film and title) |
-| the final palette loop | the two-layer merge |
+| backdrop, view (walls, objects, monsters, missiles, water), control panel, party strip, faces, bars | DOS |
+| the program's windows: speakers' faces and frames, yes / no and column buttons, service pictures | DOS |
+| their fill, patterns, border (`scroll.dat`) and text; our own windows, names on the bars | unchanged |
+| title and menu, ending film, lost party's scene | Amiga |
 
-Also: the redraw key must include the switch; `again` items are handled inside `VgaPainter` per list, so paint each list
-with one call; the first paint of a picture decodes it (cached after).
+Two layers: a true-colour picture (`vga-layer.ts`) under the colour-index screen, which starts as 255 and takes what the
+shell draws itself; painting a picture puts 255 back where it lands. `tools/mm3/__tests__/art-switch.test.ts` runs 600
+keys through the view over several maps with the switch off, on and toggled: the saved games are equal byte for byte.
+
+A redraw of the whole screen in Node took about 2 to 4 ms with the DOS pictures and 10 to 20 ms with the Amiga's (the
+Amiga path's final loop is the slow part).
 
 ## Open
 
-- Which DOS pictures stand for `guild.out` and `train.out`.
-- DOS shrink levels and positions for objects and monsters (the DOS program's own composer for them is not traced).
-- A frame-by-frame look at `map.json`, monsters above all.
-- DOS font, title, film; windows' frame art.
+- DOS shrink levels and positions for objects and monsters: `MM3.EXE` is packed and its composer was not read.
+- A mouse control for the switch (needs a hook in `tools/remake`).
+- DOS font, title, film; windows' border art.
 - Not compared with the running DOS game.

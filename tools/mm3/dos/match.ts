@@ -9,8 +9,11 @@
 import { amigaBitmap, amigaForm, amigaFrames, columns, dosBitmap, type Bitmap } from './bitmaps.ts';
 import { frameCount, type Patterns } from './paint.ts';
 
-/** `f` DOS frame, `m` 1 = draw it mirrored (on top of the item's own), `s` shrink levels added, `half` = only the Amiga's columns */
-export interface Stand { f: number; m?: 1; s?: number; half?: 1 }
+/**
+ * `f` DOS frame, `m` 1 = draw it mirrored (on top of the item's own), `s` shrink levels added, `half` = only the Amiga's
+ * columns, `p` = which of the DOS files the frame stands in, where the DOS game has one picture's frames in several
+ */
+export interface Stand { f: number; m?: 1; s?: number; half?: 1; p?: number }
 /** per file: one entry per Amiga frame; null = the file's pictures have nothing in common, keep the Amiga's */
 export type FrameMap = Record<string, Stand[] | null>;
 
@@ -54,13 +57,16 @@ const SAME = 0.6;
 /** a file none of whose frames overlaps the DOS one by this much, at any number, holds something else */
 const NOTHING = 0.15;
 
-export function matchFile(name: string, amiga: Uint8Array, dos: Uint8Array, tables: Uint8Array, patterns: Patterns, pal: Palettes): Stand[] | null {
-  const na = amigaFrames(amiga), nd = frameCount(dos);
+export function matchFile(name: string, amiga: Uint8Array, dos: Uint8Array | readonly Uint8Array[], tables: Uint8Array, patterns: Patterns, pal: Palettes): Stand[] | null {
+  // several DOS files under one Amiga name (`guild1.out`, `guild2.out`): their frames are numbered through here
+  const parts = dos instanceof Uint8Array ? [dos] : dos;
+  const all = parts.flatMap((sheet, p) => Array.from({ length: frameCount(sheet) }, (_, f) => ({ sheet, p, f })));
+  const na = amigaFrames(amiga), nd = all.length;
   const drawn = new Map<number, Bitmap>();
   const get = (f: number, m: number, s: number) => {
     const k = f * 8 + m + 2 * s;
     let b = drawn.get(k);
-    if (!b) drawn.set(k, b = dosBitmap(dos, f, m | (s << 8), patterns));
+    if (!b) drawn.set(k, b = dosBitmap(all[f]!.sheet, all[f]!.f, m | (s << 8), patterns));
     return b;
   };
   let overlapMost = 0;
@@ -81,6 +87,15 @@ export function matchFile(name: string, amiga: Uint8Array, dos: Uint8Array, tabl
     const first = score({ f: usual });
     let best: Stand = { f: usual }, top = first, fitted = false;
     const wall = /wl\d\.vga$/.test(name), monster = name.endsWith('.mon'), sizes = !wall && !monster && na > nd;
+    if (parts.length > 1) {
+      // the backdrop is most of every frame, so the closest one wins, however little it wins by
+      for (let f = 0; f < nd; f++) {
+        const v = score({ f });
+        if (v > top + 1e-9) { best = { f }; top = v; }
+      }
+      out.push(best);
+      continue;
+    }
     // the usual one is near enough to the best there can be, or nothing about the file says it could be another
     if (first < 0.9 && (wall || monster || sizes)) {
       // a far size stored ready-made: only a DOS picture shrunk to about that size stands for it
@@ -108,5 +123,6 @@ export function matchFile(name: string, amiga: Uint8Array, dos: Uint8Array, tabl
     }
     out.push(fitted || (top >= SAME && top > first + PREFER) ? best : { f: usual });
   }
-  return overlapMost < NOTHING ? null : out;
+  if (overlapMost < NOTHING) return null;
+  return out.map(s => (all[s.f]!.p ? { ...s, f: all[s.f]!.f, p: all[s.f]!.p } : { ...s, f: all[s.f]!.f }));
 }

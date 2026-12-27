@@ -1,6 +1,6 @@
 //** The shell picture: the program's play screen (backdrop, view, control panel, party strip) with our own windows inside the view's opening, in the game's font. */
 import type { ViewContext, ViewSurface } from '../../remake/registry';
-import { frameSheet, paintList, paintView, type ScreenJson } from './draw';
+import { frameSheet, paintList, paintView, sheetName, type ScreenJson } from './draw';
 import { drawText, loadFont, textWidth, wrapText, type Font } from './font';
 import { faceFile, rectAt, viewAreaAt, type Rect } from '../frame';
 import { HIT_KEY } from '../roster';
@@ -14,6 +14,7 @@ import { FilmPlayer } from './film.ts';
 import { TitleScreen } from './title.ts';
 import { paintBoxes, paintScreenText, type BoxArt } from './boxes.ts';
 import { AUTOSAVE } from '../../remake/slots.ts';
+import { VgaLayer } from './vga-layer.ts';
 
 /** the commands the nine buttons stand for outside a fight, as their keys (`OV4+0x7C52`) */
 const OUTSIDE = [...'SCRBDVMIQ'].map(c => c.charCodeAt(0));
@@ -60,8 +61,30 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
     ctx.setStatus(`Music ${music ? 'on' : 'off'}, effects ${effects ? 'on' : 'off'}.`);
     return true;
   };
+  // the DOS version's pictures: off by default, F9, kept in the title's store. The shell has no place for a title's own
+  // switches outside the shared screens (`ctx.side` is shown with the debug views only), so there is no button.
+  const wanted = new URLSearchParams(globalThis.location?.search ?? '').get('mm3art') ?? ctx.store?.get('art');
+  let artVga = wanted === 'vga', vga: VgaLayer | null = null, artMissing = false;
+  const NO_ART = 'The DOS pictures are not there: run npm run mm3:extract:vga.';
+  const toggleArt = () => {
+    if (artMissing) { ctx.setStatus(NO_ART); return; }
+    artVga = !artVga;
+    ctx.store?.set('art', artVga ? 'vga' : 'amiga');
+    ctx.setStatus(artVga ? 'DOS pictures.' : 'Amiga pictures.');
+    last = '';
+  };
+  void VgaLayer.load(ctx.assetBase, sheets).then(layer => { vga = layer; }, () => {
+    artMissing = true;
+    if (artVga) ctx.setStatus(NO_ART);
+  });
+  /** the layer the picture being composed goes to; null = the Amiga's pictures */
+  let dos: VgaLayer | null = null;
   const screenOf = (v: Mm3View) => v.screen?.kind ?? (v.inn?.screen === 'roster' ? v.inn.stage : null);
-  const portrait = (place: number, x: number, y: number) => paintList(screen, sheets, [{ sheet: place, x, y, flags: 0, frame: 0 }], d => faceFile(d.sheet, sheets.faces));
+  const portrait = (place: number, x: number, y: number) => {
+    const list = [{ sheet: place, x, y, flags: 0, frame: 0 }];
+    if (dos) dos.paint(screen, list, d => faceFile(d.sheet, sheets.faces));
+    else paintList(screen, sheets, list, d => faceFile(d.sheet, sheets.faces));
+  };
   type Box = (x: number, y: number, w: number, h: number, ink: number) => void;
   type Text = (t: string, x: number, y: number, ink?: number, f?: Font) => number;
   /** the roster screen, creation and a member's page, over the view's opening: our layout, the game's faces and font */
@@ -271,6 +294,10 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
     },
     // a typed answer is collected here and sent whole
     key(e) {
+      if (e.code === 'F9' && !e.ctrl && !e.alt && !e.meta) {
+        if (e.type === 'down') toggleArt();
+        return true;
+      }
       if (title || titleDue) {
         // the shell keeps every chord, the program's Ctrl+Q (leave) among them
         if (e.ctrl || e.alt || e.meta) return false;
@@ -351,16 +378,28 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const step = v.frames.length > 1 ? Math.floor(performance.now() / 200) % v.frames.length : 0;
       const last2 = v.log[v.log.length - 1] ?? '', said = `${v.log.length}:${last2}:${v.minutes}:${v.fight?.actor}`;
       if (said !== spoken.said) spoken = { said, line: last2, until: performance.now() + REPORT_MS };
-      const key = `${flying ? `m${at}` : showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
+      dos = artVga ? vga : null;
+      const key = `${dos ? 'D' : 'A'}${flying ? `m${at}` : showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
       if (key === last) return;
       last = key;
-      screen.set(back);
-      paintView(screen, sheets, { ...v, draws: showing ?? v.frames[step] ?? v.draws });
+      const list = { ...v, draws: showing ?? v.frames[step] ?? v.draws };
+      if (dos) {
+        dos.start(screen);
+        dos.paint(screen, list.draws, d => sheetName(d.sheet, list));
+      } else {
+        screen.set(back);
+        paintView(screen, sheets, list);
+      }
       // a pressed button shows the second frame of its pair for a moment
       const down = performance.now() < pressed.until ? v.frame.buttons[pressed.button] : undefined;
       const panelList = v.frame.panel.map(d => (down && d.x === down[0] && d.y === down[1] && d.sheet !== v.frame.panel[0]?.sheet ? { ...d, frame: d.frame + 1 } : d));
-      paintList(screen, sheets, [...panelList, ...v.frame.strip], d => frameSheet(d.sheet, v.frame.roster, sheets.faces));
+      const frameName = (d: { sheet: number }) => frameSheet(d.sheet, v.frame.roster, sheets.faces);
+      if (dos) dos.paint(screen, [...panelList, ...v.frame.strip], frameName);
+      else paintList(screen, sheets, [...panelList, ...v.frame.strip], frameName);
       const windows = boxArt(), boxes = windows ? v.shown.boxes ?? [] : [], own = windows && v.shown.boxed;
+      // the faces, frames and pictures of the program's windows go to the same layer
+      const layer = dos;
+      if (windows) windows.picture = layer ? (into, item) => layer.paint(into, [item], i => i.sheet) : undefined;
       if (windows && v.shown.screen) paintScreenText(screen, windows, v.shown.screen.text, v.shown.screen.lists);
       if (windows && v.sign && !v.fight) paintScreenText(screen, windows, v.sign.text, v.sign.lists);
       shown = v;
@@ -439,7 +478,8 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
         if (v.shown.prompt === 'any') hot.push({ rect: [0, 0, 320, 200], code: 'KeyY' });
         else for (const [i, code] of (['KeyY', 'KeyN'] as const).entries()) { const at = v.frame.buttons[i]; if (at) hot.push({ rect: at, code }); }
       }
-      for (let i = 0; i < screen.length; i++) image.data.set([...(sheets.palette[screen[i]!] ?? [0, 0, 0]), 255], i * 4);
+      if (dos) dos.merge(screen, sheets.palette, image.data);
+      else for (let i = 0; i < screen.length; i++) image.data.set([...(sheets.palette[screen[i]!] ?? [0, 0, 0]), 255], i * 4);
       c.putImageData(image, 0, 0);
     },
     dispose() { stream?.stop(); },

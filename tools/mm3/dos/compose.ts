@@ -13,6 +13,9 @@ import { amigaFrames, cellBitmap, columns, dosBitmap, type Bitmap } from './bitm
 import { aligned, type FrameMap, type Stand } from './match.ts';
 import type { Patterns } from './paint.ts';
 
+/** what the painter reads of a draw list's item (its sheet is named by the caller) */
+export type Item = Pick<Draw, 'x' | 'y' | 'frame' | 'flags' | 'again'>;
+
 export interface VgaArt {
   amiga: { palette: number[][]; files: ReadonlyMap<string, Uint8Array>; tables: Uint8Array };
   dos: { palette: number[][]; patterns: Patterns; files: ReadonlyMap<string, Uint8Array> };
@@ -46,7 +49,8 @@ export class VgaPainter {
     const cell: Cell | null = bytes && frame < amigaFrames(bytes) ? prepare(bytes, frame, flags, this.art.amiga.tables) : null;
     const own = cell ? cellBitmap(cell) : null;
     r = own ? { bitmap: own, palette: this.art.amiga.palette, x: own.x, y: own.y, vga: false } : null;
-    const sheet = this.art.dos.files.get(name), stand: Stand | undefined = this.art.map[name]?.[frame];
+    const stand: Stand | undefined = this.art.map[name]?.[frame];
+    const sheet = stand && this.art.dos.files.get(stand.p ? `${name}#${stand.p}` : name);
     if (own && sheet && stand) {
       // Amiga flag bits 14 and 15 say how the cell is stored; 8..9 are the shrink level
       const level = Math.min(3, ((flags >> 8) & 3) + (stand.s ?? 0));
@@ -62,9 +66,12 @@ export class VgaPainter {
     return r;
   }
 
-  /** paint a list over `rgba` (320x200x4); returns the items that named no picture */
-  paintList(rgba: Uint8ClampedArray | Uint8Array, list: readonly Draw[], nameOf: (d: Draw) => string | null): Draw[] {
-    const missed: Draw[] = [];
+  /**
+   * paint a list over `rgba` (320x200x4); returns the items that named no picture. `cover` (320x200) gets 255 at every
+   * pixel written: the shell's index screen, so that the picture shows through what was drawn there before it.
+   */
+  paintList<T extends Item>(rgba: Uint8ClampedArray | Uint8Array, list: readonly T[], nameOf: (d: T) => string | null, cover?: Uint8Array): T[] {
+    const missed: T[] = [];
     const water = this.art.dos.files.get(WATER);
     let wet = water !== undefined && list.some(d => nameOf(d) === WATER);
     let last = null as Kept | null;
@@ -72,7 +79,7 @@ export class VgaPainter {
       const name = nameOf(d);
       if (wet && water && name && !SKY.test(name)) {
         const b = dosBitmap(water, 0, 0, this.art.dos.patterns);
-        blit(rgba, b, this.art.dos.palette, WATER_AT[0] + b.x, WATER_AT[1] + b.y, false);
+        blit(rgba, b, this.art.dos.palette, WATER_AT[0] + b.x, WATER_AT[1] + b.y, false, cover);
         wet = false;
       }
       if (name === WATER && water) continue;
@@ -82,14 +89,14 @@ export class VgaPainter {
       if (!ready || !name) { missed.push(d); continue; }
       last = { ready, name: kept?.name ?? name };
       if (!ready.vga) this.fallbacks.add(last.name);
-      blit(rgba, ready.bitmap, ready.palette, d.x + ready.x, d.y + ready.y, (d.flags & 0x7f) !== 0);
+      blit(rgba, ready.bitmap, ready.palette, d.x + ready.x, d.y + ready.y, (d.flags & 0x7f) !== 0, cover);
     }
     return missed;
   }
 }
 
 /** rows and columns outside the picture are left out; `clip` = the view window, columns 8..223 */
-export function blit(rgba: Uint8ClampedArray | Uint8Array, b: Bitmap, palette: number[][], left: number, top: number, clip: boolean): void {
+export function blit(rgba: Uint8ClampedArray | Uint8Array, b: Bitmap, palette: number[][], left: number, top: number, clip: boolean, cover?: Uint8Array): void {
   const from = clip ? 8 : 0, to = clip ? 224 : 320;
   for (let y = Math.max(0, -top); y < b.h && top + y < 200; y++) {
     for (let x = Math.max(0, from - left); x < b.w && left + x < to; x++) {
@@ -100,6 +107,7 @@ export function blit(rgba: Uint8ClampedArray | Uint8Array, b: Bitmap, palette: n
       rgba[at + 1] = c[1]!;
       rgba[at + 2] = c[2]!;
       rgba[at + 3] = 255;
+      if (cover) cover[at >> 2] = 255;
     }
   }
 }

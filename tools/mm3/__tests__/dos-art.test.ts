@@ -43,8 +43,16 @@ describe.skipIf(![A, D, M].every(p => existsSync(p)))('MM3 VGA art, the user\'s 
 
   it('names a DOS frame that exists for every Amiga frame, and few files have none', () => {
     const { map, dos } = art();
-    for (const [name, stands] of Object.entries(map)) for (const s of stands ?? []) expect(s.f).toBeLessThan(frameCount(dos.files.get(name)!));
+    for (const [name, stands] of Object.entries(map)) for (const s of stands ?? []) expect(s.f).toBeLessThan(frameCount(dos.files.get(s.p ? `${name}#${s.p}` : name)!));
     expect(Object.values(map).filter(v => v === null).length).toBeLessThan(3);
+  });
+
+  it('takes the frames of a picture the DOS version holds in several files from more than one of them', () => {
+    const { map, dos } = art();
+    for (const name of ['train.out', 'guild.out']) {
+      if (!dos.files.has(`${name}#1`)) continue;
+      expect(new Set(map[name]!.map(s => s.p ?? 0)).size).toBeGreaterThan(1);
+    }
   });
 
   it('paints a face in DOS colours, and in Amiga colours when the DOS file is taken away', () => {

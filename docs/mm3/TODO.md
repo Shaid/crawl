@@ -32,7 +32,6 @@ what is open and where to read about it.
 | mm3-map105-entry | open | One map with events is led into by no script and no edge | `amiga/game-rules.md` §40 | 2026-12-27 game-re |
 | mm3-remake-windows | open | Square windows, signs and most town services are the program's; not compared with the running game (saved background restore, dimming patterns, redraw before a question, door picture animation, service buttons and click areas) | `amiga/game-rules.md` §45 | 2026-12-27 game-re |
 | mm3-aga-port | blocked: the user's run of the original on an A1200 set-up | The real Amiga program with 8 bitplanes and the DOS pictures: round 1 is the screen, the constants and the Amiga pictures as 9 planes | `amiga/aga-study.md` "Order of work" | 2026-12-27 game-re |
-| mm3-remake-vga-wiring | open | Wire the DOS VGA pictures into the shell | `dosvga/remake-art.md` "Wiring round" | 2026-12-27 game-re |
-| mm3-vga-guild-train | open | Which DOS pictures stand for `guild.out` and `train.out` | `dosvga/remake-art.md` "Open" | 2026-12-27 game-re |
-| mm3-vga-distance | open | DOS shrink levels and positions for objects and monsters (hyp) | `dosvga/remake-art.md` "How a list is painted" | 2026-12-27 game-re |
-| mm3-vga-frame-check | open | Frame-by-frame look at `map.json`, monsters first | `dosvga/remake-art.md` "How a list is painted" | 2026-12-27 game-re |
+| mm3-vga-distance | open | DOS shrink levels and positions for objects and monsters (hyp; `MM3.EXE` is packed, not read) | `dosvga/remake-art.md` "Open" | 2026-12-27 game-re |
+| mm3-vga-mouse-switch | open | No mouse control for the art switch: the shell has no place for a title's switches outside the shared screens | `dosvga/remake-art.md` "In the shell" | 2026-12-27 game-re |
+| mm3-vga-scenes | deferred: not needed for play | DOS title, ending, font and window border art; walls, indoor objects and faces not looked at frame by frame | `dosvga/remake-art.md` "Open" | 2026-12-27 game-re |

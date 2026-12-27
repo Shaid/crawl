@@ -76,6 +76,8 @@ export interface BoxArt {
   exe: Uint8Array;
   /** the data segment as loaded: the printer's region table and area patterns */
   data: Uint8Array;
+  /** another copy's picture for a list item, painted instead of ours (the shell's DOS art); absent = the files above */
+  picture?: (screen: Uint8Array, item: ListItem) => void;
 }
 
 export function paintSet(art: BoxArt): Omit<PaintSet, 'list'> & { region: [number, number, number, number]; print: Record<1 | 2, PrintFont> } {
@@ -98,6 +100,7 @@ export function paintSet(art: BoxArt): Omit<PaintSet, 'list'> & { region: [numbe
 /** paint a draw list with every item moved by (dx, dy) */
 function paintItems(screen: Uint8Array, art: BoxArt, items: readonly ListItem[], dx: number, dy: number) {
   for (const i of items) {
+    if (art.picture) { art.picture(screen, { ...i, x: i.x + dx, y: i.y + dy }); continue; }
     const bytes = art.files(i.sheet);
     const cell = bytes && prepare(bytes, i.frame, i.flags, art.tables);
     if (cell) paintCell(screen, cell, i.x + dx, i.y + dy, i.flags);

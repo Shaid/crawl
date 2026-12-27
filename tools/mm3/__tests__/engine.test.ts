@@ -206,7 +206,10 @@ describe.skipIf(!present)('mm3 shell engine', () => {
     expect(engine.view(st).flight).toEqual([]);
   });
 
-  it('wanders, saves and restores to the same play', () => {
+  // over a minute of work: it pauses as it goes, so that the runner's messages get through
+  const breathe = () => new Promise<void>(done => { setImmediate(done); });
+
+  it('wanders, saves and restores to the same play', async () => {
     const w = world() as never;
     const sheets = JSON.parse(readFileSync(`${ASSETS}/sheets.json`, 'utf8')) as SheetsJson;
     let places = 0, missed = 0;
@@ -214,6 +217,7 @@ describe.skipIf(!present)('mm3 shell engine', () => {
       const a = engine.newGame(w, seed);
       const seen = new Set<string>();
       for (let i = 0; i < 40; i++) {
+        await breathe();
         wander(a, seed * 100 + i, 10);
         const v = engine.view(a);
         seen.add(`${v.map},${v.x},${v.y}`);
@@ -221,7 +225,10 @@ describe.skipIf(!present)('mm3 shell engine', () => {
       }
       places += seen.size;
       const b = engine.restore(w, engine.save(a));
-      wander(a, seed, 100); wander(b, seed, 100);
+      await breathe();
+      wander(a, seed, 100);
+      await breathe();
+      wander(b, seed, 100);
       expect(engine.view(b)).toEqual(engine.view(a));
       expect(Buffer.from(engine.save(b)).equals(Buffer.from(engine.save(a)))).toBe(true);
     }

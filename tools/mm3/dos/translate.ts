@@ -18,11 +18,13 @@ const kept: string[] = [];
 for (const [name, data] of Object.entries({ ...film.files, ...amiga.files })) {
   // scroll.dat and the .raw screens have no frames
   if (!dos.files[name] || !/\.(vga|mon|fac|icn|pic|out|til|brd|sky)$/.test(name)) continue;
-  const found = matchFile(name, bytes(data), bytes(dos.files[name]!), tables, dos.patterns, palettes);
+  const parts = [bytes(dos.files[name]!)];
+  while (dos.files[`${name}#${parts.length}`]) parts.push(bytes(dos.files[`${name}#${parts.length}`]!));
+  const found = matchFile(name, bytes(data), parts, tables, dos.patterns, palettes);
   map[name] = found;
   if (!found) { kept.push(name); continue; }
   frames += found.length;
-  renumbered += found.filter((s, i) => s.f !== i || s.m || s.s || s.half).length;
+  renumbered += found.filter((s, i) => s.f !== i || s.m || s.s || s.half || s.p).length;
 }
 writeFileSync('public/assets/mm3/dosvga/engine/map.json', JSON.stringify(map));
 console.log(`mm3 vga frame map: ${Object.keys(map).length} files, ${frames} frames, ${renumbered} under another number or form`);

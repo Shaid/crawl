@@ -17,6 +17,8 @@ OUT = os.path.join(REPO, 'public', 'assets', 'mm3', 'dosvga', 'engine')
 
 # names that differ between the two versions: what the engine asks for -> the file in the DOS archive
 RENAMED = {'snowtree.vga': 'snotree.vga', 'firelizrd.mon': 'firelzrd.mon'}
+# one Amiga picture file whose frames the DOS version holds in several; stored as name, name#1, name#2 ...
+PARTS = {'guild.out': ['guild1.out', 'guild2.out'], 'train.out': ['train%d.out' % i for i in range(1, 5)]}
 PICTURES = ('vga', 'mon', 'fac', 'icn', 'pic', 'out', 'til', 'brd', 'sky', 'raw')
 
 
@@ -41,11 +43,12 @@ def main():
     wanted.add('back.raw')
     files, missing = {}, []
     for name in sorted(wanted):
-        raw = get(RENAMED.get(name, name))
-        if raw is None:
-            missing.append(name)
-        else:
-            files[name] = base64.b64encode(raw).decode()
+        for part, dos_name in enumerate(PARTS.get(name, [RENAMED.get(name, name)])):
+            raw = get(dos_name)
+            if raw is None:
+                missing.append(dos_name)
+            else:
+                files['%s#%d' % (name, part) if part else name] = base64.b64encode(raw).decode()
     pal = driver[0x39c:0x39c + 768]
     assert len(pal) == 768 and max(pal) < 64, 'not the palette'
     patterns = list(struct.unpack_from('<4H', driver, 0xb6a))

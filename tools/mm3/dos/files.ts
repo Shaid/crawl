@@ -17,7 +17,7 @@ named,keyed={},{}
 for e in load_named_entries('data/mm3/amiga'):
     named.setdefault(e[0].lower(),e[1]); keyed.setdefault(e[4].key,e[1])
 a,d={},{}
-for n in sorted(set(names)|set(named)|{'back.raw','firelizrd.mon','snowtree.vga','scroll.dat'}):
+for n in sorted(set(names)|set(named)|{'back.raw','firelizrd.mon','snowtree.vga','scroll.dat','guild.out','train.out','guild1.out','guild2.out','train1.out','train2.out','train3.out','train4.out'}):
     if n.rsplit('.',1)[-1] not in ('vga','mon','fac','icn','pic','out','til','brd','sky','raw'): continue
     x=named.get(n)
     if x is None: x=keyed.get(amiga_hash(n))
