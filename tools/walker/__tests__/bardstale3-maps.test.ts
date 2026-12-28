@@ -2,20 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { decodeMapFile, decodeGrp } from '../../bardstale3/amiga/export-maps.ts';
-import { lzhufDecode } from '../../bardstale3/amiga/lzhuf.ts';
+import { unpackBard3 } from '../../shared/bardstale-pictures.ts';
 
 const D = 'data/_unexplored_/BardsTale3/data';
-describe('bardstale3 lzhuf (synthetic)', () => {
-  it('a stream of zero bytes does not run past the requested size and reports consumption', () => {
-    const { data, consumed } = lzhufDecode(new Uint8Array(64), 0, 16);
-    expect(data.length).toBe(16);
-    expect(consumed).toBeGreaterThan(0);
-  });
-});
-
 describe.skipIf(!existsSync(resolve(D, 'maps.hi')))('bardstale3 real data', () => {
   const rd = (n: string) => new Uint8Array(readFileSync(resolve(D, n)));
-  it('71 maps decode; every LZHUF stream consumes exactly span+1 (decodeMapFile throws otherwise)', () => {
+  it('71 maps decode, each stream from the bytes of its own record', () => {
     const maps = [...decodeMapFile(rd('maps.hi'), 'maps.hi'), ...decodeMapFile(rd('maps.lo'), 'maps.lo')];
     expect(maps).toHaveLength(71);
     expect(maps[0]!.name).toBe('Lucencia');
@@ -25,10 +17,20 @@ describe.skipIf(!existsSync(resolve(D, 'maps.hi')))('bardstale3 real data', () =
     // the directory row words (1..h) step down by w: 0x00b3 .. 0x002f for a 12-wide map
     expect(lu.raw.slice(22, 26)).toEqual([0x00, 0xb3, 0x00, 0xa7]);
   });
+  it('every stream needs its record up to the last two bytes', () => {
+    for (const f of ['maps.hi', 'maps.lo']) {
+      const b = rd(f);
+      const long = (o: number) => new DataView(b.buffer, b.byteOffset).getUint32(o);
+      for (let i = 0; i < long(0) / 4 - 1; i++) {
+        const [at, end] = [long(4 * i), long(4 * i + 4)];
+        expect(() => unpackBard3(b.subarray(0, end - 2), at + 4, long(at))).toThrow(/ends early/);
+      }
+    }
+  });
   it('null control: starting one byte late breaks the decode of record 0', () => {
     const b = rd('maps.hi');
-    const good = lzhufDecode(b, 148 + 4, 863).data;
-    const bad = lzhufDecode(b, 148 + 5, 863).data;
+    const good = unpackBard3(b, 148 + 4, 863);
+    const bad = unpackBard3(b, 148 + 5, 863);
     expect(Buffer.compare(Buffer.from(good), Buffer.from(bad))).not.toBe(0);
     expect(Array.from(good.subarray(0, 8))).toEqual([0xcc, 0xf5, 0xe3, 0xe5, 0xee, 0xe3, 0xe9, 0xe1]); // "Lucencia" high-bit
   });

@@ -3,7 +3,7 @@
  *
  * Usage: npx tsx tools/bardstale1/amiga/export-dungeon.ts [dataDir]
  *
- * Decodes (all `[u32 size][u32 bitcount][Huffman]`, docs/bardstale-picture-format.md §8):
+ * Decodes (all `[u32 size][u32 unused][Huffman]`, docs/bardstale-pictures.md):
  *   levs        16-entry u32BE directory -> 16 records of 2,048 B (walls @0, flags @0x200, header/name @0x400)
  *   big_dung    30,304 B of 4-plane bitmaps (wall/door/side/mark pieces; layout in `dungeon.ts`)
  *   dung_blank  32 B palette + RLE 112x88x4 background
@@ -12,7 +12,7 @@
  */
 import { readFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { BardstaleHuffmanDecoder, decodeBardstaleRLE } from '../../shared/bardstale-codecs.ts';
+import { BardstaleHuffmanDecoder, decodeBardstaleRLE } from '../../shared/bardstale-pictures.ts';
 import { assetDir, writeJson, writeManifest, dataManifestEntry, writePlatformIndex } from '../../shared/asset-paths.ts';
 import { buildArt, pieceRanges, GRID } from './dungeon.ts';
 

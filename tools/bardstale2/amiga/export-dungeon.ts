@@ -4,7 +4,7 @@
  * Usage: npx tsx tools/bardstale2/amiga/export-dungeon.ts [dataDir]
  * (`dataDir` defaults to `data/_unexplored_/BardsTale2/data/bards_data`.)
  *
- * Decodes (all `[u32 size][u32 bitcount][Huffman]`, docs/bardstale-picture-format.md §8):
+ * Decodes (all `[u32 size][u32 unused][Huffman]`, docs/bardstale-pictures.md):
  *   levs      25-entry u32BE directory -> 25 records of 3,072 B (walls @0, flags @0x200, name @0x600)
  *   big_dung  22,424 B = 32 B palette + 56x88x4 half background + 4-plane pieces (layout in `dungeon.ts`)
  * `dung_blank` is NOT read by the BT2 executable (no reference in `data/bard`), so it is not used.

@@ -5,8 +5,8 @@
  *
  * Container (confirmed, docs/bardstale3/amiga/data-structure.md §3): `maps.*` = a u32BE directory of
  * record offsets (first entry = directory length, last entry = file length = sentinel), each record
- * `[u32 BE decodedSize][Okumura LZHUF stream]`; the stream consumes exactly `span - 4 + 1` bytes
- * (the decoder's one-byte bit-buffer read-ahead), checked for every record.
+ * `[u32 BE decodedSize][stream]`, packed like the pictures (docs/bardstale-pictures.md); a stream that
+ * needs more bytes than its record has is an error.
  *
  * Decoded record: 16-byte high-bit ASCII name (0xff pad), then:
  *   - "grid" maps (cities / wilderness, 10 of 71): w, h, 2 flag bytes, (h+2) u16BE words (word 0 unresolved,
@@ -25,7 +25,7 @@
 import { readFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { assetDir, writeJson, writeManifest, dataManifestEntry, writePlatformIndex } from '../../shared/asset-paths.ts';
-import { lzhufDecode } from './lzhuf.ts';
+import { unpackBard3 } from '../../shared/bardstale-pictures.ts';
 
 const GAME = 'bardstale3';
 const PLATFORM = 'amiga';
@@ -57,10 +57,8 @@ export function decodeMapFile(buf: Uint8Array, file: string): Bt3Map[] {
   const out: Bt3Map[] = [];
   for (let i = 0; i < n - 1; i++) {
     const o = offs[i]!;
-    const span = offs[i + 1]! - o;
     const size = u32(buf, o);
-    const { data, consumed } = lzhufDecode(buf, o + 4, size);
-    if (consumed !== span - 4 + 1) throw new Error(`${file}[${i}]: LZHUF consumed ${consumed}, expected ${span - 3}`);
+    const data = unpackBard3(buf.subarray(0, offs[i + 1]!), o + 4, size);
     let name = '';
     for (let k = 0; k < 16 && data[k] !== 0xff; k++) name += String.fromCharCode(data[k]! & 0x7f);
     const w = data[16]!;

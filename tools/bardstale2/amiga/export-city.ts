@@ -3,7 +3,7 @@
  *
  * Usage: npx tsx tools/bardstale2/amiga/export-city.ts [dataDir]
  *
- * Decodes (all `[u32 size][u32 bitcount][Huffman]`, docs/bardstale-picture-format.md §8):
+ * Decodes (all `[u32 size][u32 unused][Huffman]`, docs/bardstale-pictures.md):
  *   citys     7-entry u32BE directory: record 0 = 2,304 B wilderness (48x48, not used here), records 1..6 = 512 B
  *             cities (16x16 cells + 16x16 street names)
  *   big_city  92,744 B: palette + 30 four-plane bitmaps (layout in city.ts, checked to fill the file exactly)
@@ -12,7 +12,7 @@
  */
 import { readFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { loadBard12Picture } from '../../shared/bardstale-codecs.ts';
+import { loadBard12Picture } from '../../shared/bardstale-pictures.ts';
 import { decodePlanar } from '../../shared/amiga-planar.ts';
 import { assetDir, writeJson, writeManifest, dataManifestEntry } from '../../shared/asset-paths.ts';
 import { decodeHuffmanRecord } from '../../bardstale1/amiga/export-dungeon.ts';

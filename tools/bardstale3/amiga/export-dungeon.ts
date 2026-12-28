@@ -13,7 +13,7 @@
 import { readFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { assetDir, writeJson } from '../../shared/asset-paths.ts';
-import { lzhufDecode } from './lzhuf.ts';
+import { unpackBard3 } from '../../shared/bardstale-pictures.ts';
 import { parseLevel, type ViewTables, type Bt3Level } from './dungeon.ts';
 
 const GAME = 'bardstale3';
@@ -128,7 +128,7 @@ export function decodeMapRecords(buf: Uint8Array): Uint8Array[] {
   const out: Uint8Array[] = [];
   for (let i = 0; i < n - 1; i++) {
     const o = u32(buf, i * 4);
-    out.push(lzhufDecode(buf, o + 4, u32(buf, o)).data);
+    out.push(unpackBard3(buf, o + 4, u32(buf, o)));
   }
   return out;
 }

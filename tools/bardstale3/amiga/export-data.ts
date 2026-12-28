@@ -9,27 +9,11 @@
  *
  * Decodes `all.pic` — same `u32BE[N+1]`-directory convention as BT1/BT2's
  * `pics` (here with an explicit sentinel: the last directory entry ==
- * file length), but each record is a from-scratch LZ77+adaptive-Huffman
- * stream (structurally the classic Okumura LZHUF/LHarc family — 4096-byte
- * ring buffer, position/length split-coded via hardcoded `_hard1`/`_hard2`
- * log2-bucket tables) decoding to 19712 bytes = 4 chunky (packed-nibble)
- * 112x88 4bpp sub-frames, with an inter-sub-frame XOR delta undone on top.
+ * file length); each record unpacks to 19712 bytes = 4 chunky (packed-nibble) 112x88 4bpp sub-frames. The palette
+ * comes from the program `bard3`; a picture without one throws (and is logged as FAILED). `paletteMisses` counts
+ * all-zero palettes.
  *
- * Palette comes from a SEPARATE file, `bard3`, via a small 88-row id-remap
- * table at file offset 0x2589E (all.pic index -> row) feeding a
- * palette-select table at 0x25A98 (row -> palette index) feeding 16-word
- * palettes at 0x25978 + paletteIndex*32. Not every all.pic index appears in
- * the remap table's 88 rows (rows 27/81/86 are 0xFF = "no picture"; all 85
- * indices 0-84 are present once). A palette lookup miss throws (the picture
- * then logs FAILED); `paletteMisses` only counts all-zero palettes.
- *
- * Codec: `tools/shared/bardstale-codecs.ts` (see that module's doc for the
- * byte-exact ground-truth oracle this was ported from).
- *
- * Real picture count: empirically probed (sequential decode until failure)
- * at 85 (indices 0-84). Slot 84 was long mis-reported as truncated: that was
- * our decoder throwing on Okumura LZHUF's one-byte bit-buffer read-ahead past
- * EOF (fixed 2026-11; an independent stock LZHUF decodes 85/85).
+ * Codec: `tools/shared/bardstale-pictures.ts`; format: docs/bardstale-pictures.md. 85 pictures (0-84).
  *
  * Writes:
  *   public/assets/bardstale3/amiga/sprites/pics.png + .json (atlas + frames)
@@ -37,7 +21,7 @@
  */
 import { resolve } from 'node:path';
 import { readBinary, writePNG } from '@seer-project/pipeline';
-import { loadBard3Picture, BARDSTALE_PICTURE_WIDTH as W, BARDSTALE_PICTURE_HEIGHT as H } from '../../shared/bardstale-codecs.ts';
+import { loadBard3Picture, BARDSTALE_PICTURE_WIDTH as W, BARDSTALE_PICTURE_HEIGHT as H } from '../../shared/bardstale-pictures.ts';
 import { decodePackedPixelLinear } from '@seer-project/gfx';
 import { blitRGBA, amiga12ToRGB, indicesToRGBA } from '../../shared/amiga-planar.ts';
 import { assetDir, manifestEntry, writeJson, writeManifest, writePlatformIndex } from '../../shared/asset-paths.ts';

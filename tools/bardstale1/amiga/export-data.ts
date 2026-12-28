@@ -14,12 +14,7 @@
  * `[u32 sizeDst][u32 unk][serialized Huffman tree][huffman-coded: 32B
  * palette + (sizeDst-32)B RLE-packed 112x88 4bpp-planar picture]`.
  *
- * Codec: `tools/shared/bardstale-codecs.ts`, ported line-for-line from
- * Kroah's "Bard's Tale Picture Viewer" C# source (byte-exact ground-truth
- * oracle — that tool's bundled `Files/` dir is cmp-identical to this
- * project's own `pics`/`all.pic`/`bard3` corpus files). See that module's
- * doc for the full codec derivation and docs/bardstale1/amiga/data-structure.md
- * for the byte-level spec.
+ * Codec: `tools/shared/bardstale-pictures.ts`, written from the games' own programs (docs/bardstale-pictures.md).
  *
  * Real picture count: empirically probed (sequential decode until failure,
  * see docs/bardstale1/TODO.md) at exactly 55 (indices 0-54), all decoding
@@ -33,7 +28,7 @@
  */
 import { resolve } from 'node:path';
 import { readBinary, writePNG } from '@seer-project/pipeline';
-import { loadBard12Picture, BARDSTALE_PICTURE_WIDTH as W, BARDSTALE_PICTURE_HEIGHT as H } from '../../shared/bardstale-codecs.ts';
+import { loadBard12Picture, BARDSTALE_PICTURE_WIDTH as W, BARDSTALE_PICTURE_HEIGHT as H } from '../../shared/bardstale-pictures.ts';
 import { decodePlanar, indicesToRGBA, blitRGBA, amiga12ToRGB } from '../../shared/amiga-planar.ts';
 import { assetDir, manifestEntry, writeJson, writeManifest, writePlatformIndex } from '../../shared/asset-paths.ts';
 

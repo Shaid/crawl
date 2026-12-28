@@ -15,7 +15,7 @@
  * The directory has 64 slots (0-63); 3 of them (indices 25, 30, 52) are
  * "no picture" slots: a valid 1-byte Huffman record (`sizeDst=1`, single-leaf
  * tree decoding to 0x8C / 0x05; they are NOT byte-identical — 2026-11 audit
- * correction, see docs/bardstale-picture-format.md §5). 61 of the 64 slots
+ * correction, see docs/bardstale-pictures.md). 61 of the 64 slots
  * hold real pictures. Trailing animation data (sizeDst-32 > 4928 in 50/61
  * records) is dropped here — tracked as `bt2-animation`.
  *
@@ -24,7 +24,7 @@
  */
 import { resolve } from 'node:path';
 import { readBinary, writePNG } from '@seer-project/pipeline';
-import { loadBard12Picture, BARDSTALE_PICTURE_WIDTH as W, BARDSTALE_PICTURE_HEIGHT as H } from '../../shared/bardstale-codecs.ts';
+import { loadBard12Picture, BARDSTALE_PICTURE_WIDTH as W, BARDSTALE_PICTURE_HEIGHT as H } from '../../shared/bardstale-pictures.ts';
 import { decodePlanar, indicesToRGBA, blitRGBA, amiga12ToRGB } from '../../shared/amiga-planar.ts';
 import { assetDir, manifestEntry, writeJson, writeManifest, writePlatformIndex } from '../../shared/asset-paths.ts';
 

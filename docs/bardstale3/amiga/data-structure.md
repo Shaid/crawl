@@ -40,21 +40,18 @@ data/fonts/bards.font, data/libs/*
 
 ## 2. `all.pic` — animated picture bank (CONFIRMED, rendered)
 
-Full byte-level spec: `docs/bardstale-picture-format.md` §2 (sentinel-
-terminated directory) + §6 (LZ77+adaptive-Huffman codec) + §6.1 (palette
-via `bard3`'s id-remap table).
+Full byte-level spec: `docs/bardstale-pictures.md`.
 
 - **85 real pictures** (indices 0-84), directory sentinel at entry **85**
   == file length (526,002 bytes) exactly.
   > **Correction (2026-11-18):** this previously said 84 pictures and that
   > slot 84 "fails to decode". It decodes fine; the failure was our decoder
-  > throwing on LZHUF's one-byte bit-buffer read-ahead past EOF (fixed). See
-  > bardstale-picture-format.md §5.
+  > throwing on LZHUF's one-byte bit-buffer read-ahead past EOF (fixed).
 - Every record decompresses to exactly 19712 bytes = 4 x 4928-byte chunky
   112x88 4bpp sub-frames — confirmed zero-deviation across all 85 records.
 - All 85 x 4 = 340 sub-frame cells resolved a palette via `bard3`'s id-remap
   table (all 85 indices present once; 3 `0xFF` rows = no picture). The old
-  "0 misses" metric was circular (see picture-format §6.1).
+  "0 misses" metric was circular.
 
 Verification: all 340 sub-frame cells render as recognizable,
 non-degenerate monster/character/scene art (campfire scene with hooded
@@ -72,8 +69,8 @@ tools/bardstale3/amiga/export-data.ts`).
 
 ### `maps.hi` / `maps.lo` container (confirmed)
 u32BE directory of record offsets (entry 0 = directory length, so 37 / 36 entries; last entry = file length), each
-record `[u32 BE decodedSize][Okumura LZHUF stream]` (N=4096 spaces-filled, F=60, THRESHOLD=2; a fresh decoder,
-`tools/bardstale3/amiga/lzhuf.ts`). **71/71 records decode and the stream consumes exactly `span - 3` bytes
+record `[u32 BE decodedSize][stream packed like the pictures]` (N=4096 spaces-filled, F=60, THRESHOLD=2; a fresh decoder,
+`unpackBard3` in `tools/shared/bardstale-pictures.ts`). **71/71 records decode and the stream consumes exactly `span - 3` bytes
 (= span - 4 + 1 read-ahead byte) for every record** -- the same invariant the picture codec shows; a decoder started
 one byte late breaks it (null control in `tools/walker/__tests__/bardstale3-maps.test.ts`). Extractor:
 `tools/bardstale3/amiga/export-maps.ts` -> `data/maps.json`. (The earlier "71 records of `[u32 size][LZHUF]`" scan treated

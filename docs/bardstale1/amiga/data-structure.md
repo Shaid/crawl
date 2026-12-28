@@ -30,9 +30,8 @@ data/fonts/narrow.font, data/libs/diskfont.library
 
 ## 2. `pics` — animated picture bank (CONFIRMED, rendered)
 
-Full byte-level spec: `docs/bardstale-picture-format.md` (shared across all
-3 games) §3.1 (BT1-specific RLE step) + §4 (Huffman) + §5 (BT1 has **55**
-real pictures, indices 0-54, no placeholder slots).
+Full byte-level spec: `docs/bardstale-pictures.md` (shared by the three
+games). BT1 has **55** pictures, 0-54.
 
 Verification: all 55 render as recognizable, non-degenerate character
 portraits and monster art (warrior in armor, paladin with sword/robes,
