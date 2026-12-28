@@ -34,10 +34,7 @@ doc. Summary:
   weren't actually installed in its sandbox): `data/ssi/ChampionsOfKrynn/data/game`
   hunk 11 (file offset 78,696) contains literal C strings `"WALLDEF"`, `".dax"`,
   `"Unable to load "`, `" from "`, `"GEO"`, `"Unable to load geo in
-  Load3DMap."` — `Load3DMap` is the exact function name the GLIB-format doc's
-  own `re-oracle` escalation already identified from the `simeonpilgrim/coab`
-  DOS decompile, confirming direct code lineage, not just a filename
-  coincidence. The agent independently re-derived the same 9-byte/LE/
+  Load3DMap."`. The agent independently re-derived the same 9-byte/LE/
   `id,offset,rawSize,compressedSize` field layout from raw bytes (it did not
   pin down the exact codec instruction sequence — this project's own
   externally-sourced GBE codec already produces zero-deviation byte-exact
@@ -370,22 +367,10 @@ resource is a real colour palette (currently rendered in synthetic
 greyscale) — not escalated, a secondary/cosmetic concern relative to the
 geometry decode.
 
-## 5. ECL wallset-slot bindings — CONFIRMED, v1.1 engine revision (same as
-Pool of Radiance/Curse/Secret, NOT Pools of Darkness's v1.3)
+## 5. Which wall sets a level uses
 
-ECL blocks begin with the same constant `0x8813` 2-byte tag PoR's own
-`ecl.dax` uses (`POR_ECL_PREFIX_LENGTH`, unchanged). VM address **base is
-`0x8000`** (NOT PoR's own `0x9900`) — determined by an unknown-opcode/
-visited-instruction ratio sweep requiring a real minimum visited count (to
-rule out false positives from out-of-range starting addresses silently
-producing `unknown=0`): base `0x8000` gave visited counts 6788/9301 across
-the two banks with unknown-opcode ratios of 0.0018/0.0024, decisively better
-than every other candidate.
-
-Opcode table: the **standard v1.1** `OPCODE_TABLE` (default), wallset load
-via opcode `0x37` "LOAD PIECES" (default `wallsetLoad` config) — i.e. NO
-engine-revision options need overriding at all; `findWallsetBindings(buf,
-{ base: 0x8000, resolveBlock })` is the whole per-title config.
+Scripts: `docs/goldbox-scripts-and-dax.md` (`OPCODE_TABLE_COK`, base 0x8000, two bytes in front of every block, wall sets by
+command 0x37).
 
 **Verified**: 15/15 levels across both banks resolve at least one
 statically-known wallset slot (5/5 bank 1, 10/10 bank 2), with real, varied,
@@ -406,7 +391,7 @@ errors).
 | 8x8 tiles (`8X8D*.DAA`) pixel payload | CONFIRMED | 24/25 entries' offset-8 tile count matches body-length division exactly (1 off-by-one, see §4); pixel indices equal the DOS `8X8D1.DAX` nibbles at 100% (ids 11/23/202), 99.97% (id 203) |
 | 8x8 tiles (`8X8D*.DAA`) addressing | CONFIRMED (code and data) | §8 |
 | 8x8 tiles (`8X8D*.DAA`) colour palette | DOS-INDEX-IDENTICAL | `DUNGCOM.DAA` palette entries 0-15 (EGA default ramp); Amiga on-screen colours unverified |
-| ECL wallset bindings | CONFIRMED (bindings); opcode table approximate | 15/15 levels, base 0x8000, v1.1 table; but unknown-opcode ratio is 0.18-0.24%, not 0 — read the exe's own operand table (open `cok-ecl-opcode-table`) |
+| ECL wallset bindings | CONFIRMED | 15/15 levels; command table read from the program (`docs/goldbox-scripts-and-dax.md`) |
 
 See `docs/championsofkrynn/TODO.md` for open items.
 
@@ -502,5 +487,5 @@ sets only and leaves those cells empty (1,417 cells over all views).
 ## Script operand counts from the executable (2026-12-25)
 
 The export now uses the table read from this title's own command handlers
-(`tools/shared/goldbox-ecl-exe.ts`; `docs/goldbox-remake-survey.md`, "Script
+(`tools/shared/goldbox-script.ts`; `docs/goldbox-remake-survey.md`, "Script
 language"). All 22 script blocks walk with 0 unknown opcodes and 0 lost jumps (before: 34 and 225). **Correction:** the vertical and horizontal menus take a list, `34`/`36` take two operands and `41` two.

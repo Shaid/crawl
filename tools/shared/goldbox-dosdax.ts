@@ -112,9 +112,9 @@
  *   as strong as or stronger than every other title in this corpus. What
  *   those 2 bytes actually hold is NOT decoded this pass (left open — a
  *   plausible per-level checksum or id, not investigated further).
- * - **ECL** (`goldbox-ecl.ts`): every entry begins with the SAME constant
+ * - **ECL** (`goldbox-script.ts`): every entry begins with the SAME constant
  *   2-byte tag `0x8813` PoR's own `ecl.dax` uses, corpus-wide, both titles —
- *   `POR_ECL_PREFIX_LENGTH` (2) applies unchanged. VM base/opcode-table
+ *   the 2-byte prefix rule applies unchanged. VM base/opcode-table
  *   engine revision is determined per-title (see each title's own
  *   `data-structure.md`).
  * - **WALLDEF**: every entry's decompressed length is an exact multiple of

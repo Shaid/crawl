@@ -113,8 +113,7 @@ def write_wav(path, pcm_bytes, sample_rate=8000, sample_width=1, channels=1):
     """Wrap headerless raw PCM in a standard WAV container (browser-playable).
 
     Defaults match Miles-Sound-System-era 8-bit unsigned mono SFX (e.g.
-    EOB3's EYE.RES sound resources, confirmed against ThirdEye's
-    `apps/thirdeye/sound/sound.cpp`: `SOUND_RATE=8000`, `AL_FORMAT_MONO8`).
+    EOB3's EYE.RES sound resources).
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

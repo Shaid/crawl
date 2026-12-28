@@ -846,7 +846,7 @@ below.
 **New tooling** (all `tools/shared/`):
 
 - `alis-disasm.ts` — a structured ALIS bytecode disassembler (CFG worklist,
-  mirroring `goldbox-ecl.ts`'s pattern). Decodes the full OPERNAMES/
+  mirroring `goldbox-script.ts`'s pattern). Decodes the full OPERNAMES/
   STORENAMES/ADDNAMES token space and ~150 opcodes from `opcodes.c`.
   **CONFIRMED**: disassembling `FORET.bin` reproduces a prior session's
   hand-verified reference disassembly (`foret.dis`, from the `re-oracle`

@@ -11,7 +11,7 @@ Container format: **`docs/goldbox-glib-format.md`** (shared by every GLIB
 title — read that doc first; this page covers only what's specific to this
 title). Implementation: `tools/shared/goldbox-glib.ts` (container),
 `tools/shared/goldbox-walltiles.ts` (wall geometry + tile decode),
-`tools/shared/goldbox-geo.ts` (GEO), `tools/shared/goldbox-ecl.ts` (ECL
+`tools/shared/goldbox-geo.ts` (GEO), `tools/shared/goldbox-script.ts` (ECL
 bytecode VM). Extractor:
 `tools/treasureofthesavagefrontier/amiga/export-data.ts`. Session history
 and open items: `docs/treasureofthesavagefrontier/TODO.md`.
@@ -62,56 +62,14 @@ in this corpus.
 41 — 41 is `geo.glb`'s own entry count; ECL block id equals geo id for
 `16`-`40`/`47`/`49`-`51`, block `4` is a game-start script, and block `29`
 also manages geo `48`). Unlike every other GLIB title's `ECL.GLB`, this
-title's blocks each carry a **constant 2-byte `0x8813` prefix tag** before
-the real bytecode stream starts — identical in both VALUE and ROLE to Pool
-of Radiance's own `.dax`-family `ecl.dax`/`geo.dax` block prefix
-(`docs/goldbox-glib-format.md` §7.4's container bullet), the first GLIB
-title observed to carry it. Stripping it (`eclBlockPrefixLength: 2`) is
-necessary but was not sufficient on its own.
+title's blocks start with the two bytes 88 13, which the program drops.
 
-**The real opcode table is `OPCODE_TABLE_TREASURE_V13X`** (`tools/shared/
-goldbox-ecl.ts`): Pools of Darkness's v1.3 table (`OPCODE_TABLE_POOLS_V13`)
-with every one of its deltas applying verbatim, plus three new opcodes —
-`0x42` ("LOAD AREA", 4 operands `(geoId, slot1, slot2, slot3)` — this
-title's wallset-load call, replacing v1.3's `0x21` remap), `0x43` ("NPC
-SEARCH BY ATTRIBUTES", 4 operands, unrelated to wallsets), and `0x44` (4
-operands, engine-registered but 0 occurrences in this corpus). Confirmed
-via a headless-Ghidra disassembly of this title's own AmigaOS executable
-(`data/ssi/TreasureSavageFrontNTSC/data/Treasure`, no symbol table) —
-operand counts read directly from the executable's own `SkipNextCommand`
-size-dispatch table (69 entries, `0x00`-`0x44`), not guessed. **Result: 0
-unknown opcodes / 0 desyncs across all 30,338 visited instructions in the
-full corpus-wide reachability walk (30 blocks)** — re-run independently
-against real bytes this session (not just taken on the escalation's
-report), reproducing its number exactly.
+Commands, operand counts and how they were checked: `docs/goldbox-scripts-and-dax.md` (`OPCODE_TABLE_TSF` in
+`tools/shared/goldbox-script.ts`). The wall sets are loaded by command 0x42 (map, then three wall sets).
 
-**The bigger finding: for dungeon geos (ids 16-50), the ECL bytecode's own
-wallset operands are DEAD DATA.** Both `0x21` and the new `0x42` call a
-shared `getAreaWallsets(geoId, &slots)` routine which, for any `geoId` in
-`[16,50]`, unconditionally OVERWRITES all 3 slot bytes with a hardcoded,
-per-geo constant from a 35-entry jump table baked into the executable —
-before `LoadWalldef` ever sees the ECL-supplied values. This is presumably
-leftover DOS-build data the Amiga port's engine silently ignores (e.g. geo
-23's ECL leaves slot3 as the "don't touch" sentinel `0xff`, but its GEO
-grid needs slot 3 — the executable's own table supplies a real id there).
-**No opcode-table fix alone could ever have produced this title's real
-bindings from ECL bytecode** — the executable-derived table
-(`TREASURE_EXE_WALLSETS` in `goldbox-ecl.ts`) is the actual authority,
-wired in as a `wallsetOverride` that replaces whatever ECL resolution finds
-for those 29 geo ids.
-
-**Verification, independently re-run this session**: `TREASURE_EXE_WALLSETS`'s
-87 raw values (29 geos x 3 slots), after `LoadWalldef`'s own confirmed
-`id===15 -> 32` remap, land **87/87 inside `WallDef.glb`'s real directory**
-`{2,4,5,6,7,8,9,13,30,31,32,36}` — 0 deviations — and every one of the 11
-geos whose own GEO grid uses a slot-2/slot-3 wall type has a real id
-resolved in that slot (no gap where one was needed). The extractor's actual
-run confirms this exactly: **ECL bytecode alone now resolves 24/41 levels
-(72 slots)** with the corrected table, and the `wallsetOverride` then
-**replaces 29/41 levels (87 slots)** with the executable-derived table —
-29 is exactly the count of this corpus's GEO ids that fall in the
-executable's `[16,50]` table range (`16`-`40` plus `47`-`50`; ids `51`-`62`
-are wilderness and outside the table, see below).
+**For the maps 16 to 50 the script's own wall sets are not used.** A routine of the program (`getAreaWallsets`, below) puts its
+own in their place for 29 maps. The exporter reads them out of the user's program (`readTreasureWallsets`); after the loader's
+change of number 15 to 32 all 87 are entries of `WallDef.glb`, and every map whose grid uses slot 2 or 3 has one there.
 
 **Verified resolved-cell example** (level 16, `wallsetBinding = {slot1: 9,
 slot2: 4, slot3: 32}`): cell `(0,0)` facing North has wall type `1` ->
@@ -129,7 +87,7 @@ hunk 15 hunk-relative `0xCD8`) end to end: its own range check
 `geoId-16 >= 35`) sends any `geoId >= 51` straight past the 35-entry jump
 table to a shared `movem.l (SP)+,{A2} / rts` — the SAME no-op target the
 in-range-but-unused ids 41-46 hit. All 29 real jump-table entries were
-decoded and match `TREASURE_EXE_WALLSETS` byte-exact (0 deviations),
+decoded and equal what `readTreasureWallsets` finds,
 confirming this is the routine's complete, literal behavior, not a partial
 reading. For geo ids 51-62 the 3 wallset-slot bytes are simply left as the
 caller last wrote them — hub block 51's own `LOAD FILES` passes the geo id
@@ -280,8 +238,6 @@ non-WALLDEF overland sky/terrain/random-encounter renderer.
 |---|---|---|
 | Apply the v1.1 opcode table unchanged, no prefix strip (the Gateway/Curse/Secret/PoR recipe) | Immediate desync, near-0% resolution | This title's blocks carry a leading 2-byte tag the others don't |
 | Strip the 2-byte `0x8813` prefix, then apply the v1.1 table | Individual block headers and short hand-traces decode cleanly; but a full corpus-wide reachability walk still desyncs on ~10% of visited opcodes, 1/41 levels resolved (that one resolution's slot value is implausible, `33104`) | Short traces don't exercise every opcode a real reachability walk visits — the real mismatch was only visible at full-corpus scale |
-| Strip the prefix, apply the v1.3 table (`OPCODE_TABLE_POOLS_V13`) WITHOUT re-checking for title-specific opcode additions | (per the `re-oracle` escalation's own report) tried without the strip initially, isolating the residue to opcodes `0x42`/`0x43` only once combined with the strip | Two genuinely different hypotheses (table alone, prefix alone) had already failed by the time this was tried; escalating was the right call once both were exhausted |
-| Escalated to `re-oracle` (2026-09-01): 2 distinct failed hypotheses (table swap alone; prefix strip alone) met the escalation bar | **SOLVED** — prefix strip + `OPCODE_TABLE_TREASURE_V13X` (v1.3 + `0x42`/`0x43`/`0x44`, all 4-operand) gives 0 unknown/0 desync corpus-wide (30,338 instructions, 30 blocks); confirmed via headless-Ghidra disassembly of the real executable, not guessed | Independently re-verified this session against real bytes (identical numbers reproduced) |
 | Assume ECL bytecode operands ARE the wallset-binding authority once the opcode table is fixed | ECL-alone resolution (24/41 levels, 72 slots) leaves several dungeon levels with implausible/sentinel slot values | The Amiga port's `getAreaWallsets` unconditionally overwrites ECL's own slot bytes for geo ids 16-50 from a hardcoded executable table — confirmed via disassembly, not a decode bug. `wallsetOverride` (29/41 levels, 87 slots) is the real fix, independently re-verified 87/87 against `WallDef.glb`'s own directory |
 | Disassemble `getAreaWallsets` end-to-end (`amiga-disasm` pass, 2026-09-01) looking for a second table/branch covering wilderness geos 51-62 | **Definitively refuted, not just "not found"**: the function's own range check (`geoId-16 >= 35`) branches any `geoId >= 51` straight to the same no-op `rts` unused in-range ids (41-46) hit — no second table, no alternate code path, slot bytes simply left as the caller wrote them | Confirms wilderness IDs are outside this mechanism entirely, not merely outside one table's key range — see §4 correction above |
 | Full-executable ASCII string scan for `"Sky.tlb"`/`"wildcom"`/`"randcom"`/`"WALLDEF"`/filename literals, to find the real overland-renderer's resource load site | Zero hits anywhere in the binary | This engine resolves resources by numeric ECL-declared id through an external table, not embedded filename strings — the executable alone can't name the consumer. `Sky.tlb`/`wildcom.tlb`/`randcom.tlb` were independently confirmed (by direct byte inspection, not disassembly) to be real, well-formed GLIB/TILE containers — strong circumstantial evidence a separate overland renderer exists, but its actual code path is still unlocated |
@@ -357,5 +313,5 @@ hypothesis), and what the individual ids mean.
 ## Script operand counts from the executable (2026-12-25)
 
 The export now uses the table read from this title's own command handlers
-(`tools/shared/goldbox-ecl-exe.ts`; `docs/goldbox-remake-survey.md`, "Script
+(`tools/shared/goldbox-script.ts`; `docs/goldbox-remake-survey.md`, "Script
 language"). `31`, `32` and `40` differ from the previous table; all 30 blocks walk cleanly before and after.

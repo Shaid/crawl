@@ -7,13 +7,13 @@
  *
  * The computing commands are the checked machine (`../vm.ts`). Text, pictures,
  * the horizontal menu, block loading and map loading are this file's own
- * (code grade: operand counts from the executable's table, goldbox-ecl-exe.ts).
+ * (code grade: operand counts from the executable's table, goldbox-script.ts).
  * Command numbers and names are this program's own (../commands.ts).
  * Everything else takes its operands, so that the script stays in step, and is
  * passed over (`PASSED`). Typed answers are never taken or compared: the script
  * stops there.
  */
-import { OPCODE_TABLE_TSF } from '../../shared/goldbox-ecl-exe.ts';
+import { OPCODE_TABLE_TSF } from '../../shared/goldbox-script.ts';
 import { newVmState, unpackString, type VmHost, type VmMember, type VmState } from '../../gatewaytothesavagefrontier/vm.ts';
 import { newGlobals, scriptRead, scriptReadString, type ScriptMemory } from '../script-mem.ts';
 import { CHECKED, treasureVm } from '../vm.ts';

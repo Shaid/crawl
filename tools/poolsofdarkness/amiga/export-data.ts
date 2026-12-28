@@ -24,7 +24,7 @@
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { exportGoldBoxGlibData } from '../../shared/goldbox-glib-export.ts';
-import { OPCODE_TABLE_POOLS_V13 } from '../../shared/goldbox-ecl.ts';
+import { OPCODE_TABLE_POOLS, WALLSET_LOAD_POOLS } from '../../shared/goldbox-script.ts';
 
 const GAME = 'poolsofdarkness';
 const PLATFORM = 'amiga';
@@ -38,16 +38,12 @@ export async function exportPoolsOfDarknessData(dataDir: string) {
     specificTilesPath: 'Disk2/8X8D.TLB',
     // The 16x16 dungeon/city square grid — see tools/shared/goldbox-geo.ts.
     geoPath: 'Disk3/GEO.GLB',
-    // Level-scripting bytecode (tools/shared/goldbox-ecl.ts). Pools of
-    // Darkness runs a v1.3 engine revision with a DIFFERENT opcode table
-    // and a wallset load moved to opcode 0x21 ("LOAD FILES") whose 2nd
-    // operand fills all 3 slots at once — see goldbox-ecl.ts's module doc
-    // (corrects an earlier "LOAD PIECES operands are memory-dereferenced"
-    // verdict, which was a misparse under the wrong (v1.1) opcode table).
+    // Level scripts (docs/goldbox-scripts-and-dax.md): the wall sets come
+    // from command 0x21, whose second operand fills all three slots.
     eclPath: 'Disk3/ECL.GLB',
     eclOptions: {
-      opcodeTable: OPCODE_TABLE_POOLS_V13,
-      wallsetLoad: { opcode: 0x21, mode: 'fill-all-from-second-operand' },
+      opcodeTable: OPCODE_TABLE_POOLS,
+      wallsetLoad: WALLSET_LOAD_POOLS,
     },
   });
 }

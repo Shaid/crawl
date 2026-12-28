@@ -15,7 +15,7 @@
  * Views below 8 (after that rotation) are drawn 8 pixels down.
  */
 import { decodeGlibImage, readGlibPalette, type GlibImage } from './goldbox-glib-image.ts';
-import type { WallsetBinding } from './goldbox-ecl.ts';
+import type { WallsetBinding } from './goldbox-script.ts';
 
 export const DQK_VIEW_COLS = [1, 1, 1, 3, 2, 2, 7, 2, 2, 1];
 export const DQK_VIEW_ROWS = [2, 4, 4, 4, 8, 8, 8, 11, 11, 2];

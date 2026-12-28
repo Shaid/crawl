@@ -95,7 +95,7 @@ found PoR's ECL blocks use address base `0x9900`, not the GLIB titles'
 all 29 levels is exactly `0x9900+20=0x9914`; a base sweep shows `0x9900`
 is a unique unknown-opcode-count minimum). Combined with a corpus-wide
 IF-skip CFG fix and a new `NEWECL` cross-block-chaining mechanism in
-`findWallsetBindings` (both in `tools/shared/goldbox-ecl.ts`), 26 of PoR's
+`findWallsetBindings` (both in `tools/shared/goldbox-script.ts`), 26 of PoR's
 29 GEO levels now resolve — every one of them fully (all 3 slots). The
 other 3 (`30`/`31`/`32`) simply have no matching ECL block at all (not a
 decode failure). Full writeup: `amiga/data-structure.md` §7.1,

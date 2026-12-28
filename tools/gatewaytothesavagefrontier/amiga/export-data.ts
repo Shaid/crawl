@@ -29,7 +29,7 @@ import { exportGoldBoxGlibData } from '../../shared/goldbox-glib-export.ts';
 import { exportGlibCatalog } from '../../shared/goldbox-glib-catalog.ts';
 
 import { exportViewData } from './export-view.ts';
-import { OPCODE_TABLE_GSF } from '../../shared/goldbox-ecl-exe.ts';
+import { OPCODE_TABLE_GSF, WALLSET_LOAD_GSF } from '../../shared/goldbox-script.ts';
 
 const GAME = 'gatewaytothesavagefrontier';
 const PLATFORM = 'amiga';
@@ -53,14 +53,10 @@ export async function exportGatewayToTheSavageFrontierData(dataDir: string) {
     // Curse/Secret/Pools (see tools/shared/goldbox-geo.ts).
     geoPath: 'DiskC/Geo.glb',
     // Level-scripting bytecode resolving each level's 3 wallset slots.
-    // CONFIRMED to use the v1.1 opcode table + base 0x8000 (Curse/Secret's
-    // own defaults, no eclOptions needed) — 0 unknown opcodes across the
-    // full reachability walk, 22/30 levels resolve at least one slot
-    // (64 slots total), and the resolved values all fall inside this
-    // title's own WALLDEF directory id space. See
-    // tools/shared/goldbox-ecl.ts and data-structure.md §5.
+    // Commands: docs/goldbox-scripts-and-dax.md. 22 of 30 levels name at
+    // least one wall set, all of them numbers this game's WALLDEF has.
     eclPath: 'DiskC/ECL.glb',
-    eclOptions: { opcodeTable: OPCODE_TABLE_GSF },
+    eclOptions: { opcodeTable: OPCODE_TABLE_GSF, wallsetLoad: WALLSET_LOAD_GSF },
   });
   await exportGlibCatalog(GAME, dataDir);
   exportViewData(dataDir, resolve(`public/assets/${GAME}/${PLATFORM}/view`));

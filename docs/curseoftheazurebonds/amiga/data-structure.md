@@ -42,7 +42,7 @@ the full comparison table). ~~Headline finding: **no compression at all**.~~
 
 Every payload in this corpus is raw, uncompressed bytes — confirmed by
 exact-multiple-of-known-stride byte-length checks (§2 below), not assumed.
-PoR's own backward-reading LZ77 codec (`tools/poolofradiance/amiga/dax.ts`)
+PoR's own backward-reading LZ77 codec (`tools/poolofradiance/amiga/dax-archive.ts`)
 does not apply here and was not needed.
 
 ## 1. "GLIB" container — CONFIRMED, 27/27 real `.GLB`/`.TLB` files
@@ -292,7 +292,7 @@ call reached by a worklist-based reachability walk from the block's own
 header addresses. Full VM decode, verification oracle, and worked examples
 (including Curse block 1's `{slot1:1, slot2:2, slot3:3}` and block 64's
 composite-id case): `docs/goldbox-glib-format.md` §7.4. Implementation:
-`tools/shared/goldbox-ecl.ts`, wired via `eclPath: 'DISKB/ECL.GLB'` in
+`tools/shared/goldbox-script.ts`, wired via `eclPath: 'DISKB/ECL.GLB'` in
 `tools/curseoftheazurebonds/amiga/export-data.ts` and consumed per-cell by
 `tools/walker/games-goldbox.ts`'s `wallTextureForCell`.
 

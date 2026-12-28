@@ -14,7 +14,7 @@
  * built directly on that data.
  *
  * Wall ART selection is now RESOLVED per-cell for levels whose ECL script
- * statically names its wallset-slot bindings (`tools/shared/goldbox-ecl.ts`
+ * statically names its wallset-slot bindings (`tools/shared/goldbox-script.ts`
  * decodes each level's own "LOAD PIECES" bytecode — see that module's doc
  * for the full VM writeup and per-title coverage). `wallTextureForCell`
  * below does the real resolution: `resolveWallFlatId` (goldbox-geo.ts)
@@ -25,7 +25,7 @@
  * `dungeon/wall-index.json`. As of 2026-09-01 (a `re-oracle` escalation
  * fixing a corpus-wide CFG-walk bug, Pool of Radiance's ECL address base,
  * and Pools of Darkness's own opcode-table revision — see
- * `goldbox-ecl.ts`'s module doc) this resolves ALL FOUR titles at or near
+ * `goldbox-script.ts`'s module doc) this resolves ALL FOUR titles at or near
  * full coverage: Curse 16/16 levels, Secret 17/17, Pools of Darkness
  * 32/32 (all 3 slots each), Pool of Radiance 26/29 (the other 3 have no
  * ECL script at all, not a resolution failure). For any cell whose

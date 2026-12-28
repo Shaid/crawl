@@ -65,7 +65,7 @@ See `docs/goldbox-glib-format.md` §7.2/§5.6.
 ## 2026-09-01 — ECL wallset-slot binding SOLVED for 5/17 levels
 
 `ssb-wallset-ecl-binding` is CLOSED. Same ECL bytecode decode and
-reachability-walk resolution as Curse (`tools/shared/goldbox-ecl.ts`)
+reachability-walk resolution as Curse (`tools/shared/goldbox-script.ts`)
 statically resolved real WALLDEF ids for 5 of 17 levels (15 slots).
 `tools/walker/games-goldbox.ts` now renders the real per-cell/per-direction
 WALLDEF texture for those levels' cells, falling back to the existing
@@ -80,6 +80,6 @@ missing IF-false-path CFG edge, and — implemented this session as a real
 cross-block chaining mechanism — `NEWECL`-target following for levels that
 hand execution to a different block). Fixing both took Secret from 5/17
 levels (15 slots) to **17/17 levels, 51 slots** — every slot on every level
-now resolves. See `tools/shared/goldbox-ecl.ts`'s module doc and
+now resolves. See `docs/goldbox-scripts-and-dax.md` and
 `docs/goldbox-glib-format.md` §7.4.
 

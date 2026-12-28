@@ -38,9 +38,7 @@ import { assetDir, syncDataManifest, manifestEntry, writeManifest } from '../../
 import { decodePorGeoEntry, type GeoLevel } from '../../shared/goldbox-geo.ts';
 import { exportGeoDungeon } from '../../shared/goldbox-dungeon-export.ts';
 import { exportKrynnPictures } from '../../shared/goldbox-krynn-pic-export.ts';
-import { findWallsetBindings, POR_ECL_PREFIX_LENGTH } from '../../shared/goldbox-ecl.ts';
-
-import { OPCODE_TABLE_COK } from '../../shared/goldbox-ecl-exe.ts';
+import { findWallsetBindings, OPCODE_TABLE_COK, SCRIPT_PREFIX, WALLSET_LOAD_COK } from '../../shared/goldbox-script.ts';
 
 const GAME = 'championsofkrynn';
 const PLATFORM = 'amiga';
@@ -143,7 +141,7 @@ export async function exportChampionsOfKrynnData(dataDir: string) {
     const { byId: eclById } = decodeAllEntries(eclData);
     const resolveBlock = (id: number): Uint8Array | undefined => {
       const raw = eclById.get(id);
-      return raw ? raw.subarray(POR_ECL_PREFIX_LENGTH) : undefined;
+      return raw ? raw.subarray(SCRIPT_PREFIX) : undefined;
     };
     let levelsWithAnyBinding = 0;
     for (const level of levels) {
@@ -154,7 +152,7 @@ export async function exportChampionsOfKrynnData(dataDir: string) {
       // wallset load via opcode 0x37 "LOAD PIECES" (default) — see
       // docs/championsofkrynn/amiga/data-structure.md §ECL for the base
       // sweep + manual disassembly evidence.
-      const { binding } = findWallsetBindings(raw, { base: 0x8000, opcodeTable: OPCODE_TABLE_COK, resolveBlock });
+      const { binding } = findWallsetBindings(raw, { base: 0x8000, opcodeTable: OPCODE_TABLE_COK, wallsetLoad: WALLSET_LOAD_COK, resolveBlock });
       const n = (binding.slot1 !== undefined ? 1 : 0) + (binding.slot2 !== undefined ? 1 : 0) + (binding.slot3 !== undefined ? 1 : 0);
       if (n > 0) {
         // Remap into the same bank*1000-namespaced wall-id space the

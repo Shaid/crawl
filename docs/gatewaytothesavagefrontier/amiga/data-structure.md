@@ -10,7 +10,7 @@ Container format: **`docs/goldbox-glib-format.md`** (shared by every GLIB
 title — read that doc first; this page covers only what's specific to this
 title). Implementation: `tools/shared/goldbox-glib.ts` (container),
 `tools/shared/goldbox-walltiles.ts` (wall geometry + tile decode),
-`tools/shared/goldbox-geo.ts` (GEO), `tools/shared/goldbox-ecl.ts` (ECL
+`tools/shared/goldbox-geo.ts` (GEO), `tools/shared/goldbox-script.ts` (ECL
 bytecode VM). Extractor:
 `tools/gatewaytothesavagefrontier/amiga/export-data.ts`. Session history and
 open items: `docs/gatewaytothesavagefrontier/TODO.md`.
@@ -158,7 +158,7 @@ hypothesis), and what the individual ids mean.
 ## Script operand counts from the executable (2026-12-25)
 
 The export now uses the table read from this title's own command handlers
-(`tools/shared/goldbox-ecl-exe.ts`; `docs/goldbox-remake-survey.md`, "Script
+(`tools/shared/goldbox-script.ts`; `docs/goldbox-remake-survey.md`, "Script
 language"). All 24 script blocks walk with 0 unknown opcodes and 0 lost jumps (before: 110 lost). **Correction:** §4's 'v1.1 table unchanged' is wrong for the menus and `32`, `34`, `36`, `40`. 23 of 30 levels now bind a wall set.
 
 ## 7. Script address space and character record (2026-12-25)

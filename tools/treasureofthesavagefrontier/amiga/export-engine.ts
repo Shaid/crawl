@@ -7,7 +7,7 @@
  * The dungeon palette is the program's own (screen mode 3's, data hunk
  * A4-0x71D4) and so is the sky colour table (A4-0x7112, read by 0x1A2A0); both
  * are checked by oracle/palette.py. Wall sets per map are the executable's
- * table (goldbox-ecl.ts); the sky and roof words are static reads of the scripts.
+ * table (goldbox-script.ts); the sky and roof words are static reads of the scripts.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -15,7 +15,7 @@ import { loadGlibFile } from '../../shared/goldbox-glib-codecs.ts';
 import { glibLeaves } from '../../shared/goldbox-glib-catalog.ts';
 import { decodeGlibImage, isGlibPaletteBlock, readGlibPalette } from '../../shared/goldbox-glib-image.ts';
 import { readBlock } from '../../shared/goldbox-glib.ts';
-import { TREASURE_EXE_WALLSETS } from '../../shared/goldbox-ecl.ts';
+import { readTreasureWallsets } from '../../shared/goldbox-script.ts';
 import { glibById, image, tileBanks } from '../../gatewaytothesavagefrontier/amiga/export-view.ts';
 import { readCharacter } from '../../gatewaytothesavagefrontier/remake/party.ts';
 import { readSavedGame } from '../remake/party.ts';
@@ -63,7 +63,9 @@ function savedParty(dataDir: string) {
 }
 
 export function exportEngineData(dataDir: string, outDir: string): void {
-  const data = dataHunk(readFileSync(resolve(dataDir, 'Treasure')));
+  const program = readFileSync(resolve(dataDir, 'Treasure'));
+  const data = dataHunk(program);
+  const wallsets = readTreasureWallsets(program);
   // four bits a gun on the screen
   const palette = Array.from({ length: 32 }, (_, i) =>
     [0, 1, 2].map((c) => Math.min(15, (data[PALETTE_AT + 3 * i + c] + 8) >> 4) * 17));
@@ -72,7 +74,7 @@ export function exportEngineData(dataDir: string, outDir: string): void {
   const maps: Record<number, string> = {};
   for (const [id, block] of glibById(resolve(dataDir, 'diskb/geo.glb'))) {
     // the maps the executable gives wall sets to (the others are drawn another way)
-    if (block.length === 1024 && TREASURE_EXE_WALLSETS[id]) maps[id] = b64(block);
+    if (block.length === 1024 && wallsets[id]) maps[id] = b64(block);
   }
   const walls: Record<number, string> = {};
   for (const [id, block] of glibById(resolve(dataDir, 'DiskC/WallDef.glb'))) walls[id] = b64(block);
@@ -116,7 +118,7 @@ export function exportEngineData(dataDir: string, outDir: string): void {
   const records = (name: string) => Object.fromEntries([...glibById(resolve(dataDir, `diskb/${name}.glb`))].map(([id, block]) => [id, b64(block)]));
   const monsters = { cha: records('moncha'), itm: records('monitm'), spc: records('monspc') };
 
-  const sets = Object.fromEntries(Object.entries(TREASURE_EXE_WALLSETS).filter(([id]) => maps[Number(id)]));
+  const sets = Object.fromEntries(Object.entries(wallsets).filter(([id]) => maps[Number(id)]));
   mkdirSync(outDir, { recursive: true });
   writeFileSync(resolve(outDir, 'engine.json'), JSON.stringify({ palette, colourTable, maps, walls, tiles, skies, sets, colours, scripts, pictures, party: savedParty(dataDir), monsters }));
   console.log(`tsf: ${Object.keys(maps).length} maps, ${Object.keys(walls).length} wall sets, ${Object.keys(tiles).length} tile blocks, ${skies.length} sky images`);

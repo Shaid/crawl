@@ -155,7 +155,7 @@ export function resolveCompositeWallId(baseId: number, wallsetIndex: number, wal
  * same quantum `resolveCompositeWallId`'s `wallsetIndex` counts in.
  * Previously a private constant duplicated in `goldbox-glib-export.ts`;
  * hoisted here so `resolveFlatWalldefId` (below, needed by
- * `goldbox-ecl.ts`'s wallset-slot binding consumers) and the render step
+ * `goldbox-script.ts`'s wallset-slot binding consumers) and the render step
  * share one definition.
  */
 export const SLICES_PER_WALLSET = 5;

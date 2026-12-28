@@ -143,32 +143,10 @@ Champions' `8X8D1.DAX` — its only tile-bank candidate was `8x8d1.daa`
 container). That "practical impact: no wall-art PNGs" statement no longer
 applies — see the correction above.
 
-## 5. ECL wallset-slot bindings — CONFIRMED, v1.1 engine revision (same as
-Champions of Krynn — an earlier v1.3 hypothesis was tested and refuted)
+## 5. Which wall sets a level uses
 
-**Correction (this session):** an earlier pass in this same investigation
-found that `OPCODE_TABLE_POOLS_V13` + `{opcode: 0x21, mode:
-'fill-all-from-second-operand'}` resolved 100% of levels (19/19) but every
-single level returned the identical degenerate `{slot1:127,slot2:127,slot3:127}`
-— suspicious enough to investigate further rather than accept. Manually
-disassembling the raw bytes at the actual hit positions (e.g. `ECL1.DAX`
-block id=2, position 80) against the **default** `OPCODE_TABLE` (v1.1) showed
-a clean, coherent instruction sequence: opcode `0x21` "LOAD FILES" (3
-operands under v1.1, `{32, 127, 255}`) immediately followed by opcode `0x37`
-"LOAD PIECES" (3 operands, `{2, 127, 127}`) — exactly Pool of Radiance's own
-`LOAD FILES`-then-`LOAD PIECES` pattern. Re-running `findWallsetBindings`
-under the v1.3 table at the same position instead desyncs: 0x21 consumes
-only 2 operands (5 bytes, not 7), landing on a real `0x00`/`0xff` "UNKNOWN
-opcode" byte pair immediately after — a decisive, structural refutation of
-the v1.3 hypothesis for this title, not just a style preference.
-
-**Confirmed config: base `0x8000`, standard v1.1 `OPCODE_TABLE`, wallset
-load via opcode `0x37` "LOAD PIECES" (the module's own default) — IDENTICAL
-to Champions of Krynn.** `127` (`0x7f`) is the module's own documented
-"reset/don't-touch this slot" sentinel, not a decode bug — real levels
-resolve real, varied `slot1` values (1 through 7 observed) while slot2/slot3
-mostly stay at the sentinel, consistent with most Death Knights levels using
-only one active wall material.
+Scripts: `docs/goldbox-scripts-and-dax.md` (`OPCODE_TABLE_DKK`, base 0x8000, two bytes in front of every block, wall sets by
+command 0x37). The value 127 leaves a slot alone. All 19 levels name a wall set (16 with the table used before 2026-12-25).
 
 > **Correction (2026-11-18, audit): the "CONFIRMED 16/19 wallset bindings" and
 > the one-wallset-group-per-bank model are wrong in what they imply.** Every
@@ -192,13 +170,6 @@ only one active wall material.
 > overstated: only view 6 is zero for those (e.g. wall 2, slices 9-14); the
 > slices' other views carry data.
 
-**Verified**: 16/19 levels resolve at least one statically-known wallset
-slot (4/4 bank 1, 7/8 bank 2, 5/7 bank 3). The 3 unresolved levels (GEO ids
-65, 80, 97 — corrected, see above) have real code (19-79 visited instructions) but no wallset-load
-call reachable from their own header entry points and no resolvable
-`NEWECL` target — plausibly non-dungeon (town/combat-only) scripts, not
-investigated further this pass.
-
 ## 6. Verification summary
 
 | Component | Status | Evidence |
@@ -207,12 +178,12 @@ investigated further this pass.
 | GEO | CONFIRMED | Unchanged decoder; 19/19 levels decode; wall-adjacency oracle 98.8-100% agreement (non-constant prefix doesn't affect decoding) |
 | WALLDEF geometry | CONFIRMED | 7 entries, all exactly 2340 = 156*15 bytes (3 bundled wallsets/entry) |
 | 8x8 tiles | CONFIRMED | `8x8d1.daa` (BE `.DAA` container), 31/31 entries byte-exact; 105 real wall-art PNGs shipped, 85/105 non-degenerate (the rest are genuinely-blank source filler for unused bank/wall combinations) |
-| ECL wallset bindings | CONFIRMED for slot1 only | 16/19 levels, base 0x8000, v1.1 table; slots 2/3 are the 127 sentinel — see the 2026-11-18 direct-slice correction in §5 |
+| ECL wallset bindings | CONFIRMED for slot1 only | 19/19 levels; slots 2/3 are the 127 sentinel — see the 2026-11-18 direct-slice correction in §5 |
 
 See `docs/deathknightsofkrynn/TODO.md` for open items.
 
 ## Script operand counts from the executable (2026-12-25)
 
 The export now uses the table read from this title's own command handlers
-(`tools/shared/goldbox-ecl-exe.ts`; `docs/goldbox-remake-survey.md`, "Script
-language"). All 25 script blocks walk with 0 unknown opcodes and 0 lost jumps (before: 1,402 and 277). **Correction:** §5's verdict that this title runs the v1.1 table is wrong; it has the later engine's operand shapes (`21` and `37` take 3). All 19 levels now bind a wall set (before 16); where a script loads different walls on different paths, the export takes the entry code's.
+(`tools/shared/goldbox-script.ts`; `docs/goldbox-remake-survey.md`, "Script
+language"). All 25 script blocks walk with 0 unknown opcodes and 0 lost jumps (before: 1,402 and 277). All 19 levels now bind a wall set (before 16); where a script loads different walls on different paths, the export takes the entry code's.

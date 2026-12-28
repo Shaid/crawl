@@ -26,8 +26,7 @@
  * ## Format, SOLVED end-to-end (2026-08-31, `re-oracle` escalation)
  *
  * The escalation found the actual DOS *Curse of the Azure Bonds* executable
- * decompiled by `simeonpilgrim/coab` (same author/technique as the
- * already-trusted `pooldata.py`) and confirmed the Amiga ports run the same
+ * decompiled by `simeonpilgrim/coab` and confirmed the Amiga ports run the same
  * engine by locating 4 of its constant tables BYTE-EXACT inside
  * `data/poolofradiance/amiga/program` (file-relative offsets):
  * `symbol_set_fix` at `+0x6D53E`, `MapDirectionXDelta`/`MapDirectionYDelta`
@@ -114,13 +113,12 @@
  *   §5.6's `1+45+70k` block arithmetic exactly. A WALLDEF tile byte indexes
  *   one whole bank BLOCK (= one glyph), not a single raw tile-plane byte.
  *
- * ## Wallset-slot resolution (2026-09-01, `tools/shared/goldbox-ecl.ts`)
+ * ## Wallset-slot resolution (2026-09-01, `tools/shared/goldbox-script.ts`)
  *
  * The "which WALLDEF resource occupies each of the 3 slots" gap above is
  * now resolved for MOST of Curse of the Azure Bonds and Secret of the
  * Silver Blades' levels by decoding each level's own ECL "LOAD PIECES"
- * script (`goldbox-ecl.ts`'s module doc has the full VM writeup and
- * verification evidence). `WallsetBinding` + `resolveWallFlatId` below
+ * script (`docs/goldbox-scripts-and-dax.md`). `WallsetBinding` + `resolveWallFlatId` below
  * expose this: a level's `wallsetBinding` (attached by
  * `goldbox-glib-export.ts`'s GEO step) gives each slot's **flat** WALLDEF
  * piece id (`undefined` = not statically resolved for this level — a
@@ -129,7 +127,7 @@
  * `resolveFlatWalldefId` in `goldbox-walltiles.ts` (needs that title's own
  * WALLDEF directory, not just the GEO/ECL data this module has). Pool of
  * Radiance and Pools of Darkness are NOT resolved this way (see
- * `goldbox-ecl.ts`'s doc and each title's own `data-structure.md`/
+ * `goldbox-script.ts`'s doc and each title's own `data-structure.md`/
  * `TODO.md` for why) — their `wallsetBinding` fields are absent/all-
  * `undefined`, and `resolveWallFlatId` correctly returns `undefined` for
  * every cell in that case (the walker's existing one-texture-per-level
@@ -191,7 +189,7 @@ export interface GeoCell {
 
 /**
  * A level's resolved wallset-slot bindings — each slot's flat WALLDEF piece
- * id (see `goldbox-ecl.ts`'s `findWallsetBindings` and this module's
+ * id (see `goldbox-script.ts`'s `findWallsetBindings` and this module's
  * "Wallset-slot resolution" doc section above). `undefined` = not
  * statically resolved for this level.
  */

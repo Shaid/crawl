@@ -137,6 +137,10 @@ walking and turning, the 3D view, save and load.
 - **The engine still runs no script.** Whether a protection question lies on
   the start block's way in was not examined.
 
+- **Counted again (2026-12-28)** with the table read from the program: 20,540
+  commands, 13,231 checked, 7,309 not. 48 fewer, because 0x20 and 0x23 end a
+  script and the walk no longer runs on behind them.
+
 ## Round 6 (2026-12-26): scripts in play
 
 `remake/script.ts` runs a block's entry, step and look scripts: on entering a
@@ -148,7 +152,7 @@ script (Gateway's order; not re-traced here).
   menu 0x2B, load script 0x20, load area 0x42 (the map). 0x31 is not reached by
   the static walk and stops the script.
 - **Passed over** with operands taken from the executable's counts
-  (goldbox-ecl-exe.ts), so the script stays in step: 0x0B, 0x0C, 0x0D, 0x1C,
+  (goldbox-script.ts), so the script stays in step: 0x0B, 0x0C, 0x0D, 0x1C,
   0x1D (writes 0), 0x21, 0x22, 0x23, 0x24, 0x27, 0x2C, 0x2D, 0x2E, 0x34,
   0x36-0x39, 0x3C-0x3E, 0x41, 0x43. Which way a script goes after one of these
   is therefore not the game's.
@@ -176,7 +180,7 @@ script (Gateway's order; not re-traced here).
   and sets the flags by comparing the answer with `Y` (corrected in round 8:
   0x1BD74 is the comparison, not a write, so nothing is stored); 0x23 clears the text window,
   redraws and stops. There is no handler for 0x1E, 0x1F, 0x29. The operand
-  counts the handlers load agree with `goldbox-ecl-exe.ts` (0x25-0x27, 0x2B,
+  counts the handlers load agree with `goldbox-script.ts` (0x25-0x27, 0x2B,
   0x31 are lists whose last first operand counts the rest).
 - **Colour marks** (confirmed, `oracle/text.py`, routine 0x276B2): `%` and one
   of `0-9A-F` sets the text colour and is not shown; 0 shows as 8, 6 and 7 as
@@ -351,7 +355,7 @@ passing oracles about as these two did; spells (38 of 192 globals) may not.
    Gateway's vectors and saves stay as they are. Until then it is a port of its
    own beside Gateway's. Nothing of Gateway's is touched in this round.
 3. **Order:** script memory (own harness), script commands (operand counts are
-   in `tools/shared/goldbox-ecl-exe.ts`), the step and doors, the view; then
+   in `tools/shared/goldbox-script.ts`), the step and doors, the view; then
    shell entry `tsf`.
 
 Not looked at: whether the saved party's record is laid out as Gateway's (the

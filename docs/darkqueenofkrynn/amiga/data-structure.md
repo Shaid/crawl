@@ -143,10 +143,8 @@ GEO bytes 5-7 select the backdrop picture (`back%d`), by the code at
 ## 3. Wall art — SUPERSEDED: the art exists (see the 2026-11-18 correction first; everything below it is history)
 
 > **Correction (2026-11-18, audit) — the "Final verdict" below is WRONG.** The
-> executable's own ECL operand-count jump table (CODE hunk file +40, table at
-> CODE+0x13e64) is the v1.3 family: it equals `OPCODE_TABLE_POOLS_V13` on every
-> fixed-length opcode, except that `0x31` shares the ON GOTO / HORIZONTAL MENU
-> variable-length handler (`OPCODE_TABLE_DQK`). Wallsets therefore load via
+> command table comes from this title's own program (`OPCODE_TABLE_DQK`,
+> `docs/goldbox-scripts-and-dax.md`). Wallsets therefore load via
 > `0x21` "LOAD FILES" (2nd operand fills all three slots), exactly as in Pools
 > of Darkness — the earlier passes only ever tested `0x37`, which is a
 > different opcode in a v1.3 engine (a mismatched-input refutation).
@@ -154,7 +152,7 @@ GEO bytes 5-7 select the backdrop picture (`back%d`), by the code at
 > **0 unknown / 0 desync over 36,829 visited instructions; 19/20 levels bind a
 > wallset (18 with ids 1-6, geo 26 = the 255 sentinel, geo 24 unresolved)**.
 > Null controls: v1.1 table 5.0% unknown opcodes; stock v1.3 0.72% (247
-> unknown). Pinned by `tools/shared/__tests__/goldbox-ecl-dqk.test.ts`.
+> unknown). Pinned by `tools/shared/__tests__/goldbox-script.test.ts`.
 > Bindings per level (id: wallset): 2:1 4:2 10:2 14:3 18:1 22:1 30:1 34:1 38:1
 > 42:1 46:1 47:1 50:4 54:4 58:1 62:6 63:6 66:5.
 > **The art:** each block of `Disk2/8X8DB.TLB` (ids 1-9) and `8X8DC.TLB` (ids
@@ -187,7 +185,7 @@ GEO bytes 5-7 select the backdrop picture (`back%d`), by the code at
 > identical to the `8x8d.dax`/`8X8D1.DAX`-style raw tile-pixel banks used
 > for wall art in every other title in this corpus (PoR, Champions of
 > Krynn, Death Knights of Krynn). And running `findWallsetBindings()`
-> (`tools/shared/goldbox-ecl.ts`) against `Disk3/ECL.GLB` directly — which
+> (`tools/shared/goldbox-script.ts`) against `Disk3/ECL.GLB` directly — which
 > this pass never actually tried — resolves real, non-degenerate `LOAD
 > PIECES` calls with 0 unknown opcodes (e.g. block ids 26/28 -> `slot1:
 > 458`, block ids 38/41/43 -> `slot1: 492`, block ids 58/59 -> `slot1:

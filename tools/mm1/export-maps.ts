@@ -47,7 +47,7 @@ const COLS = 11;
 const ROWS = 5;
 
 function cellIsDark(cell: Mm1MapCell): boolean {
-  // Collision bit 0x20 = cell-level dark flag (ScummVM CELL_DARK); the old
+  // Collision bit 0x20 = cell-level dark flag; the old
   // "collision field == 2" reading scored FP 1757 vs 160 TP against it.
   return cell.dark;
 }

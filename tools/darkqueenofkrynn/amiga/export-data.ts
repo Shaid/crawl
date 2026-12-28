@@ -36,7 +36,7 @@ import { exportGlibCatalog, glibLeaves } from '../../shared/goldbox-glib-catalog
 import { composeDqkView, dqkGeoWallsets, loadDqkWallSet, DQK_STYLES } from '../../shared/goldbox-dqk-walls.ts';
 import { assetDir } from '../../shared/asset-paths.ts';
 import { readBinary, writePNG } from '@seer-project/pipeline';
-import { OPCODE_TABLE_DQK } from '../../shared/goldbox-ecl.ts';
+import { OPCODE_TABLE_DQK, WALLSET_LOAD_DQK } from '../../shared/goldbox-script.ts';
 
 const GAME = 'darkqueenofkrynn';
 const PLATFORM = 'amiga';
@@ -55,7 +55,7 @@ export async function exportTheDarkQueenOfKrynnData(dataDir: string) {
     eclPath: 'Disk3/ECL.GLB',
     eclOptions: {
       opcodeTable: OPCODE_TABLE_DQK,
-      wallsetLoad: { opcode: 0x21, mode: 'fill-all-from-second-operand' },
+      wallsetLoad: WALLSET_LOAD_DQK,
     },
     // The 3D view takes its wall sets from the GEO record, not from the script.
     wallsetOverride: (geoId) => {

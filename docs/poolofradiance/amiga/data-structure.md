@@ -7,7 +7,7 @@ Silver Blades, Pools of Darkness — see `data/curseoftheazurebonds/amiga/`,
 extracted since — see their own `data-structure.md` files and the shared
 `docs/goldbox-glib-format.md`; the original "not touched this pass" wording is stale).
 
-Codec/container implementation: `tools/poolofradiance/amiga/dax.ts`. Wall-tile
+Codec/container implementation: `tools/poolofradiance/amiga/dax-archive.ts`. Wall-tile
 decode: `tools/poolofradiance/amiga/walldef.ts`. Extractor:
 `tools/poolofradiance/amiga/export-data.ts`. Session history and open items:
 `docs/poolofradiance/TODO.md`.
@@ -15,9 +15,9 @@ decode: `tools/poolofradiance/amiga/walldef.ts`. Extractor:
 External oracles consulted:
 
 - http://amiga-dev.wikidot.com/project:pool-of-radiance — attaches
-  `pooldata.py`, a register-level (`DR[]`/`FLAGS[]`) Python transliteration of
-  the game's real 68000 decompressor. This is the primary ground-truth source
-  for §2 below.
+  `pooldata.py`, a script that unpacks the files. It showed the way first. Since
+  2026-12-28 our unpacker is written from the game's own program instead
+  (`docs/goldbox-scripts-and-dax.md`).
 - https://github.com/bsimser/Gold-Box-Explorer — an active C# tool for the
   **DOS** ports of several Gold Box titles. Its container/codec
   (`DaxFile.cs`) is unrelated to the Amiga one (see §0), but its
@@ -139,33 +139,15 @@ variant with an embedded running XOR checksum:
   decoder rejects the stream if `D5 != 0` once decompression completes. This
   is the **primary verification oracle**: nothing is called "decoded" below
   unless it passed this checksum.
-- The bitstream grammar itself (register semantics: `D0` shift/carry buffer,
-  `D2` distance accumulator, `D3` copy-length counter) is a direct,
-  uninterpreted port of `pooldata.py`'s `decompressChunk()` — see
-  `tools/poolofradiance/amiga/dax.ts` module doc for the full per-branch
-  grammar (literal unpack of 8-or-3-bit-counted byte runs vs. back-reference
-  copy with a 2-, 9-, 10-, 12-, or 8-bit-counted distance, selected by two
-  leading flag bits).
+- The groups and their bit counts: `docs/goldbox-scripts-and-dax.md`.
 
 **Result: 843/843 entries across all 23 `.dax` files decompress with a
 passing checksum AND an exact declared-length match** — confirmed live by
 `container-directory.json`'s `totalVerified` field after running the
 extractor (see §6).
 
-**Cross-implementation check:** the TypeScript port (`dax.ts`) was verified
-byte-identical against an independent Python3 reproduction of the same
-algorithm (`dax_faithful.py`, scratchpad) across the whole corpus before being
-promoted — this caught two real translation bugs (a distance/length branch
-using an unrelated leftover value instead of `nbitsDist = d2b+9`, and a
-copy-length constant of `2` instead of `8` in the carry-true 8-bit branch),
-both fixed and re-verified against the reference output before commit-ready
-status.
-
-A genuinely dead register (`D4`, written in two branches but never read
-anywhere downstream) was present in the initial 1:1 register transliteration
-and has since been removed from `dax.ts` — confirmed by re-running the full
-843-entry corpus check afterward with an unchanged 843/843 pass rate, i.e.
-its removal has no effect on output.
+The unpacker (`dax-archive.ts`) was written from the game's program on 2026-12-28; the
+exported files did not change by a byte.
 
 ---
 
@@ -418,50 +400,11 @@ documented there rather than four times). Implementation:
 > `docs/goldbox-glib-format.md` §7.2's correction block for the full
 > source-cited derivation.
 
-### 7.1 Wallset-slot binding — CONFIRMED, 26/29 levels (all 3 slots each where an ECL script exists)
+### 7.1 Which wall sets a level uses
 
-> **Correction (2026-11-18, audit):** "26/29, every one fully" and "5/7 DO resolve" count the engine's 127 "don't touch" placeholder as a resolved slot. Levels 0 and 7 bind `(127,127,127)` yet use slots 0-2 / 0-1, so PoR really has **24/29** working bindings and level 7's NEWECL chase resolves only to placeholders. Count 127/255 as unresolved; hypothesis (untested): loading a multi-wallset WALLDEF entry fills the following slots — `goldbox-ecl-multiwallset-slotfill`. The exporter's "26/29" log line still counts placeholders.
-
-`ecl.dax` (same `.dax` directory/codec as `geo.dax`, same 2-byte constant
-prefix convention, `0x8813` here) is decoded by the same bytecode VM
-(`tools/shared/goldbox-ecl.ts`, shared with the three GLIB titles) and
-wired into this extractor (`eclPath` step 4b). **26 of PoR's 29 GEO levels
-resolve — every one of them fully (all 3 slots), not partially.**
-
-> **Correction (2026-09-01, `re-oracle` escalation):** the "0/29, genuine
-> engine-revision difference" verdict this section previously carried was
-> wrong — it was an artifact of assuming the GLIB titles' `0x8000` address
-> base. Pool of Radiance's ECL blocks are based at **`0x9900`**, not
-> `0x8000`. Evidence: the minimum header word across all 29 levels is
-> exactly `0x9914` (= `0x9900 + 20`, the 5-word header size) — impossible
-> under base `0x8000` and exact under `0x9900`; a base sweep from `0x98fe`
-> to `0x9910` shows `0x9900` uniquely minimizes unknown-opcode count with
-> sharply worse neighbors on both sides (re-derived this session:
-> `totalUnknown` drops from hundreds at every neighboring base to exactly
-> `4` at `0x9900`, vs `221` at the old `0x8000` guess). With the correct
-> base AND the corpus-wide IF-skip CFG fix (see `goldbox-ecl.ts`'s module
-> doc), what were previously read as "operands pointing outside the block"
-> and "memory-dereferenced operands" were actually valid in-range static
-> reads under the right base — not a real engine-revision dead end.
->
-> The remaining 3 unresolved GEO levels (`30`, `31`, `32`) are NOT "short
-> stub scripts with no reachable hit" as first reported by the escalation —
-> re-derivation this session found they simply have **no matching ECL
-> block at all** (`ecl.dax`'s own `indexID` space tops out at `29`; GEO's
-> own level-id space runs to `32`). Every one of the 26 GEO levels that DOES
-> have a matching ECL entry resolves all 3 slots, several of them (e.g.
-> ids `5`/`7`) only via the `NEWECL` cross-block-chaining mechanism
-> described in `docs/goldbox-glib-format.md` §7.4 — a plain single-block
-> reachability walk alone still leaves 3 levels (`5`, `7`, `19`) unresolved
-> (`19` isn't even a GEO level, so it never counted against coverage).
-> Resolved flat ids fall in `{1-9, 17-25}` plus the `127`/`255`
-> "don't-touch"/"reset" sentinels (level `0` resolves to
-> `{slot1:127,slot2:127,slot3:127}` — correctly falls back to the
-> per-level placeholder since no real WALLDEF id matches those sentinels).
-
-Full writeup and cross-title coverage table: `docs/goldbox-glib-format.md`
-§7.4. Levels `30`/`31`/`32` (no ECL script) fall back to `GoldBoxView`'s
-existing per-level placeholder texture.
+`ecl.dax` holds the level scripts, which load them: `docs/goldbox-scripts-and-dax.md` (address base 0x9900, two bytes in front of
+every block); numbers per level and what 127 means: `docs/goldbox-glib-format.md` 7.4. 26 of 29 levels name wall sets, 24 of
+them usable ones. Levels 30, 31 and 32 have no script and show the viewer's placeholder.
 
 ---
 

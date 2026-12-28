@@ -193,7 +193,7 @@ Planes 0/1 (candidate wall-art selectors) remain open, escalated to
 ### 5.1 Wallset-slot binding — CONFIRMED, 32/32 levels (96 slots, full coverage)
 
 `Disk3/ECL.GLB` (same GLIB container, same bytecode VM,
-`tools/shared/goldbox-ecl.ts`) is wired into this extractor (`eclPath`) and
+`tools/shared/goldbox-script.ts`) is wired into this extractor (`eclPath`) and
 resolves **all 32 of 32** GEO levels' wallset slots statically (96 slots
 total — every slot on every level).
 
@@ -215,7 +215,7 @@ total — every slot on every level).
 > dynamic operand.
 >
 > Re-derived this session directly from real `Disk3/ECL.GLB` bytes with
-> `OPCODE_TABLE_POOLS_V13` (`tools/shared/goldbox-ecl.ts`) and the `0x21`
+> `OPCODE_TABLE_POOLS` (`tools/shared/goldbox-script.ts`) and the `0x21`
 > wallset-load remap: 28/32 GEO levels resolve directly, with resolved ids
 > landing exactly in `{1-6}` (this title's own `WALLDEF.GLB` id space) and
 > clustering thematically by geo id (geo `1`/`16-22` -> walldef `1`,

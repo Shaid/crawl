@@ -15,44 +15,24 @@
  * own id set exactly) + `diska/Walls.tlb` (ids `{202,203}`, the universal
  * prefix — identical convention to Gateway/Curse).
  *
- * ECL — SOLVED (2026-09-01, `re-oracle` escalation, independently
- * re-verified against real bytes this session). This title's blocks carry a
- * constant 2-byte `0x8813` tag before the real VM buffer (IDENTICAL to Pool
- * of Radiance's own `.dax`-based `POR_ECL_PREFIX_LENGTH`, even though this
- * is a GLIB container, not a `.dax`; confirmed constant across all 30
- * blocks — `diskb/ecl.glb` has 30 blocks, NOT 41; 41 is `geo.glb`'s own
- * entry count). Once stripped, this title's real opcode table is
- * `OPCODE_TABLE_TREASURE_V13X` (Pools of Darkness's v1.3 table plus 3 new
- * opcodes, `0x42`-`0x44`) — confirmed via a headless-Ghidra disassembly of
- * this title's own executable (`data/ssi/TreasureSavageFrontNTSC/data/Treasure`),
- * 0 unknown opcodes / 0 desyncs across all 30 blocks (re-verified this
- * session, not just taken on the escalation's word).
- *
- * The bigger finding: **for dungeon geos (ids 16-50), the ECL bytecode's
- * own wallset operands are dead data** — the executable's `getAreaWallsets`
- * unconditionally overwrites them from a hardcoded per-geo table
- * (`TREASURE_EXE_WALLSETS` in `goldbox-ecl.ts`) before `LoadWalldef` runs.
- * `wallsetOverride` below applies that table (with its `id===15->32` remap)
- * as the real binding source for those 29 geos; the ECL-based resolution
- * still runs first (useful for wilderness geos `51`-`62`, which fall
- * outside the executable's table and remain unresolved — a genuinely open
- * item, see `docs/treasureofthesavagefrontier/TODO.md`).
- *
- * Full writeup: `docs/treasureofthesavagefrontier/amiga/data-structure.md`
- * §4 and `tools/shared/goldbox-ecl.ts`'s module doc.
+ * Level scripts: docs/goldbox-scripts-and-dax.md. Every block starts with two
+ * bytes the program drops. For the maps 16 to 50 the program puts its own wall
+ * sets in place of the script's (29 maps); `readTreasureWallsets` reads them out
+ * of the user's program. The other maps keep what their script names; for the
+ * wilderness maps 51 to 62 that is open
+ * (`docs/treasureofthesavagefrontier/TODO.md`).
  */
 import { resolve } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { exportGoldBoxGlibData } from '../../shared/goldbox-glib-export.ts';
 import { exportGlibCatalog } from '../../shared/goldbox-glib-catalog.ts';
-import { TREASURE_WALLSET_LOAD, TREASURE_EXE_WALLSETS, remapTreasureWallId } from '../../shared/goldbox-ecl.ts';
-
-import { OPCODE_TABLE_TSF } from '../../shared/goldbox-ecl-exe.ts';
+import { OPCODE_TABLE_TSF, readTreasureWallsets, remapTreasureWallId, SCRIPT_PREFIX, WALLSET_LOAD_TSF } from '../../shared/goldbox-script.ts';
 
 const GAME = 'treasureofthesavagefrontier';
 const PLATFORM = 'amiga';
 
 export async function exportTreasuresOfTheSavageFrontierData(dataDir: string) {
+  const wallsets = readTreasureWallsets(readFileSync(resolve(dataDir, 'Treasure')));
   await exportGoldBoxGlibData(GAME, PLATFORM, dataDir, {
     walldefPath: 'DiskC/WallDef.glb',
     tilesPath: 'diska/Walls.tlb',
@@ -60,15 +40,11 @@ export async function exportTreasuresOfTheSavageFrontierData(dataDir: string) {
     universalTilesPath: 'diska/Walls.tlb',
     geoPath: 'diskb/geo.glb',
     eclPath: 'diskb/ecl.glb',
-    // Every ECL block starts with a constant 2-byte 0x8813 tag (same as
-    // Pool of Radiance's own `.dax`-based ECL entries) — see module doc.
-    eclBlockPrefixLength: 2,
-    eclOptions: { opcodeTable: OPCODE_TABLE_TSF, wallsetLoad: TREASURE_WALLSET_LOAD },
-    // The real wallset-binding authority for dungeon geos 16-50 — see
-    // module doc and goldbox-ecl.ts's "Treasures of the Savage Frontier"
-    // section.
+    eclBlockPrefixLength: SCRIPT_PREFIX,
+    eclOptions: { opcodeTable: OPCODE_TABLE_TSF, wallsetLoad: WALLSET_LOAD_TSF },
+    // the program's own wall sets, in place of the script's
     wallsetOverride: (geoId) => {
-      const raw = TREASURE_EXE_WALLSETS[geoId];
+      const raw = wallsets[geoId];
       if (!raw) return undefined;
       const [slot1, slot2, slot3] = raw.map(remapTreasureWallId);
       return { slot1, slot2, slot3 };

@@ -21,7 +21,7 @@ import {
 } from './goldbox-walltiles.ts';
 import { decodeGeoLevel } from './goldbox-geo.ts';
 import { exportGeoDungeon } from './goldbox-dungeon-export.ts';
-import { findWallsetBindings, type EclDecodeOptions, type WallsetBinding } from './goldbox-ecl.ts';
+import { findWallsetBindings, type EclDecodeOptions, type WallsetBinding } from './goldbox-script.ts';
 
 function walk(dir: string, out: string[]) {
   for (const f of readdirSync(dir)) {
@@ -75,7 +75,7 @@ export interface WallRenderSource {
   geoPath?: string;
   /**
    * Path to this title's own `ECL.GLB` — the level-scripting bytecode that
-   * resolves each level's 3 wallset slots (`goldbox-ecl.ts`). Optional —
+   * resolves each level's 3 wallset slots (`goldbox-script.ts`). Optional —
    * omit if not yet located. Same GLIB container/index convention as
    * `geoPath`, same `id` space (one ECL block per level, matched to GEO's
    * own level `id`).
@@ -83,22 +83,15 @@ export interface WallRenderSource {
   eclPath?: string;
   /**
    * Engine-revision decode options for this title's ECL bytecode
-   * (`tools/shared/goldbox-ecl.ts`'s `EclDecodeOptions` — address base,
-   * opcode table, wallset-load opcode/shape). Omit for the v1.1 default
-   * (Curse of the Azure Bonds, Secret of the Silver Blades). Pools of
-   * Darkness needs `{ opcodeTable: OPCODE_TABLE_POOLS_V13, wallsetLoad: {
-   * opcode: 0x21, mode: 'fill-all-from-second-operand' } }` — see
-   * goldbox-ecl.ts's module doc.
+   * (`tools/shared/goldbox-script.ts`'s `EclDecodeOptions` — address base,
+   * command table, wall-set command). Each game has its own table there; the
+   * default is Gateway's.
    */
   eclOptions?: EclDecodeOptions;
   /**
    * Number of leading bytes to strip from each ECL block's raw bytes before
    * decoding — Treasures of the Savage Frontier's own `ECL.glb` blocks
-   * carry a constant 2-byte `0x8813` tag (IDENTICAL to Pool of Radiance's
-   * `.dax`-based `POR_ECL_PREFIX_LENGTH`, confirmed constant across all 30
-   * blocks) before the real VM buffer, even though this is a GLIB container
-   * not a `.dax` — see `goldbox-ecl.ts`'s module doc. Default 0 (Curse,
-   * Secret, Pools, Gateway all need no strip).
+   * start with the two bytes 88 13, which the program drops. Default 0.
    */
   eclBlockPrefixLength?: number;
   /**
@@ -106,11 +99,8 @@ export interface WallRenderSource {
    * to) any ECL-derived binding for that level id. For a title whose real
    * engine hardcodes per-geo wallset ids in its own executable and
    * unconditionally overwrites whatever the ECL bytecode's own operands say
-   * — confirmed for Treasures of the Savage Frontier via a `re-oracle`
-   * executable trace, independently re-verified against real bytes (see
-   * `goldbox-ecl.ts`'s "Treasures of the Savage Frontier" module-doc
-   * section and `docs/treasureofthesavagefrontier/amiga/data-structure.md`
-   * §4). Return `undefined` for a geo id with no override (that level keeps
+   * — Treasures of the Savage Frontier (docs/goldbox-scripts-and-dax.md,
+   * "Wall sets"). Return `undefined` for a geo id with no override (that level keeps
    * whatever ECL resolution found, if any).
    */
   wallsetOverride?: (geoId: number) => WallsetBinding | undefined;
@@ -303,10 +293,10 @@ export async function exportGoldBoxGlibData(
       .filter((l) => l !== undefined);
     console.log(`GEO: ${levels.length}/${gindex.length} level(s) decoded (fixed 16x16 or Dark Queen's own variable-size shape)`);
 
-    // 4b. Wallset-slot bindings (goldbox-ecl.ts) — attach each level's own
+    // 4b. Wallset-slot bindings (goldbox-script.ts) — attach each level's own
     // ECL-resolved {slot1,slot2,slot3} flat WALLDEF ids, when the title has
     // an ECL.GLB and this level's own script statically resolves them (see
-    // goldbox-ecl.ts's module doc). `resolveBlock` lets findWallsetBindings
+    // docs/goldbox-scripts-and-dax.md). `resolveBlock` lets findWallsetBindings
     // chase a level's own NEWECL (opcode 0x20) targets into a DIFFERENT ECL
     // block when this level's own reachable code has no wallset-load call
     // of its own (see `ReachabilityResult.newEclTargets`'s doc — a level
@@ -340,11 +330,10 @@ export async function exportGoldBoxGlibData(
       );
     }
 
-    // 4c. Wallset-binding OVERRIDE (goldbox-ecl.ts's `wallsetOverride`) — for
+    // 4c. Wallset-binding OVERRIDE (goldbox-script.ts's `wallsetOverride`) — for
     // a title whose real engine hardcodes per-geo wallset ids in its own
     // executable and ignores the ECL bytecode's own operands for those geo
-    // ids (Treasures of the Savage Frontier — see goldbox-ecl.ts's module
-    // doc). Runs AFTER the ECL step above and REPLACES whatever it found,
+    // ids (Treasures of the Savage Frontier — see docs/goldbox-scripts-and-dax.md). Runs AFTER the ECL step above and REPLACES whatever it found,
     // since the override is the confirmed runtime authority, not a guess.
     if (wallRender.wallsetOverride) {
       let overridden = 0;

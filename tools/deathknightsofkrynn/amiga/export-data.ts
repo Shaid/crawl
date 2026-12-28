@@ -46,9 +46,10 @@ import { assetDir, syncDataManifest, manifestEntry, writeManifest } from '../../
 import { decodePorGeoEntry, type GeoLevel } from '../../shared/goldbox-geo.ts';
 import { exportGeoDungeon } from '../../shared/goldbox-dungeon-export.ts';
 import { exportKrynnPictures } from '../../shared/goldbox-krynn-pic-export.ts';
-import { findWallsetBindings, readEclHeader, reachabilityScanWallsets, POR_ECL_PREFIX_LENGTH } from '../../shared/goldbox-ecl.ts';
+import {
+  findWallsetBindings, OPCODE_TABLE_DKK, reachabilityScanWallsets, readEclHeader, SCRIPT_PREFIX, WALLSET_LOAD_DKK,
+} from '../../shared/goldbox-script.ts';
 
-import { OPCODE_TABLE_DKK } from '../../shared/goldbox-ecl-exe.ts';
 
 const GAME = 'deathknightsofkrynn';
 const PLATFORM = 'amiga';
@@ -160,7 +161,7 @@ export async function exportDeathKnightsOfKrynnData(dataDir: string) {
   }
 
   // 3. GEO + ECL wallset bindings, per bank. Base 0x8000, the executable's
-  // own operand counts (`goldbox-ecl-exe.ts`: the later engine's shapes),
+  // own operand counts (docs/goldbox-scripts-and-dax.md),
   // wallset load by opcode 0x37.
   const perBankLevels: GeoLevel[][] = [];
   for (const bank of BANKS) {
@@ -174,18 +175,18 @@ export async function exportDeathKnightsOfKrynnData(dataDir: string) {
     const { byId: eclById } = decodeAllEntries(eclData);
     const resolveBlock = (id: number): Uint8Array | undefined => {
       const raw = eclById.get(id);
-      return raw ? raw.subarray(POR_ECL_PREFIX_LENGTH) : undefined;
+      return raw ? raw.subarray(SCRIPT_PREFIX) : undefined;
     };
     let levelsWithAnyBinding = 0;
     for (const level of levels) {
       const geoIdInBank = level.id - bank * LEVEL_ID_MULTIPLIER;
       const raw = resolveBlock(geoIdInBank);
       if (!raw) continue;
-      const { binding } = findWallsetBindings(raw, { base: 0x8000, opcodeTable: OPCODE_TABLE_DKK, resolveBlock });
+      const { binding } = findWallsetBindings(raw, { base: 0x8000, opcodeTable: OPCODE_TABLE_DKK, wallsetLoad: WALLSET_LOAD_DKK, resolveBlock });
       // A script may load different walls on different paths; the level's
       // entry code decides what the party sees on arrival.
       const entryPos = readEclHeader(raw).eclInitialEntryPoint - 0x8000;
-      const onEntry = reachabilityScanWallsets(raw, entryPos, { opcodeTable: OPCODE_TABLE_DKK }).hits[0]?.slot1;
+      const onEntry = reachabilityScanWallsets(raw, entryPos, { opcodeTable: OPCODE_TABLE_DKK, wallsetLoad: WALLSET_LOAD_DKK }).hits[0]?.slot1;
       if (onEntry?.value !== undefined) binding.slot1 = onEntry.value;
       const n = (binding.slot1 !== undefined ? 1 : 0) + (binding.slot2 !== undefined ? 1 : 0) + (binding.slot3 !== undefined ? 1 : 0);
       if (n > 0) {

@@ -13,6 +13,7 @@
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { exportGoldBoxGlibData } from '../../shared/goldbox-glib-export.ts';
+import { OPCODE_TABLE_SECRET, WALLSET_LOAD_SECRET } from '../../shared/goldbox-script.ts';
 
 const GAME = 'secretofthesilverblades';
 const PLATFORM = 'amiga';
@@ -41,9 +42,10 @@ export async function exportSecretOfTheSilverBladesData(dataDir: string) {
     // The 16x16 dungeon/city square grid — see tools/shared/goldbox-geo.ts.
     geoPath: 'DISK2/GEO.GLB',
     // Level-scripting bytecode resolving each level's 3 wallset slots — see
-    // tools/shared/goldbox-ecl.ts. Resolves well (7/22 blocks get at least
+    // tools/shared/goldbox-script.ts. Resolves well (7/22 blocks get at least
     // one statically-known slot, per this title's own data-structure.md).
     eclPath: 'DISK2/ECL.GLB',
+    eclOptions: { opcodeTable: OPCODE_TABLE_SECRET, wallsetLoad: WALLSET_LOAD_SECRET },
   });
 }
 

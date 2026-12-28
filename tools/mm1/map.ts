@@ -160,7 +160,7 @@ export function parseMapSlugsFromExe(exe: Uint8Array): string[] {
  * First fully open cell in the collision page (no wall in any direction) —
  * the natural walk-in point for the screen; falls back to the centre.
  * HEURISTIC, not game data (no field gives it): real town starts are in
- * `tools/walker/games-mm.ts` `MM1_TOWN_START` (ScummVM `Maps::loadTown`).
+ * `tools/walker/games-mm.ts` `MM1_TOWN_START`.
  */
 export function findEntry(collision: Uint8Array): [number, number] {
   for (let y = 0; y < MM1_MAP_GRID; y++) {

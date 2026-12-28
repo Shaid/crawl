@@ -60,7 +60,7 @@
  * table 1, 46, 116, 186, 256). 4 planes = 16 index values; no palette has
  * been located (`por-palette`), so renders map the index to a grey ramp.
  */
-import { readDaxDirectory, decompressDaxEntry, type DaxEntry } from './dax.ts';
+import { readDaxDirectory, decompressDaxEntry, type DaxEntry } from './dax-archive.ts';
 
 export const WALL_SLICE_SIZE = 156;
 

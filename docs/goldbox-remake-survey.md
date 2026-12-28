@@ -31,7 +31,7 @@ skip routine (used when an `IF` is false), each with its own jump table.
 | TSF | `0x16494` | `0x06A20` | `0x08454` | `0x083CA` |
 | DQK | `0x25990` | `0x24CB2` | `0x13F10` | `0x13E8C` |
 
-The tables in `tools/shared/goldbox-ecl-exe.ts` are what the handlers load.
+The tables in `tools/shared/goldbox-script.ts` are what the handlers load.
 **Confirmed** for CoK, DKK and GSF: every entry point of every script walks
 with 0 unknown opcodes and 0 lost jumps, while the previously used table does
 not (CoK 34 unknown, 225 lost; DKK 1,402 unknown, 277 lost; GSF 110 lost).
@@ -41,7 +41,7 @@ the handler counts equal the skip routine's on every opcode.
 Operand counts that differ between titles (`v n`: n fixed operands, the last
 one counting a further list; `-`: the handler takes nothing):
 
-| Opcode | CoK | GSF | DKK | TSF | DQK | Name (from the DOS reimplementation, not verified) |
+| Opcode | CoK | GSF | DKK | TSF | DQK | Name (not verified; ours are in the tables) |
 |---|---|---|---|---|---|---|
 | `0C` | 3 | 3 | 4 | 4 | 4 | set up monster |
 | `15` | v3 | v3 | v3 | v3 | v3 | vertical menu |

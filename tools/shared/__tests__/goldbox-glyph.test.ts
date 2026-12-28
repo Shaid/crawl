@@ -26,7 +26,7 @@ import {
   type WallSlice,
 } from '../goldbox-walltiles.ts';
 import { decodePorGlyphs, openTileBanks } from '../../poolofradiance/amiga/walldef.ts';
-import { decompressDaxEntry, readDaxDirectory } from '../../poolofradiance/amiga/dax.ts';
+import { decompressDaxEntry, readDaxDirectory } from '../../poolofradiance/amiga/dax-archive.ts';
 
 const DATA = resolve(__dirname, '../../../data');
 const have = (p: string) => existsSync(resolve(DATA, p));

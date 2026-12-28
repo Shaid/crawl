@@ -6,8 +6,7 @@
  * Usage: npx tsx tools/treasureofthesavagefrontier/census.ts [dataDir]
  */
 import { resolve } from 'node:path';
-import { OPCODE_TABLE_TSF } from '../shared/goldbox-ecl-exe.ts';
-import { TREASURE_WALLSET_LOAD, eclAddrToPos, reachabilityScanWallsets, readEclHeader } from '../shared/goldbox-ecl.ts';
+import { eclAddrToPos, OPCODE_TABLE_TSF, reachabilityScanWallsets, readEclHeader, WALLSET_LOAD_TSF } from '../shared/goldbox-script.ts';
 import { glibById } from '../gatewaytothesavagefrontier/amiga/export-view.ts';
 import { TSF_COMMANDS } from './commands.ts';
 import { CHECKED } from './vm.ts';
@@ -21,8 +20,8 @@ export function census(dataDir: string) {
     const header = readEclHeader(script);
     const seen = new Map<number, number>();
     for (const entry of [header.vmRunAddr1, header.searchLocationAddr, header.preCampCheckAddr, header.campInterruptedAddr, header.eclInitialEntryPoint]) {
-      const r = reachabilityScanWallsets(script, eclAddrToPos(entry), { opcodeTable: OPCODE_TABLE_TSF, wallsetLoad: TREASURE_WALLSET_LOAD, onInstr: (pos, cmd) => seen.set(pos, cmd) });
-      unknown += r.unknownOpcodes + r.desyncs;
+      const r = reachabilityScanWallsets(script, eclAddrToPos(entry), { opcodeTable: OPCODE_TABLE_TSF, wallsetLoad: WALLSET_LOAD_TSF, onInstr: (pos, cmd) => seen.set(pos, cmd) });
+      unknown += r.unknownOpcodes.length + r.desyncs;
     }
     for (const cmd of seen.values()) counts.set(cmd, (counts.get(cmd) ?? 0) + 1);
     blocks++;

@@ -511,7 +511,7 @@ corpus-wide, zero deviation: PoR 29/29 entries, Curse 16/16 blocks, Secret
 > (plane 3 CONFIRMED but with backwards value labels; plane 2 a plausible
 > guess; planes 0/1 fully open). The escalation found the actual DOS *Curse
 > of the Azure Bonds* executable decompiled by the `simeonpilgrim/coab`
-> project (same author/technique already trusted for `pooldata.py`) and
+> project and
 > confirmed the Amiga ports run the same engine by locating 4 of its
 > constant tables **byte-exact** inside `data/poolofradiance/amiga/program`
 > (file-relative offsets): `symbol_set_fix` at `+0x6D53E`,
@@ -685,251 +685,35 @@ the original game would draw there. Locked doors (code 2/3) get a distinct
 tint but are treated as passable (no key/lock mechanic implemented in the
 walker).
 
-### 7.4 Wallset-slot binding — ECL bytecode CONFIRMED for all four titles (2026-09-01)
+### 7.4 Which wall sets a level uses
 
-> **Correction (2026-11-18, audit):** "every level that resolves at all resolves ALL 3 slots" is overstated: the value
-> 127 (and 255) is the engine's "don't touch" placeholder, not a wallset. Counting 127/255 as unresolved: PoR has 24/29
-> levels with working bindings (levels 0 and 7 bind `(127,127,127)` yet use slots 0-2 / 0-1); Secret has 15 of 51 slots
-> at 127 (level 16 `21,127,127`, levels 80/81/82 `3,127,127` use them). Hypothesis (untested): loading a multi-wallset
-> WALLDEF entry fills the following slots too (entries 21 and 3 each have 3 wallsets). Tracked as
-> `goldbox-ecl-multiwallset-slotfill`. The 2026-11-18 glyph work corroborates it: Secret entries 7 and 13 have 2
-> composite banks but reference a third slot.
+A wall type 1 to 15 names a slot (0 to 2) and a slice (0 to 4). What is in the three slots is loaded by the level's script.
+Scripts, commands, the walk that finds the loads, and Treasures' table in the program: `docs/goldbox-scripts-and-dax.md`.
 
-§7.2 identified the missing indirection: a 1-15 wall-art TYPE names a
-level-scoped `(wallsetSlot 0-2, slice 0-4)` pair, and which WALLDEF
-resource occupies each of the 3 runtime slots is written by that level's
-own ECL bytecode at area-setup time (`LoadWalldef(slot, id)`,
-`ovr008.cs:655-684`/`ovr003.cs:501-587`). This session decoded the ECL
-container + bytecode VM and used it to resolve real per-level bindings.
-Full writeup, VM opcode table, and verification evidence:
-`tools/shared/goldbox-ecl.ts`'s module doc. Summary:
+> **Correction (2026-12-28):** the command tables that stood here came from another project's decompiled source. They are
+> replaced by tables read from each game's own program and checked by running it. For Pool of Radiance, Curse, Secret and
+> Pools of Darkness the old operand counts were wrong in places. The wall sets found for the levels are the same.
 
-- **Container**: PoR's `ecl.dax` is the SAME `.dax` directory format as
-  `geo.dax` (29 entries, `indexID` = level id), with the SAME kind of
-  constant 2-byte prefix tag GEO's PoR entries carry (`0x8813` here,
-  confirmed constant across all 29 entries). The three GLIB titles'
-  `ECL.GLB` is the SAME GLIB container as `GEO.GLB` (top-level, stored, no
-  prefix needed).
-- **Bytecode VM**: CONFIRMED end-to-end against the `simeonpilgrim/coab`
-  decompile (`ovr008.cs`, `ovr003.cs`, `Classes/Opperation.cs`,
-  `Classes/EclBlock.cs`) — a flat command stream over a 16-bit-address-space
-  buffer, opcode + N typed operand groups, 65 opcodes. Opcode `0x37` ("LOAD
-  PIECES") directly calls `LoadWalldef(slot, id)` for all 3 slots from its
-  3 operands — simpler than the `vm_SetMemoryValue`-intercepted
-  `0x322/0x324/0x326` path §7.2 originally cited (that path — opcode `0x09`
-  "SAVE" to those addresses — is also detected, but never observed to fire
-  in this corpus; every real hit came from `0x37` directly).
-- **Verification oracle**: a worklist-based reachability walk (following
-  `GOTO`/`GOSUB`/`ON GOTO`/`ON GOSUB` targets, not just linear fallthrough)
-  from each of a level's 5 header addresses, with **zero unknown opcodes
-  and zero desyncs among the visited set** as the self-consistency check.
-  Curse of the Azure Bonds' block 1 disassembles perfectly clean for 700+
-  instructions and resolves `LOAD PIECES(1,2,3)` immediately after its own
-  `LOAD FILES` call — all 3 ids exist in Curse's own `WALLDEF.GLB`
-  directory. Cross-checked further: two of Curse's resolved values (`15`,
-  `18`) do NOT appear in `WALLDEF.GLB`'s own sparse id list (`1-14,16,17`)
-  — these are not a decode error but the SAME multi-wallset-entry
-  phenomenon §5.6/§5.7 already established (`resolveCompositeWallId`'s
-  `10*id+n` scheme for the *texture* lookup): ids `14` and `17` are exactly
-  the two entries with `wallsetCount===2` (raw length `1560 = 2*780`), and
-  `15`/`18` land exactly one past them. `resolveFlatWalldefId`
-  (`goldbox-walltiles.ts`) generalizes this into a "flat id space is
-  contiguous across a multi-wallset entry's own span" resolver, used by
-  both the wallset-binding consumer and (implicitly, by construction) the
-  already-shipped composite-id texture lookup.
-- **Coverage** (levels with a matching GEO entry; a title's ECL.GLB can
-  have more blocks than GEO has levels — those extras are presumably
-  non-dungeon scripts, not resolved or needed here):
+| Title | Levels with a wall set found |
+|---|---|
+| Curse of the Azure Bonds | 16 of 16 |
+| Secret of the Silver Blades | 17 of 17 |
+| Pool of Radiance | 26 of 29 (30, 31 and 32 have no script) |
+| Pools of Darkness | 32 of 32 |
+| Gateway to the Savage Frontier | 22 of 30 |
+| Treasures of the Savage Frontier | 29 of 41 from the program, the wilderness maps 51 to 62 open |
 
-  | Title | Levels with >=1 resolved slot | Total slots resolved |
-  |---|---|---|
-  | Curse of the Azure Bonds | 16/16 | 48 |
-  | Secret of the Silver Blades | 17/17 | 51 |
-  | Pool of Radiance | 26/29 | 78 |
-  | Pools of Darkness | 32/32 | 96 |
+A level whose own script loads nothing is followed into the scripts it switches to.
 
-  Every level that resolves at all resolves ALL 3 slots (this format never
-  produces a partial 1- or 2-slot binding in practice). PoR's 3 unresolved
-  levels (`30`/`31`/`32`) simply have no matching `ecl.dax` entry at all
-  (its `indexID` space tops out at `29`) — not a decode failure.
+> **Correction (2026-11-18, audit):** 127 and 255 mean "leave this slot alone" and are no wall sets. Counted that way Pool
+> of Radiance has 24 of 29 working levels (0 and 7 name only 127, yet use the slots), and 15 of Secret's 51 slots are 127
+> (level 16, levels 80 to 82). Hypothesis, untested: loading a WALLDEF entry with several wall sets fills the slots behind it
+> too. Tracked as `goldbox-ecl-multiwallset-slotfill`; Secret's entries 7 and 13 point the same way (2 tile banks, 3 slots
+> used).
 
-> **Correction (2026-09-01, `re-oracle` escalation, THIS SECTION):** the
-> original pass above (10/16, 5/17, 0/29, 0/32) undercounted every title
-> for three DIFFERENT, now-fixed reasons — none of them the genuine
-> engine-revision dead ends first reported. The corrected verdicts:
->
-> **1. A corpus-wide CFG-walk bug affected all four titles.**
-> `reachabilityScanWallsets`'s worklist walk was missing the IF-FALSE skip
-> edge: opcodes `0x16`-`0x1b` (IF =/<>/</>/<=/>=) consume exactly their own
-> 1-byte opcode, and the VM's `SkipNextCommand` skips the FOLLOWING command
-> entirely when the condition is false — but the old walk only ever visited
-> that following command's TRUE-path successors (parse it normally, follow
-> ITS jump target if it's a `GOTO`/etc). An unconditional `GOTO` immediately
-> after an `IF` has a real "condition false, goto never runs, execution
-> resumes right after it" successor at that `GOTO`'s own `nextPos`, which
-> was never pushed. Fixed by explicitly parsing the following instruction
-> when an `IF` is visited and pushing its `nextPos` too (see
-> `tools/shared/goldbox-ecl.ts`'s module doc for the exact mechanism).
-> Verified impact (re-derived this session): took Curse from 10/16 to
-> 16/16 levels and Secret from 5/17 to 17/17.
->
-> **2. Pool of Radiance uses ECL address base `0x9900`, NOT `0x8000`** —
-> the "header fields point outside the block" / "operands are memory-
-> dereferenced" verdict was a wrong-base artifact, not a real
-> engine-revision difference. Re-derived this session: the minimum header
-> word across all 29 PoR levels is exactly `0x9914` (`= 0x9900 + 20`, the
-> 5-word header size) — impossible under base `0x8000` (would need an
-> in-header address) and exact under `0x9900`; a base sweep from `0x98fe`
-> to `0x9910` shows `0x9900` is a sharp, unique minimum for total
-> unknown-opcode count across all 29 levels' reachability walks (`4` at
-> `0x9900` vs `221` at the old `0x8000` guess and `196`-`681` at every
-> other base tried). `eclAddrToPos`/`reachabilityScanWallsets`/
-> `findWallsetBindings` now take `base` as a parameter (default `0x8000`)
-> instead of hardcoding it.
->
-> **3. Pools of Darkness runs a v1.3 engine revision with a DIFFERENT
-> opcode table** — the "every LOAD PIECES operand is memory-dereferenced"
-> verdict was a misparse under the wrong (v1.1) table, not a genuine
-> runtime-computed-id design. `SetupCommandTable` registers several
-> opcodes with different operand counts in this revision
-> (`OPCODE_TABLE_POOLS_V13` in `goldbox-ecl.ts`), and critically, wallset
-> loading moved from opcode `0x37` (now an unrelated 2-operand NPC-by-name
-> query) to opcode `0x21` ("LOAD FILES"), which in this revision takes only
-> 2 operands `(geoId, walldefId)` — the 2nd operand IS the wallset id,
-> filling ALL 3 runtime slots at once (confirmed against this title's own
-> `WALLDEF.GLB`: its entries run 15 slices, a whole 3-slot x 5-slice
-> wallset per id). Parsing with the wrong table desyncs the byte stream
-> almost immediately, which is why every "hit" the old table found looked
-> dynamic — it was reading garbage operand bytes, not a real
-> memory-dereferenced operand. Re-derived this session directly from real
-> `Disk3/ECL.GLB` bytes (not copied from the escalation's report): with the
-> corrected table + `0x21` remap, resolved ids land in `{1-6}` — exactly
-> Pools' own `WALLDEF.GLB` id space — and cluster thematically by geo id
-> range (geo `1`/`16-22` -> walldef `1`, `32-38` -> `2`, `48-50`/`54` -> `3`,
-> `39`/`64-71`/`74` -> `4`, `69`/`81-84` -> `5`, `52-53` -> `6`).
->
-> **A fourth mechanism, found this session (not in the original escalation
-> report), closed the remaining gaps for both Pools and PoR: `NEWECL`
-> (opcode `0x20`) cross-block chaining.** Several levels' own reachable
-> code has no wallset-load call at all, but DOES contain a `NEWECL`
-> instruction — which literally hands the running script to a DIFFERENT
-> ECL block's own entry points (this is a real VM mechanism, not a guess:
-> `CMD_NewEcl`-shaped "switch scripts" semantics). `findWallsetBindings`
-> now accepts a `resolveBlock(id)` callback and, when a block's own
-> reachable code resolves no slot, chases every `NEWECL` target it found
-> (cycle-guarded, first successful chase wins) — that target block's own
-> binding becomes this level's binding, since it's executing that block's
-> own code. On Pools of Darkness this resolved ALL 4 remaining GEO levels
-> (`17`/`49`/`71`/`84`, chaining to `33-or-36`/`48`/`68`/`82` respectively)
-> for a clean **32/32**, actually BETTER than the escalation's own reported
-> 31/32 (which proposed inferring geo `49`'s binding from its neighbors —
-> `NEWECL` chaining instead DERIVES it directly: `49` really does execute
-> `48`'s own script, and `48` resolves to walldef `3`, matching the
-> escalation's inference exactly, but as a measured fact rather than a
-> fallback guess). On Pool of Radiance this resolved geo ids `5` and `7`
-> (previously the only two of the 26 in-corpus levels with no direct hit)
-> — the escalation's reported "levels 5/7/19 have no reachable static hit"
-> was itself imprecise: `19` isn't even a GEO level id in this title (GEO's
-> id space and `ecl.dax`'s `indexID` space are NOT identical — GEO runs
-> `{0-7,9,10,13-18,20-32}`, `ecl.dax` runs `{0-11,13-29}` — so `19` never
-> counted against coverage at all), and `5`/`7` DO resolve once `NEWECL`
-> chaining is added, leaving only PoR's genuinely script-less
-> `30`/`31`/`32` unresolved.
->
-> **Paths tried before finding fix #4** (documented since it's the one
-> mechanism not in the original escalation brief): a plain per-block
-> reachability walk alone (with fixes #1-3 applied) already leaves
-> Curse/Secret at their full 16/16 and 17/17, but only reaches PoR 24/29
-> (missing `5`/`7` in addition to the genuinely script-less `30`/`31`/`32`)
-> and Pools 28/32 (missing `17`/`49`/`71`/`84`) — tracing those 4 Pools
-> blocks' own diagnostics showed near-zero unknown-opcode/desync counts
-> (0-4) but genuinely zero wallset-load hits, which is what motivated
-> checking for a `NEWECL` call in their reachable code instead of assuming
-> they were truly script-less like PoR's `30`/`31`/`32`.
-- **Wired end-to-end**: `GeoLevel.wallsetBinding` (flat ids per slot,
-  `goldbox-geo.ts`), `resolveWallFlatId` (cell+dir -> flat id + slice),
-  `resolveFlatWalldefId` (flat id -> real WALLDEF id + wallset index,
-  `goldbox-walltiles.ts`), and `GoldBoxView.wallTextureForCell`
-  (`tools/walker/games-goldbox.ts`) resolve a real per-cell texture when
-  possible, falling back to the existing per-level placeholder otherwise.
-  Example resolutions (Curse block 1, `wallsetBinding = {slot1:1,
-  slot2:2, slot3:3}`): cell `(2,12)` facing East has wall type `1` ->
-  `(slot 0, slice 0)` -> `slot1` = flat id `1` -> WALLDEF id `1`,
-  wallsetIndex `0` -> `walldef2-1-wall0-view6.png`; cell `(0,0)` facing
-  North has wall type `6` -> `(slot 1, slice 0)` -> `slot2` = flat id `2`
-  -> `walldef2-2-wall0-view6.png`. Composite case (Curse block 64,
-  `{slot1:17, slot2:18, slot3:16}`): cell `(8,2)` facing South has wall
-  type `6` -> `(slot 1, slice 0)` -> `slot2` = flat id `18` ->
-  `resolveFlatWalldefId` finds WALLDEF id `17`'s span covers `[17,19)` ->
-  wallsetIndex `1` -> wallNumber `1*5+0=5` -> `walldef2-17-wall5-view6.png`
-  (id 17's own directory entry has exactly `wallNumber` 0-9, confirming
-  the 2-wallset span).
-
-> **Update (2026-09-01, Dark Queen/Gateway/Treasure pass): extended to two
-> more titles, with one new ECL prefix-tag finding and one open item.**
->
-> **Gateway to the Savage Frontier uses the v1.1 opcode table (`OPCODE_TABLE`)
-> completely unchanged** — no adaptation needed. A corpus-wide reachability
-> walk over `DiskC/ECL.glb` (default `base=0x8000`, the same base Curse/
-> Secret/PoR use) produced **0 unknown opcodes and 0 desyncs**, resolving
-> 22/30 levels (64 slots); the remaining 8 levels have no reachable static
-> wallset-load hit and no successful `NEWECL` chase target, the same
-> "genuinely script-less" shape PoR's `30`/`31`/`32` already established as
-> a real, non-error outcome for this engine family.
->
-> **Treasures of the Savage Frontier needed a constant 2-byte `0x8813`
-> prefix tag on every `ECL.GLB` block** (identical in VALUE and ROLE to Pool
-> of Radiance's own `ecl.dax`/`geo.dax` block prefix — see the container
-> bullet earlier in this section — the first GLIB-family title observed to
-> carry it; Curse/Secret/Pools/Gateway's own `ECL.GLB` blocks all have
-> none), PLUS a genuinely different opcode-table revision. **SOLVED
-> 2026-09-01 via a `re-oracle` escalation, independently re-verified against
-> real bytes**: `OPCODE_TABLE_TREASURE_V13X` (`tools/shared/goldbox-ecl.ts`)
-> is Pools of Darkness's own v1.3 table plus three new opcodes this title's
-> executable registers — `0x42` ("LOAD AREA", 4 operands, this title's real
-> wallset-load call), `0x43` ("NPC SEARCH BY ATTRIBUTES", 4 operands), `0x44`
-> (4 operands, unused in this corpus) — confirmed via a headless-Ghidra
-> disassembly of the title's own executable (operand counts read directly
-> from its `SkipNextCommand` size-dispatch table, not guessed). Corpus-wide
-> reachability walk: **0 unknown opcodes / 0 desyncs across 30,338 visited
-> instructions, all 30 `ECL.GLB` blocks** — reproduced exactly by an
-> independent re-run against real bytes, not just taken on the escalation's
-> word.
->
-> **A second, more consequential finding rode along with the opcode fix:
-> for this title's dungeon geos (ids 16-50), the ECL bytecode's own wallset
-> operands are dead data.** The Amiga port's `getAreaWallsets` routine
-> (shared by both `0x21` and the new `0x42`) unconditionally overwrites all
-> 3 slot bytes from a hardcoded, 35-entry per-geo table baked into the
-> executable, before `LoadWalldef` ever sees the ECL-supplied values —
-> presumably stale leftover DOS-build data the Amiga engine silently
-> ignores. **No opcode-table fix alone could ever have produced this
-> title's real bindings** — the executable-derived table
-> (`TREASURE_EXE_WALLSETS`, with `LoadWalldef`'s own confirmed `id===15 ->
-> 32` remap) is wired in as a `wallsetOverride`
-> (`tools/shared/goldbox-glib-export.ts`) that replaces whatever ECL
-> resolution finds for those 29 geo ids. Verified 87/87 (29 geos x 3 slots)
-> land inside `WallDef.glb`'s real directory after the remap, 0 deviations,
-> with every slot a geo's own GEO grid actually needs correctly filled.
-> Final, independently re-run: ECL bytecode alone resolves 24/41 levels (72
-> slots); the override then replaces 29/41 levels (87 slots) — exactly the
-> geo ids inside the executable's `[16,50]` table range. Wilderness geos
-> `51`-`62` fall outside this table entirely and remain unresolved — a
-> genuinely open item, see `docs/treasureofthesavagefrontier/TODO.md`.
->
-> Full writeup: `docs/treasureofthesavagefrontier/amiga/data-structure.md`
-> §4; escalation brief and outcome: `docs/treasureofthesavagefrontier/TODO.md`.
->
-> Updated coverage table:
->
-> | Title | Levels with >=1 resolved slot | Total slots resolved |
-> |---|---|---|
-> | Curse of the Azure Bonds | 16/16 | 48 |
-> | Secret of the Silver Blades | 17/17 | 51 |
-> | Pool of Radiance | 26/29 | 78 |
-> | Pools of Darkness | 32/32 | 96 |
-> | Gateway to the Savage Frontier | 22/30 | 64 |
-> | Treasures of the Savage Frontier | 29/41 (override) + 24/41 (ECL-only, overlapping) | 87 (override, authoritative for dungeon geos) |
+In the walker: `GeoLevel.wallsetBinding` holds the numbers per slot, `resolveWallFlatId` (`goldbox-geo.ts`) turns a cell and a
+direction into a number and a slice, and `resolveFlatWalldefId` (`goldbox-walltiles.ts`) finds the WALLDEF entry. An entry with two
+wall sets takes two numbers: Curse's entry 17 answers to 17 and 18.
 
 ## 8. Image, sound and record blocks (2026-12-25)
 

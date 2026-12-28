@@ -26,13 +26,13 @@
 import { resolve } from 'node:path';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { readBinary, writePNG, writeJson } from '@seer-project/pipeline';
-import { readDaxDirectory, decompressDaxEntry } from './dax.ts';
+import { readDaxDirectory, decompressDaxEntry } from './dax-archive.ts';
 import { decodeWallSlices, openTileBanks, renderView, VIEW_OFFSET } from './walldef.ts';
 import { buildEntryTileBank, SLICES_PER_WALLSET } from '../../shared/goldbox-walltiles.ts';
 import { assetDir, syncDataManifest, manifestEntry, writeManifest } from '../../shared/asset-paths.ts';
 import { decodePorGeoEntry } from '../../shared/goldbox-geo.ts';
 import { exportGeoDungeon } from '../../shared/goldbox-dungeon-export.ts';
-import { findWallsetBindings, POR_ECL_PREFIX_LENGTH } from '../../shared/goldbox-ecl.ts';
+import { ECL_BASE_POR, findWallsetBindings, OPCODE_TABLE_POR, SCRIPT_PREFIX, WALLSET_LOAD_POR } from '../../shared/goldbox-script.ts';
 
 const GAME = 'poolofradiance';
 const PLATFORM = 'amiga';
@@ -146,15 +146,8 @@ export async function exportPoolOfRadianceData(dataDir: string) {
     const { entries } = readDaxDirectory(geoData);
     const levels = entries.map((entry) => decodePorGeoEntry(decompressDaxEntry(geoData, entry), entry.indexID));
 
-    // 4b. ecl.dax — wallset-slot bindings (tools/shared/goldbox-ecl.ts). Same
-    // .dax directory/codec as geo.dax, one entry per level (indexID matches
-    // GEO's own level id), same 2-byte constant-tag prefix convention.
-    // Pool of Radiance's ECL blocks are based at 0x9900, NOT the GLIB
-    // titles' 0x8000 (see goldbox-ecl.ts's module doc for the derivation —
-    // corrects an earlier "header fields point outside the block" verdict,
-    // which was a wrong-base artifact, not a genuine engine-revision dead
-    // end).
-    const POR_ECL_ADDR_BASE = 0x9900;
+    // 4b. ecl.dax: the level scripts, one entry per level (indexID = GEO's
+    // level id). They name the wall sets (docs/goldbox-scripts-and-dax.md).
     const eclPath = resolve(dataDir, 'ecl.dax');
     if (existsSync(eclPath)) {
       const eclData = readBinary(eclPath);
@@ -162,19 +155,18 @@ export async function exportPoolOfRadianceData(dataDir: string) {
       const eclById = new Map(eclEntries.map((e) => [e.indexID, e]));
       // resolveBlock: lets findWallsetBindings chase a level's own NEWECL
       // (opcode 0x20) targets into a DIFFERENT ECL block when this level's
-      // own reachable code has no wallset-load call of its own — see
-      // goldbox-ecl.ts's `ReachabilityResult.newEclTargets` doc.
+      // own reachable code has no wallset-load call of its own.
       const resolveBlock = (id: number): Uint8Array | undefined => {
         const entry = eclById.get(id);
-        return entry ? decompressDaxEntry(eclData, entry).subarray(POR_ECL_PREFIX_LENGTH) : undefined;
+        return entry ? decompressDaxEntry(eclData, entry).subarray(SCRIPT_PREFIX) : undefined;
       };
       let levelsWithAnyBinding = 0;
       for (const level of levels) {
         const entry = eclById.get(level.id);
         if (!entry) continue;
         const decoded = decompressDaxEntry(eclData, entry);
-        const buf = decoded.subarray(POR_ECL_PREFIX_LENGTH);
-        const { binding } = findWallsetBindings(buf, { base: POR_ECL_ADDR_BASE, resolveBlock });
+        const buf = decoded.subarray(SCRIPT_PREFIX);
+        const { binding } = findWallsetBindings(buf, { base: ECL_BASE_POR, opcodeTable: OPCODE_TABLE_POR, wallsetLoad: WALLSET_LOAD_POR, resolveBlock });
         const n = (binding.slot1 !== undefined ? 1 : 0) + (binding.slot2 !== undefined ? 1 : 0) + (binding.slot3 !== undefined ? 1 : 0);
         if (n > 0) {
           level.wallsetBinding = binding;

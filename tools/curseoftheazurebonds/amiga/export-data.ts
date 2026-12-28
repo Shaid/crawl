@@ -15,6 +15,7 @@
 import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { exportGoldBoxGlibData } from '../../shared/goldbox-glib-export.ts';
+import { OPCODE_TABLE_CURSE, WALLSET_LOAD_CURSE } from '../../shared/goldbox-script.ts';
 
 const GAME = 'curseoftheazurebonds';
 const PLATFORM = 'amiga';
@@ -41,9 +42,10 @@ export async function exportCurseOfTheAzureBondsData(dataDir: string) {
     // The 16x16 dungeon/city square grid — see tools/shared/goldbox-geo.ts.
     geoPath: 'DISKB/GEO.GLB',
     // Level-scripting bytecode resolving each level's 3 wallset slots — see
-    // tools/shared/goldbox-ecl.ts. Curse resolves well (12/25 blocks get at
+    // tools/shared/goldbox-script.ts. Curse resolves well (12/25 blocks get at
     // least one statically-known slot, per its own data-structure.md).
     eclPath: 'DISKB/ECL.GLB',
+    eclOptions: { opcodeTable: OPCODE_TABLE_CURSE, wallsetLoad: WALLSET_LOAD_CURSE },
   });
 }
 

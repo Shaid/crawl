@@ -219,7 +219,7 @@ ALL 17 of Secret's levels (51 slots total, i.e. every slot on every level),
 via the same `LOAD PIECES` (opcode `0x37`) reachability walk used for
 Curse. Full VM decode, verification oracle, and worked examples:
 `docs/goldbox-glib-format.md` §7.4. Implementation:
-`tools/shared/goldbox-ecl.ts`, wired via `eclPath: 'DISK2/ECL.GLB'` in
+`tools/shared/goldbox-script.ts`, wired via `eclPath: 'DISK2/ECL.GLB'` in
 `tools/secretofthesilverblades/amiga/export-data.ts` and consumed
 per-cell by `tools/walker/games-goldbox.ts`'s `wallTextureForCell`. The
 same `resolveFlatWalldefId` multi-wallset-span indirection §3b-old

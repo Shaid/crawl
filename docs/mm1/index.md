@@ -15,8 +15,8 @@ interactive 3D maze walker (`wiki/mm1-maze-walker/`). MM1 shares the same
 overland grid and nearly identical maze geometry with MM2, which is why Vairn
 documented it at all.
 
-Additional authoritative oracle: **ScummVM `engines/mm/mm1`** (loaders for the
-undecoded item/monster/spell/OVR-script data).
+Rules, events and screens are read from the game's own program and checked by running it
+(`docs/mm1/dosega/game-rules.md`).
 
 ## Data
 
@@ -43,8 +43,4 @@ npm run mm1:maps            # decode data/mm1/dosega → public/assets/mm1/doseg
 
 ## What's still open
 
-Items, monsters, spells, `*.OVR` event scripts, and MM1's own graphics
-(WALLPIX/MONPIX pixel formats) are **not decoded** — by Vairn or by us. See
-`docs/mm1/TODO.md` and `docs/mm1/dosega/data-structure.md` (Vairn's doc 52
-records the expected file sources; ScummVM's `mm1` engine is the oracle to
-port from).
+`docs/mm1/TODO.md`. Formats: `docs/mm1/dosega/data-structure.md`.

@@ -57,7 +57,7 @@ by the game's own command, so it is in the save as it is in the game's.
 
 ## Sharing with the siblings
 
-- Data containers, picture decoders, `goldbox-ecl-exe.ts`: already shared.
+- Data containers, picture decoders, `goldbox-script.ts`: already shared.
 - Treasures of the Savage Frontier is the near relative (the view routines
   match about three quarters of their instructions): try the same ports
   there with its own harness; share a module only when both vector sets pass.

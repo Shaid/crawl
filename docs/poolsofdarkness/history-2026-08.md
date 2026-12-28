@@ -73,7 +73,7 @@ opcode `0x21` ("LOAD FILES", 2 operands, 2nd fills all 3 slots), not `0x37`
 (now an unrelated NPC-by-name query); the old table's misparse is what
 made every "hit" look memory-dereferenced. Re-derived directly from real
 `Disk3/ECL.GLB` bytes this session with the corrected table
-(`OPCODE_TABLE_POOLS_V13`, `tools/shared/goldbox-ecl.ts`): 28/32 levels
+(`OPCODE_TABLE_POOLS`, `tools/shared/goldbox-script.ts`): 28/32 levels
 resolve directly (ids in `{1-6}`, this title's own `WALLDEF.GLB` space,
 clustering thematically by geo id), and a new `NEWECL` cross-block-chaining
 mechanism (found this session, not in the escalation's original report)
