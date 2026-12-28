@@ -1,9 +1,9 @@
 """Structural classification of `HACK.RES`/`OPEN.RES` resources by content shape.
 
-Same container format as EOB3's `EYE.RES` (see `eotb3lib/res.py` -- reused
+Same container format as EOB3's `EYE.RES` (see `aesoplib/res.py` -- reused
 directly, unmodified) and mostly the same content-type shapes as
-`eotb3lib/classify.py`, with one important corpus difference: Dungeon Hack
-embeds "old format" row/span RLE bitmaps (see `eotb3lib/bitmap.py`)
+`aesoplib/classify.py`, with one important corpus difference: Dungeon Hack
+embeds "old format" row/span RLE bitmaps (see `aesoplib/bitmap.py`)
 *directly* in the main resource container -- full-screen event art
 ("Drawbridge", "Main Screen"), UI backdrops, and distance-graduated
 wall/decoration LOD sprite sets ("Stone Wallset", 236 sub-images). EOB3 only
@@ -12,7 +12,7 @@ bitmap embedded directly in EYE.RES there uses the "1.10" VFX shape format
 instead (confirmed zero old-format-bitmap-shaped resources in EOB3's own
 `unknown`/`pcm_sound` buckets -- see docs/dungeonhack/dosvga/data-structure.md).
 
-This matters for classification priority: `eotb3lib/classify.py`'s
+This matters for classification priority: `aesoplib/classify.py`'s
 `looks_like_pcm_sound` (byte-histogram bell-curve heuristic) produces real
 false positives against Dungeon Hack's old-format bitmaps (e.g. "Floor Deco
 08", "Portrait 2" -- named graphics, not sounds, that happen to have a
@@ -34,10 +34,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from eotb3lib import bitmap as bitmap_mod
-from eotb3lib import font as font_mod
-from eotb3lib import res as res_mod
-from eotb3lib.classify import (
+from aesoplib import bitmap as bitmap_mod
+from aesoplib import font as font_mod
+from aesoplib import res as res_mod
+from aesoplib.classify import (
     looks_like_dictionary,
     looks_like_iff_cue,
     looks_like_map32x32,
@@ -49,7 +49,7 @@ from eotb3lib.classify import (
 
 def looks_like_old_format_bitmap(blob: bytes) -> bool:
     """Strict structural + full-decode check for the "old format" row/span
-    RLE bitmap directory (see eotb3lib/bitmap.py). Requires every declared
+    RLE bitmap directory (see aesoplib/bitmap.py). Requires every declared
     sub-bitmap to have an in-bounds offset, plausible dimensions, and decode
     without a bounds/format error -- deliberately stricter than the
     lightweight header-shape checks used for other types, because this

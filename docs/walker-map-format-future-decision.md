@@ -756,7 +756,7 @@ wanted next, not a speculative schema change.
 Not a new find like the two sweeps above — these two already have real decode
 work in this repo (`docs/eotb3/`, `docs/dungeonhack/`). **Correction
 (2026-08-16): EOB3 specifically HAS now reached the wall/maze grid** — see its
-own bullet below, updated after a dig into ThirdEye's own architecture docs.
+own bullet below.
 Dungeon Hack has not; its bullet is unchanged. Worth stating precisely what's
 known vs. not, since it's a different shape of gap than anything else in this
 document.
@@ -766,25 +766,11 @@ this document's other two decoded franchises.** Eye of the Beholder III and
 Dungeon Hack (SSI/DreamForge, 1993 both) share **AESOP/16**, a bytecode VM —
 confirmed directly in both games' own docs (`docs/dungeonhack/TODO.md`:
 "Runs on the same AESOP/16 engine as EOB3"). This is **not** ScummVM's Kyra
-engine that covers EOB1/2 — `docs/eotb3/eotb3-formats-research.md` states
-this explicitly: "ScummVM's KYRA engine only covers EOB1 and EOB2... EOB3's
-AESOP engine is also used only by Dungeon Hack... Porting AESOP to ScummVM
-was deemed out of scope." So "Eye of the Beholder 3" shares a *name* with
+engine that covers EOB1/2. So "Eye of the Beholder 3" shares a *name* with
 the already-decoded EOB1/2 but not their engine, format, or (confirmed:
 "Packed BMP... different rendering pipeline", no `.VCN`/`.VMP` pre-rendered
 wall tileset) their renderer — don't assume EOB3 inherits EOB1/2's per-cell/
 slot-table characterisation above without checking.
-
-**Unusually strong oracle, stronger than typical "external prior art."**
-Both games' existing docs cite the actual AESOP engine author's own publicly
-released source — John Miles' `AESOP_INTERPRETER_BUILD_2a` interpreter plus
-Mirek Luza's DAESOP decompiler, both recovered from a
-[VOGONS thread](https://www.vogons.org/viewtopic.php?t=20601) (see
-`docs/dungeonhack/TODO.md`'s header and `docs/dungeonhack/dosvga/
-data-structure.md` "Provenance"). This is a materially better starting point
-than the recalled-and-hedged Dungeon Master/Gold Box/Bard's Tale entries
-above — closer to the EOB1 tier (real source, not just fan RE) — worth
-knowing about for whenever the wall/maze grid itself gets tackled.
 
 **What's actually decoded so far is the resource/asset layer, not the
 dungeon grid.** Both passes confirmed containers, palettes, bitmap codecs,
@@ -792,43 +778,10 @@ fonts, and (Dungeon Hack) the standalone `MAZE.EXE` generator's invocation
 and output filenames — genuinely useful, but none of it reaches the wall
 data itself:
 
-- **EOB3 — corrected and resolved (2026-08-16).** The `LVLnn.TMP`-is-the-maze
-  claim quoted above was wrong (an artifact of the earlier internet-research
-  pass, `eotb3-formats-research.md`, already flagged elsewhere in this repo as
-  superseded wherever it conflicts with the verified doc). `LVLnn.TMP` is
-  **save-state only** — per-level *object* placement (monsters, items, doors,
-  decorations; `docs/eotb3/dosvga/data-structure.md` §8, citing ThirdEye's
-  `eob3_savegame_format.md`) — not the maze. **The static wall grid lives in
-  `EYE.RES` itself**, as 14 `map32x32` resources (one per dungeon level, 1024
-  B = 32×32 bytes, confirmed byte-exact against ThirdEye's own
-  `automap.cpp`), already decoded and extracted in this repo (§9.2, zero
-  ambiguity: `0xFF` = floor, anything else = wall, exactly ThirdEye's own
-  `isMapWall()` logic). **Wall-storage model: closer to Dungeon Master's
-  "type-derived" category than EOB1/2's per-cell-redundant one** — one byte
-  per cell, no separate per-face (N/E/S/W) value the way BC/EOB1/2/MM2 store;
-  passability is a property of the cell itself. Whether the non-`0xFF` byte
-  values encode a *richer* per-cell type (door vs. plain wall vs. secret,
-  etc.) beyond a flat "blocked" bit is not decoded yet (`docs/eotb3/TODO.md`'s
-  new `eotb3-dungeon-view-mechanism` row), so it could still turn out richer
-  than pure type-derived — but nothing found so far suggests per-face
-  asymmetry. **Rendering engine, mechanism identified but not fully reversed
-  (same TODO row, full citations there)**: NOT the Gold-Box/Bard's-Tale
-  static-picture-lookup hypothesis this document raised elsewhere — it's a
-  genuine tile/depth compositor, closer in spirit to the slot-table family
-  than to a picture library. ThirdEye's own `docs/3d_renderer_feasibility.md`
-  describes a fixed **22-square viewshed at 5 depth tiers**, with wall/floor/
-  ceiling pieces and monster/item/door billboards placed via a generic native
-  `draw_bitmap(page, table, number, x, y, scale, flip, fade_table,
-  fade_level)` primitive. The distinguishing wrinkle versus every other game
-  in this document: **the actual per-tier "which piece goes where for which
-  wall type" dispatch is not in native/disassemblable code at all** — it's
-  entirely AESOP/16 bytecode (the "dungeon"/"area" SOP class objects, already
-  identified in this repo's `EYE.RES` classification pass but deferred as
-  general "game logic, out of scope"). Decompiling specifically the dungeon-
-  view-draw handler(s) of those one or two classes (via `daesop`, ThirdEye's
-  own disassembler — a narrow, bounded target, not the previously-deferred
-  "376 SOP code objects" blanket) is the concrete next step, not a vague
-  "wall model unknown" gap anymore.
+- **EOB3 (2026-08-16, rewritten 2026-12-28).** The wall grid is in `EYE.RES`: 14 maps of 32x32 bytes, one a level, 0xFF =
+  floor, anything else blocks. `LVLnn.TMP` holds objects only. So passability belongs to the cell, with no value per face:
+  closer to Dungeon Master than to EOB1 and 2. The view is a real compositor of pieces by depth, drawn by the game's own
+  bytecode (`docs/eotb3/dosvga/data-structure.md` section 10).
 - **Dungeon Hack**: `MAZE.EXE` is confirmed as "the standalone procedural
   dungeon generator" (`docs/dungeonhack/dosvga/data-structure.md` §6,
   confirmed), writing `LEVELS.DAT` (the generated maze) + per-level feature

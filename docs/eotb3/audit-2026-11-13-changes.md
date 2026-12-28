@@ -8,3 +8,6 @@
 
 Tests: `python3 scripts/eotb3lib/test_itemdat.py` ok. Files: `scripts/eotb3lib/itemdat.py`, `scripts/eotb3lib/test_itemdat.py`, `docs/eotb3/dosvga/data-structure.md`, `docs/eotb3/itemtype-dat-offset-correction.md`, `docs/eotb3/TODO.md`.
 Checks for Cassandra: none (no in-game effect).
+
+> 2026-12-28: `scripts/eotb3lib/` and `itemtype-dat-offset-correction.md` are gone; `scripts/aesoplib/` and
+> `docs/aesop-formats.md` replace them.

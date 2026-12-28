@@ -5,7 +5,7 @@ Each .GFF is a "GFFI" container (Miles Design Inc, used by Westwood/SSI's
 CINE.EXE cutscene player) holding tagged asset blocks: PAL (palette), BMP
 (still frame), BMA (bitmap animation -- frames chained back to back), ACF,
 MERR, *SEQ (playback sequencing, not decoded here), ADV (Miles AIL sound
-driver blobs, not game content), LSE (music). See scripts/eotb3lib/gffi.py
+driver blobs, not game content), LSE (music). See scripts/aesoplib/gffi.py
 and bitmap.py for the format docstrings, and
 docs/eotb3/dosvga/data-structure.md for the verification evidence.
 
@@ -23,11 +23,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 
 import bclib
-from eotb3lib import gffi, bitmap, palette as pal_mod
+from aesoplib import gffi, bitmap, palette as pal_mod
 
 GAME, PLATFORM = 'eotb3', 'dosvga'
 GFF_FILES = ['INTRO.GFF', 'DARK.GFF', 'FINALE.GFF', 'LICH.GFF']
-MAX_BMA_FRAMES_PER_ASSET = 64  # cap runaway/misframed animations
 
 
 def palette_to_flat(colours):
@@ -90,23 +89,17 @@ def main():
                 bclib.asset_dir('screens', GAME, PLATFORM) / f'{stem}-bmp-{a.unique}.png', rgba)
         print(f'  {len(bmp_assets)} BMP frame(s) -> screens/{stem}-bmp-*.png')
 
-        # BMA = the same old-format multi-sub-bitmap table as GFF BMP/CHARPICS
-        # (numSubBitmaps @ offset 4 + an offset table), just with many more
-        # sub-images -- each one already IS an animation frame. (An earlier
-        # version of this script assumed BMA frames were chained end-to-end
-        # via next_pos, like nothing pointed at them; checking a real BMA
-        # blob showed numSubBitmaps=66 read directly from its own header,
-        # each offset already valid -- no chaining needed.)
+        # a BMA asset is several picture lists one behind the other; each picture is a frame
         bma_assets = g.by_tag('BMA')
         total_frames = 0
         for a in bma_assets:
             blob = g.read(a)
             sprites = []
             try:
-                subs = bitmap.decode_all_subbitmaps(blob, 0)
-            except (IndexError, ValueError):
+                subs = [pic for at in bitmap.picture_lists(blob) for pic in bitmap.decode_all_subbitmaps(blob, at)]
+            except ValueError:
                 subs = []
-            for i, fr in enumerate(subs[:MAX_BMA_FRAMES_PER_ASSET]):
+            for i, fr in enumerate(subs):
                 if len(fr['pixels']) != fr['width'] * fr['height']:
                     continue
                 rgba = indexed_to_rgba(fr['pixels'], fr['width'], fr['height'], flat_pal)

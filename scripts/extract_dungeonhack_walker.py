@@ -28,7 +28,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from eotb3lib import res, palette  # noqa: E402
+from aesoplib import res, palette  # noqa: E402
 from dungeonhacklib import classify  # noqa: E402
 import extract_eotb3_walker as eob3  # noqa: E402  (parse_class is engine-level)
 

@@ -15,7 +15,7 @@
  * natives.json). Offsets are cited at each function. docs/dungeonhack/dosvga/
  * data-structure.md section 9 has the full derivation.
  *
- * Window model (manual: GRAPHICS.C): page 0 = visible display, page 1 = staging;
+ * Window model: page 0 = visible display, page 1 = staging;
  * `assign_subwindow(owner, parent, x1,y1,x2,y2)` shares the parent's buffer;
  * `assign_window` allocates its own. Draw coordinates are ABSOLUTE page coordinates
  * clipped to the window's pane: both the native `draw_walls` (it adds the view
@@ -24,6 +24,7 @@
  * narrow the clip (absolute), as in EOB3.
  */
 import { ObjectSystem, decodeClassJson, type Interpreter, type Value } from '../aesop/vm.ts';
+import { decodeOldShape, type Shape } from '../aesop/pictures.ts';
 
 export const VIEW_W = 176;
 export const VIEW_H = 120;
@@ -65,48 +66,6 @@ export interface DhPack {
   bitmaps: Uint8Array;
   natives: Natives;
   dungeons: DungeonPack[];
-}
-
-export interface Shape { w: number; h: number; pixels: Uint8Array; mask: Uint8Array }
-
-const b64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-const s8 = (v: number): number => (v << 24) >> 24;
-
-/** Decode sub-bitmap `index` of an "old format" row/span RLE resource (scripts/eotb3lib/bitmap.py). */
-export function decodeOldShape(b: Uint8Array, index: number): Shape {
-  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  const subOff = dv.getUint32(6 + index * 4, true);
-  const w = dv.getUint16(subOff, true);
-  const h = dv.getUint16(subOff + 2, true);
-  const pixels = new Uint8Array(w * h);
-  const mask = new Uint8Array(w * h);
-  let pos = subOff + 4;
-  while (pos < b.length) {
-    const y = b[pos++]!;
-    if (y === 0xff) break;
-    if (y >= h) throw new Error(`scanline ${y} >= ${h}`);
-    for (;;) {
-      let x = b[pos]! | ((b[pos + 1]! & 0x7f) << 8);
-      const last = b[pos + 1]! & 0x80;
-      let remaining = b[pos + 2]!;
-      pos += 4;
-      while (remaining > 0) {
-        const tok = b[pos++]!;
-        const amount = (tok >> 1) + 1;
-        const base = y * w + x;
-        if (tok & 1) {
-          const v = b[pos++]!;
-          for (let i = 0; i < amount && x + i < w; i++) { pixels[base + i] = v; mask[base + i] = 1; }
-        } else {
-          for (let i = 0; i < amount; i++) { if (x + i < w) { pixels[base + i] = b[pos]!; mask[base + i] = 1; } pos++; }
-        }
-        x += amount;
-        remaining -= amount;
-      }
-      if (last) break;
-    }
-  }
-  return { w, h, pixels, mask };
 }
 
 /** AESOP.EXE R250 generator (0a4f:0f87 seed_random, 0a4f:107c rnd). */
@@ -155,6 +114,9 @@ interface Win {
   /** clip, absolute page x */
   cx1: number; cx2: number;
 }
+
+const b64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const s8 = (v: number): number => (v << 24) >> 24;
 
 export class DhEngine {
   readonly pack: DhPack;

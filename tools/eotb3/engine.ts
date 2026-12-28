@@ -7,6 +7,7 @@
  * `load_range` (INTERP.EXE vaddr 0x137d0). See docs/eotb3/dosvga/data-structure.md sec 10.
  */
 import { ObjectSystem, decodeClassJson, type Interpreter, type Value } from '../aesop/vm.ts';
+import { decodeVfxShape, type Shape } from '../aesop/pictures.ts';
 
 export const VIEW_W = 176;
 export const VIEW_H = 120;
@@ -37,34 +38,6 @@ export interface DrawCall {
   flip: number;
   clipX1: number;
   clipX2: number;
-}
-
-export interface Shape { w: number; h: number; pixels: Uint8Array; mask: Uint8Array }
-
-/** Decode one shape of a "1.10" VFX table (same as scripts/eotb3lib/bitmap.py). */
-export function decodeVfxShape(b: Uint8Array, index: number): Shape {
-  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  const off = dv.getUint32(8 + index * 8, true);
-  const h = dv.getUint16(off, true) + 1;
-  const w = dv.getUint16(off + 2, true) + 1;
-  const pixels = new Uint8Array(w * h), mask = new Uint8Array(w * h);
-  let pos = off + 24;
-  for (let y = 0; y < h && pos < b.length; y++) {
-    let x = 0;
-    while (pos < b.length) {
-      const m = b[pos++]!;
-      if (m === 0) break;
-      if (m === 1) { x += b[pos++]!; continue; }
-      const n = m >> 1;
-      if (m & 1) {
-        for (let i = 0; i < n; i++, x++) if (x < w) { pixels[y * w + x] = b[pos]!; mask[y * w + x] = 1; pos++; } else pos++;
-      } else {
-        const px = b[pos++]!;
-        for (let i = 0; i < n; i++, x++) if (x < w) { pixels[y * w + x] = px; mask[y * w + x] = 1; }
-      }
-    }
-  }
-  return { w, h, pixels, mask };
 }
 
 export class Eotb3Engine {

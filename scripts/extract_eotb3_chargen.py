@@ -3,10 +3,8 @@
 
 CHARGEN/ is the character-creation sub-program's asset bundle: two CPS
 backdrops, an item-icon CPS sheet, a 90-portrait sheet, a 256-colour VGA
-palette, two bitmap fonts, and the item/item-type data tables. All formats
-are confirmed byte-exact against real files (see scripts/eotb3lib/ module
-docstrings and docs/eotb3/dosvga/data-structure.md for the verification
-evidence and cross-reference to the independent "ThirdEye" reimplementation).
+palette, two bitmap fonts, and the item/item-type data tables. Formats:
+docs/aesop-formats.md.
 
 Output:
     public/assets/eotb3/dosvga/palettes/chargen.json
@@ -28,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 
 import bclib
-from eotb3lib import cps, bitmap, palette as pal_mod, itemdat, font as font_mod
+from aesoplib import cps, bitmap, palette as pal_mod, itemdat, font as font_mod
 
 GAME, PLATFORM = 'eotb3', 'dosvga'
 # ITEMICN.CPS icon grid: 16x16px cells, 20 cols x 6 rows (320/16, 96/16) --

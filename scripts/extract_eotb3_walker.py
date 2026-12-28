@@ -30,7 +30,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from eotb3lib import res, bitmap, palette  # noqa: E402
+from aesoplib import res, bitmap, palette  # noqa: E402
 
 ROOT = HERE.parent
 DATA = ROOT / 'data' / 'eotb3' / 'dosvga'

@@ -1,5 +1,5 @@
 """Dungeon Hack-specific helpers for the "old format" bitmap resources
-embedded directly in HACK.RES/OPEN.RES (see eotb3lib/bitmap.py for the
+embedded directly in HACK.RES/OPEN.RES (see aesoplib/bitmap.py for the
 decoder itself).
 
 Two things this module adds on top of the shared decoder:
@@ -9,12 +9,9 @@ Two things this module adds on top of the shared decoder:
    confirmed against "Drawbridge" (a 6-frame title-card/drawbridge event
    animation, every frame 320x200) and "Main Screen"/"Diff Screen"/
    "Generating"/"Customize Screen" etc (all single 320x200 frames).
-2. `classify_dac_region`: classifies a resource's own nonzero pixel-index
-   range against the empirically-measured Dungeon Hack DAC windows (see
-   docs/dungeonhack/dosvga/data-structure.md) -- the same "runtime DAC
-   region" mechanism EOB3 uses (confirmed against the real interpreter
-   source this pass, GRAPHICS.C's fade_tables[5][...]/first_color[5]/
-   num_colors[5]), just re-tuned with Dungeon Hack's own asset budget:
+2. `classify_dac_region`: which of Dungeon Hack's palette regions a
+   resource's colours fall into. EOB3 has the same mechanism with other
+   regions (docs/eotb3/dosvga/data-structure.md 4.2); these are measured:
 
      region   | measured index range | matching palette resource(s)
      ---------|----------------------|-------------------------------
@@ -43,7 +40,7 @@ import struct
 
 import numpy as np
 
-from eotb3lib import bitmap as bitmap_mod
+from aesoplib import bitmap as bitmap_mod
 
 DAC_FIXED = (1, 224)
 DAC_SEL = (225, 239)

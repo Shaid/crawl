@@ -705,7 +705,7 @@ export const GAME_CONFIGS: GameConfig[] = defineGameConfig([{
       features: {},
 
       async buildAssets() {
-        // EYE.RES decoders are Python (scripts/eotb3lib/). The walker pack
+        // EYE.RES decoders are Python (scripts/aesoplib/). The walker pack
         // (AESOP class bytecode + level objects + VFX bitmaps) is what
         // tools/walker/games-eotb3.ts runs.
         const { execFileSync } = await import('node:child_process');

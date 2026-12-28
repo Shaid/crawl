@@ -4,25 +4,22 @@
 EYE.RES is a single 6.8 MB container holding almost everything the running
 game needs: bytecode objects, bitmaps, palettes, fonts, sounds, maps, and
 strings, addressed by name through an on-disk hash-dictionary directory
-(special table 0). See scripts/eotb3lib/res.py for the format docstring and
-docs/eotb3/dosvga/data-structure.md for the verification evidence (this
-Python parser reproduces ThirdEye's independently-derived entry/table
-counts byte-exact: 2449 entries, 20 directory blocks, 2444 named
-resources).
+(slot 0). Formats: docs/aesop-formats.md; what the resources are:
+docs/eotb3/dosvga/data-structure.md.
 
 This script:
-  1. Classifies every entry structurally (scripts/eotb3lib/classify.py) and
+  1. Classifies every entry structurally (scripts/aesoplib/classify.py) and
      writes the full manifest (id, name, size, offset, attributes, type)
      to data/resources.json.
   2. Decodes every "1.10" VFX shape table resource into a sprite atlas,
      batched into manageable chunks. Where the bitmap's own pixel-index
      range resolves to a specific named palette (see
-     scripts/eotb3lib/palette_regions.py), renders it in real colour;
+     scripts/aesoplib/palette_regions.py), renders it in real colour;
      otherwise falls back to a neutral greyscale ramp so shapes stay
      inspectable without implying an unverified colour mapping. Per-resource
      resolution tier is recorded in data/eotb3-bitmap-palette-resolution.json.
   3. Extracts every `pcm_sound`-classified resource as a WAV file (8-bit
-     unsigned mono @ 8000 Hz, confirmed against ThirdEye's sound.cpp).
+     unsigned mono @ 8000 Hz).
   4. Extracts every `map32x32`-classified resource (dungeon level wall-type
      grids) as raw JSON grids plus a rendered floor/wall contact atlas.
   5. Extracts every `string`-classified resource ("S:<text>\\0") into a
@@ -48,7 +45,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 
 import bclib
-from eotb3lib import res, bitmap, palette, classify, palette_regions
+from aesoplib import res, bitmap, palette, classify, palette_regions
 
 GAME, PLATFORM = 'eotb3', 'dosvga'
 MAX_SHAPES_PER_ATLAS = 512  # keep individual atlas sheets a reasonable size
@@ -92,7 +89,7 @@ def greyscale_rgba(shape):
 
 def extract_vfx_bitmaps(r, entries_by_type):
     """Decode every '1.10' bitmap resource, colour-resolving via the DAC
-    region mechanism where possible (see eotb3lib/palette_regions.py)."""
+    region mechanism where possible (see aesoplib/palette_regions.py)."""
     fixed_entry = r.find('Fixed palette')
     if fixed_entry is None:
         raise RuntimeError("EYE.RES has no 'Fixed palette' resource — can't colour-resolve bitmaps")
@@ -197,7 +194,7 @@ def extract_vfx_bitmaps(r, entries_by_type):
                 "AESOP runtime DAC palette regions: PAL_FIXED=0x00(176), "
                 "PAL_WALLS=0xB0(16), PAL_M1=0xC0(32), PAL_M2=0xE0(32) -- see "
                 "docs/eotb3/dosvga/data-structure.md Sec 4.2 and "
-                "scripts/eotb3lib/palette_regions.py"),
+                "scripts/aesoplib/palette_regions.py"),
             'totalBitmaps': n_bitmap_resources,
             'fixedOnly': n_fixed_only,
             'regionMatched': n_region_matched,
@@ -226,7 +223,7 @@ def extract_sounds(r, entries_by_type):
                      {'format': 'pcm_u8_mono_8000hz', 'count': len(manifest),
                       'samples': manifest}, pretty=True)
     print(f'  audio/*.wav: {len(manifest)} sound resources '
-          f'(8-bit unsigned mono, 8000 Hz, per ThirdEye sound.cpp)')
+          f'(8-bit unsigned mono, 8000 Hz)')
 
 
 def extract_maps(r, entries_by_type):
@@ -247,8 +244,7 @@ def extract_maps(r, entries_by_type):
 
     bclib.write_json(bclib.asset_dir('data', GAME, PLATFORM) / 'eotb3-maps.json', {
         'note': ('32x32 dungeon-level wall-type grid, one byte per cell '
-                 '(0xFF = floor, else wall/feature type -- matches ThirdEye '
-                 'automap.cpp isMapWall()). Cell value semantics beyond '
+                 '(0xFF = floor, else wall/feature type). Cell value semantics beyond '
                  'floor/not-floor not decoded this pass.'),
         'count': len(levels), 'levels': levels,
     }, pretty=True)
