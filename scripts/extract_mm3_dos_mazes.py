@@ -29,12 +29,12 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from mm3lib import dos_cc  # noqa: E402
+from mm3lib import cc_dos  # noqa: E402
 from mm3lib.dos_maze import (  # noqa: E402
     GRID_H, GRID_W, MAZE_IDS, Maze, maze_name, parse_events, read_entry,
     resolve_graphics,
 )
-from mm3lib.dos_cc import extract_entry as cc_extract_entry, hash_filename  # noqa: E402
+from mm3lib.cc_dos import extract_entry as cc_extract_entry, hash_filename  # noqa: E402
 from mm3lib.dos_sprite import is_sprite_container, decode_frames, TRANSPARENT  # noqa: E402
 from mm3lib.dos_palette import load_dos_palette, scale_6_to_8  # noqa: E402
 from mm3lib.dos_outdoor_view import TERRAIN as OUTDOOR_TERRAIN  # noqa: E402
@@ -61,7 +61,7 @@ def load_terrain_colors() -> dict[str, tuple[int, int, int]]:
     the old hand-picked swatch table (see the "wrong nibble" correction
     below)."""
     cc_data = open(CC, 'rb').read()
-    entries, _ = dos_cc.parse(cc_data)
+    entries, _ = cc_dos.parse(cc_data)
     by_hash: dict[int, object] = {}
     for e in entries:
         by_hash.setdefault(e.hash, e)
@@ -221,7 +221,7 @@ def merge_manifest(new_entries: list[dict]) -> None:
 
 def main() -> None:
     data = open(CUR, 'rb').read()
-    entries, _ = dos_cc.parse(data)
+    entries, _ = cc_dos.parse(data)
     by_hash = {e.hash: e for e in entries}
 
     mazes: dict[int, Maze] = {}

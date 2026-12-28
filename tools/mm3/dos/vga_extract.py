@@ -9,7 +9,7 @@ import base64, json, os, struct, sys
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 sys.path.insert(0, os.path.join(REPO, 'scripts'))
-from mm3lib.dos_cc import parse, extract_entry, hash_filename  # noqa: E402
+from mm3lib.cc_dos import parse, extract_entry, hash_filename  # noqa: E402
 
 DATA = os.path.join(REPO, 'data', 'mm3', 'dosvga')
 AMIGA = os.path.join(REPO, 'public', 'assets', 'mm3', 'amiga', 'engine')

@@ -11,11 +11,11 @@ docs/mm3/dosvga/data-structure.md "DOS 256-colour palette".
 There is exactly one palette (no per-screen/day-night variants); the only
 runtime variation is a global fade brightness scale. No emulation is
 needed to extract it -- it's a static byte range inside a normally
-LZHUF-decompressed CC entry, so this only depends on `dos_cc.py`.
+LZHUF-decompressed CC entry, so this only depends on `cc_dos.py`.
 """
 from __future__ import annotations
 
-from .dos_cc import CCFile, extract_entry, hash_filename
+from .cc_dos import CCFile, extract_entry, hash_filename
 
 VGA_DRIVER_HASH = hash_filename('vga')
 PALETTE_OFFSET = 0x39C

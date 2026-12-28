@@ -16,30 +16,16 @@ Format documentation for `data/mm3/dosvga/`. All offsets file-relative.
 
 ## MM3.CC container — confirmed
 
-Same container family as MM4/5 (`Xeen`) but with MM3-specific filename
-hash, header cipher and compression. Documented by ReWolf
-(`https://github.com/rwfpl/rewolf-mm3-dumper`,
-`http://blog.rewolf.pl/blog/?p=1202`); this project's Python port
-(`scripts/mm3lib/dos_cc.py`) is verified byte-exact against the compiled
-reference on **all 556 compressed entries**.
+Directory, name hash, packing and how the game loads from it: [`cc-archive.md`](cc-archive.md). Reader:
+`scripts/mm3lib/cc_dos.py`.
 
-```
-FileHeader { u16 LE numEntries; FileEntry entries[numEntries]; }   ; 8-byte entries
-FileEntry  { u16 hash; u16 offsetLo; u8 offsetHi; u16 compressedSize; u8 pad; }
-             offset = (offsetHi << 16) | offsetLo (file-relative)
+> **Correction (2026-12-28):** the first reader was a Python version of another project's tool (rewolf-mm3-dumper). It is
+> replaced by our own, written from `MM3.EXE` by an agent that had seen neither. All 558 entries come out the same, and all
+> 556 packed ones equal the game's own unpacker.
 
-Header cipher (decrypt): key = 0xAC; per byte: b = rotl8(b,2) + key; key += 0x67
-Filename hash: h = rotl16(h, 9) + upper(c)   ; upper: (c & 0x7F) < 0x60 ? c : c - 0x20
-
-Entries 0 and 1 are special (uncompressed strings — copy-protection text).
-All other entries: 4-byte descriptor { u8 init; u8 init; u16 BE decSize }
-followed by an LZHUF stream (canonical lzhuf.c with per-stream dictionary
-init byte = most-common byte of the output).
-```
-
-**Verification:** 541/558 entries resolve to real filenames; 556/556
-compressed entries decode byte-identical to the reference C++ output
-(0x00-padded stream tails, matching the C reference's past-end reads).
+541 of the 558 entries have a name. The archive holds none; the list (`scripts/mm3lib/dos_filenames.txt`) goes back to that
+project's list of names, and each name in it hashes to an entry. Entries 0 and 1 are stored plain and belong to the check
+out of the manual.
 
 ## Asset formats (by extension)
 
@@ -203,7 +189,7 @@ calls `map.dat` — is **not** in the read-only `MM3.CC`. It's in
 runtime (doors opened, walls destroyed, visited-cell tracking) and writes
 it back — `MM3.CUR` is simultaneously the pristine static layout *and*
 the save state. `MM3.CC` has zero maze records; `MM3.CUR` parses with the
-same `dos_cc` container reader into **240 entries, 240/240 now named**:
+same `cc_dos` container reader into **240 entries, 240/240 now named**:
 
 | Entries | Names | Contents |
 |---|---|---|
@@ -748,7 +734,7 @@ the original emulation-derived artifact). No emulation is actually needed
 to *extract* the table, only to have discovered where it lives — it's a
 static byte range inside a normally LZHUF-decompressed `MM3.CC` entry, so
 `scripts/mm3lib/dos_palette.py` reads it directly via the existing
-`dos_cc` container reader (confirmed byte-identical to the artifact
+`cc_dos` container reader (confirmed byte-identical to the artifact
 above) and is what the extraction pipeline actually runs.
 
 ### Executrix self-unpacking — **SOLVED** (`tools/mm3_executrix_unpack/run.py`)

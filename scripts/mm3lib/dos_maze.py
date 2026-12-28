@@ -3,7 +3,7 @@
 
 The maze grids do NOT live in `MM3.CC`. They live in **`MM3.CUR`**, the
 shipped "current game" archive (same CC container format, parsed by
-`mm3lib.dos_cc`). `MM3.CUR` is the pristine new-game state: the game copies
+`mm3lib.cc_dos`). `MM3.CUR` is the pristine new-game state: the game copies
 it to a save and writes the *modified* maze records back, which is why the
 read-only `MM3.CC` has no maze layouts at all — only the `text<NN>.maz`
 strings.
@@ -377,9 +377,9 @@ class Maze:
 
 def load_cur(path: str) -> tuple[bytes, dict[int, object]]:
     """Parse MM3.CUR (a CC archive) -> (raw bytes, {hash: entry})."""
-    from . import dos_cc
+    from . import cc_dos
     data = open(path, 'rb').read()
-    entries, _ = dos_cc.parse(data)
+    entries, _ = cc_dos.parse(data)
     return data, {e.hash: e for e in entries}
 
 
@@ -387,11 +387,11 @@ def read_entry(data: bytes, by_hash: dict, name: str) -> bytes | None:
     """Raw (uncompressed) bytes of a named MM3.CUR entry.
 
     MM3.CUR entries are stored **raw**, not LZHUF — do not route them
-    through `dos_cc.extract_entry`, whose 4-byte-descriptor heuristic
+    through `cc_dos.extract_entry`, whose 4-byte-descriptor heuristic
     misfires on flat data.
     """
-    from . import dos_cc
-    e = by_hash.get(dos_cc.hash_filename(name))
+    from . import cc_dos
+    e = by_hash.get(cc_dos.hash_filename(name))
     if e is None:
         return None
     return data[e.offset:e.offset + e.comp_size]

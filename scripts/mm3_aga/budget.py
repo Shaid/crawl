@@ -15,7 +15,7 @@ REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
 sys.path.insert(0, os.path.join(REPO, 'scripts'))
 sys.path.insert(0, os.path.join(REPO, 'tools', 'mm3', 'remake'))   # current.py: the game's starting archive
 from mm3lib.amiga_cc import load_named_entries, amiga_hash                 # noqa: E402
-from mm3lib.dos_cc import parse, extract_entry, hash_filename              # noqa: E402
+from mm3lib.cc_dos import parse, extract_entry, hash_filename              # noqa: E402
 from mm3lib import dos_sprite, dos_palette                                 # noqa: E402
 from current import current_files                                          # noqa: E402
 

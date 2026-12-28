@@ -24,7 +24,7 @@ is not yet wired).
 
 | Script | Purpose |
 |--------|---------|
-| `scripts/mm3lib/dos_cc.py` | DOS MM3.CC container reader: encrypted TOC, Xeen filename hash, LZHUF (byte-exact vs rewolf-mm3-dumper) |
+| `scripts/mm3lib/cc_dos.py` | DOS MM3.CC container reader (`docs/mm3/dosvga/cc-archive.md`) |
 | `scripts/mm3lib/amiga_cc.py` | Amiga .cc container reader: 10-byte directory, amiga filename hash, LZ77 (port of the game's own routine) |
 | `scripts/extract_mm3_dos.py` | DOS: 558 entries → `public/assets/mm3/dosvga/` (files/, audio WAV, monster-stats.json, maze-text.json, sprites.json, cc-directory.json) |
 | `scripts/extract_mm3_amiga.py` | Amiga: 553 entries → `public/assets/mm3/amiga/` (files/, cc-directory.json) |
@@ -98,9 +98,8 @@ Run from the repo root: `python3 scripts/extract_mm3_dos.py` and
 - **DOS data file** `MM3.CC` (3.4 MB) = encrypted Xeen-style CC archive:
   `u16 LE numEntries` + 8-byte entries (XOR cipher, key 0xAC += 0x67),
   LZHUF-compressed streams (per-stream dictionary init byte = most-common
-  byte). 558 entries, 541 named from the community filename list
-  (rewolf-mm3-dumper); 556/556 compressed entries decode byte-exact vs the
-  compiled reference.
+  byte). 558 entries, 541 named; the 556 packed ones equal the game's own
+  unpacker (`docs/mm3/dosvga/cc-archive.md`).
 - **Amiga data files** `game.cc`/`global.cc`/`intro.cc`/`mm3-01..05.cc` =
   `u16 BE count` + count × `{u16 key, u32 offset, u32 size}` (10-byte
   entries), each entry `u32 size-8 | u32 decsize | LZ77 (exactly size-8

@@ -13,8 +13,7 @@ Output (public/assets/mm3/dosvga/):
   audio/*.wav              — the .s files (unsigned 8-bit PCM @ 8000 Hz)
   files/<name>             — every named entry, verbatim (raw bytes)
 
-Verification: the LZHUF decoder is byte-exact against the reference C++
-(rewolf-mm3-dumper) on all 556 compressed entries of the real MM3.CC.
+Archive format: docs/mm3/dosvga/cc-archive.md.
 """
 from __future__ import annotations
 import json
@@ -26,7 +25,7 @@ import wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from mm3lib.dos_cc import parse, extract_entry, hash_filename  # noqa: E402
+from mm3lib.cc_dos import parse, extract_entry, hash_filename  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, '..'))
 DATA = os.path.join(REPO, 'data', 'mm3', 'dosvga')

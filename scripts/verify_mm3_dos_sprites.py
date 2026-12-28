@@ -28,7 +28,7 @@ from collections import Counter, defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from mm3lib.dos_cc import parse, extract_entry, hash_filename  # noqa: E402
+from mm3lib.cc_dos import parse, extract_entry, hash_filename  # noqa: E402
 from mm3lib.dos_sprite import (  # noqa: E402
     _cell_offsets, cell_header, is_sprite_container, op_pixels, op_size,
 )

@@ -26,7 +26,7 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from mm3lib.dos_cc import parse, extract_entry, hash_filename  # noqa: E402
+from mm3lib.cc_dos import parse, extract_entry, hash_filename  # noqa: E402
 from mm3lib.dos_palette import load_dos_palette, scale_6_to_8  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, '..'))

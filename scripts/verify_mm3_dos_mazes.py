@@ -27,7 +27,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from mm3lib import dos_cc  # noqa: E402
+from mm3lib import cc_dos  # noqa: E402
 from mm3lib.dos_maze import (  # noqa: E402
     GRID_W, GRID_H, MAZE_IDS, MAZE_RECORD_SIZE, Maze, maze_name, read_entry,
 )
@@ -38,17 +38,17 @@ CUR = os.path.join(REPO, 'data', 'mm3', 'dosvga', 'MM3.CUR')
 
 def main() -> int:
     data = open(CUR, 'rb').read()
-    entries, _ = dos_cc.parse(data)
+    entries, _ = cc_dos.parse(data)
     by_hash = {e.hash: e for e in entries}
     fails = 0
 
     # 1. exhaustive naming ------------------------------------------------
     names: dict[int, str] = {}
     for n in ('maze.nam', 'maze.chr', 'maze.pty'):
-        names[dos_cc.hash_filename(n)] = n
+        names[cc_dos.hash_filename(n)] = n
     for i in range(1, 200):
         for ext in ('dat', 'bin', 'evt'):
-            names[dos_cc.hash_filename(maze_name(i, ext))] = maze_name(i, ext)
+            names[cc_dos.hash_filename(maze_name(i, ext))] = maze_name(i, ext)
     named = sum(1 for e in entries if e.hash in names)
     print(f'[1] MM3.CUR entries named: {named}/{len(entries)}')
     fails += named != len(entries)
