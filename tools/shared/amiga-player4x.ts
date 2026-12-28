@@ -1,4 +1,7 @@
 /**
+ * Contains code from libxmp, Copyright (C) 1997 Asle / ReDoX, 2007 Claudio Matsuoka, modified by Alice Rowan, MIT
+ * License: see THIRD-PARTY-LICENSES.txt.
+ *
  * "The Player" 4.0A/4.0B/4.1A — a proprietary Amiga module packer by Jarno
  * Paananen ("Guru"/Sahara Surfers). Never publicly released as a standalone
  * tool, but licensed/leaked to game studios and consequently one of the
@@ -8,8 +11,7 @@
  * standard ProTracker modules and won't play correctly in a generic MOD
  * player without unpacking first).
  *
- * This is a faithful TypeScript port of the real, public-domain-equivalent
- * (MIT-licensed) reference unpacker `depack_p4x()` from libxmp's ProWizard
+ * This is a faithful TypeScript port of the real, MIT-licensed reference unpacker `depack_p4x()` from libxmp's ProWizard
  * loader collection — github.com/libxmp/libxmp,
  * `src/loaders/prowizard/p40.c` (fetched 2026-09-02) — ported statement-by-
  * statement (including its exact loop/branch structure) rather than

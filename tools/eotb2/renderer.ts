@@ -17,6 +17,8 @@ import {
   drawWallLayer, type DecorationSheet, type ViewRules,
 } from '../eotb/renderer.ts';
 
+import type { DscTables } from '../eotb/dsc-tables.ts';
+
 export { VIEWPORT_W, VIEWPORT_H, drawBackdrop, drawWallSlot, type DecorationSheet };
 
 /** `drawWallDecorations` of the first game, taking each wall's table from the file its assignment names */
@@ -26,13 +28,14 @@ export function drawWallDecorations(
   wallDecorations: Record<number, WallDecorationAssignment>,
   decorationsByFile: Record<string, DecorationData>,
   sheets: Record<string, DecorationSheet>,
+  tables: DscTables,
   /** (x + y + facing) & 1 */
   parity = 0,
 ): void {
   for (const face of resolved) {
     const assigned = wallDecorations[face.rawWallIndex];
     const table = assigned && decorationsByFile[assigned.decFile];
-    if (table) drawDecorationsOfOneFile(surface, [face], wallDecorations, table, sheets, parity);
+    if (table) drawDecorationsOfOneFile(surface, [face], wallDecorations, table, sheets, tables, parity);
   }
 }
 
@@ -48,6 +51,7 @@ export function renderView(
     wallDecorations: Record<number, WallDecorationAssignment>;
     decorationsByFile: Record<string, DecorationData>;
     sheets: Record<string, DecorationSheet>;
+    tables: DscTables;
   },
   rules?: Pick<ViewRules, 'door'>,
 ): IndexedSurface {
@@ -56,9 +60,9 @@ export function renderView(
   drawBackdrop(surface, vcn, vmp, parity === 1);
   drawWallLayer(surface, vcn, wallLayer(maze, x, y, facing, vmp, wallTypeMap, { door: rules?.door }));
   if (decorationParams) {
-    const { wallDecorations, decorationsByFile, sheets } = decorationParams;
+    const { wallDecorations, decorationsByFile, sheets, tables } = decorationParams;
     const faces = resolveWallTypes(maze, x, y, facing, wallTypeMap);
-    drawWallDecorations(surface, faces, wallDecorations, decorationsByFile, sheets, parity);
+    drawWallDecorations(surface, faces, wallDecorations, decorationsByFile, sheets, tables, parity);
   }
   return surface;
 }

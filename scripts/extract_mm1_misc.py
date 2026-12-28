@@ -10,13 +10,8 @@ Extract the remaining MM1 (DOS) misc data files to
 
 Usage: python3 scripts/extract_mm1_misc.py [dataDir]
 
-Layout sources (ScummVM engines/mm/mm1, GPL oracle):
-  ROSTER: data/roster.cpp Roster::synchronize + data/character.cpp
-          Character::synchronize (18 x 127 B records + 18 town bytes).
-  SCREEN: views/title.cpp — ScreenDecoder at 320x200 with _indexes
-          [0,2,4,15] (screen 2: [0,3,5,15]); files carry a u16LE size word.
-  MM.RSM: not consumed by ScummVM; structure observed directly (name +
-          4-byte address field) — see docs/mm1/dosega/data-structure.md.
+The character record is documented with its evidence (the game's own code) in docs/mm1/dosega/data-structure.md,
+as are the screens and the symbol table MM.RSM.
 """
 from __future__ import annotations
 
@@ -38,10 +33,6 @@ from bclib.paths import write_manifest, write_platform_index  # noqa: E402
 
 ROSTER_COUNT = 18
 RECORD_SIZE = 127
-CHAR_BASE = 64  # 16 name + 5 + 8x2 attr + 2 age + 4 exp + 4 sp + 2 spelllevel + 2 gems + 6 hp + 3 gold + 2 ac + 2 food/cond
-
-# ScummVM Roster::synchronize default portraits for the shipped starter party.
-DEFAULT_PORTRAITS = [0, 11, 9, 7, 4, 3]
 
 ATTR_NAMES = ['intelligence', 'might', 'personality', 'endurance', 'speed', 'accuracy', 'luck', 'level']
 RESIST_NAMES = ['magic', 'fire', 'cold', 'electricity', 'acid', 'fear', 'poison', 'psychic']
@@ -93,7 +84,7 @@ def decode_roster(data: bytes) -> list[dict]:
             'worthiness': r[110],
             'alignmentCtr': r[111],
             'flags': list(r[112:126]),
-            'portrait': r[126],
+            'recordNumber': r[126],
         })
     return out
 
@@ -153,7 +144,6 @@ def main() -> None:
         'file': 'ROSTER.DTA',
         'recordSize': RECORD_SIZE,
         'towns': list((data_dir / 'ROSTER.DTA').read_bytes()[ROSTER_COUNT * RECORD_SIZE:]),
-        'defaultPortraits': DEFAULT_PORTRAITS,
         'characters': roster,
     }, indent=2))
     print(f"  ROSTER: {len(roster)} characters, {RECORD_SIZE} B each + 18 town bytes")

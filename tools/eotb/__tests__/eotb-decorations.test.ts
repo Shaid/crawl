@@ -3,9 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { decodeDecorations, decorationChain } from '../decode-decorations.ts';
 import { parseInf, resolveWallDecorationAssignments, findWallSet } from '../decode-inf.ts';
-import { rotateOffset, roleSide, type Facing } from '../view-model.ts';
+import { rotateOffset, type Facing } from '../view-model.ts';
 import { CELL_OFFSETS } from '../decode-vmp.ts';
-import { DSC_BLOCK_MAP, DSC_SHAPE_INDEX, DSC_SHAPE_X, CELL_LETTERS } from '../dsc-tables.ts';
 
 const WALL_SETS = ['BRICK', 'BLUE', 'DROW', 'GREEN', 'XANATHA'];
 
@@ -97,42 +96,10 @@ describe('resolveWallDecorationAssignments', () => {
   });
 });
 
-describe('dsc-tables (ScummVM create_kyradat literal Amiga tables) confirm view-model.ts rotation for all 4 facings', () => {
-  it('roleSide matches DSC_BLOCK_MAP-derived side index for all 4 facings x 3 roles', () => {
-    // DSC_BLOCK_MAP layout: [Down(dir0..3), Right(dir0..3), Left(dir0..3)].
-    // ScummVM's "Right" role == this project's 'left' (both always applied to the screen-far-left cell);
-    // ScummVM's "Left" role == this project's 'right' (see dsc-tables.ts's module doc for the full citation).
-    const SIDES = ['N', 'E', 'S', 'W'];
-    for (let facing = 0; facing < 4; facing++) {
-      const realDown = DSC_BLOCK_MAP[facing]!;
-      const realRight = DSC_BLOCK_MAP[4 + facing]!;
-      const realLeft = DSC_BLOCK_MAP[8 + facing]!;
-      expect(SIDES.indexOf(roleSide('front', facing as Facing))).toBe(realDown);
-      expect(SIDES.indexOf(roleSide('left', facing as Facing))).toBe(realRight);
-      expect(SIDES.indexOf(roleSide('right', facing as Facing))).toBe(realLeft);
-    }
-  });
-
-  it('rotateOffset matches DSC_SHAPE_X-adjacent real per-facing cell offsets (spot check on 3 letters x 4 facings)', () => {
-    // A minimal spot-check alongside the full 68-pair derivation recorded in dsc-tables.ts's module doc
-    // (re-deriving the full kEoB1DscBlockIndexAmiga decode here would just re-paste that citation's own array).
-    const cases: Array<[string, Facing, [number, number]]> = [
-      ['D', 0, [0, -3]],
-      ['D', 1, [3, 0]],
-      ['D', 2, [0, 3]],
-      ['D', 3, [-3, 0]],
-    ];
-    for (const [letter, facing, expected] of cases) {
-      const [dxRel, dyRel] = CELL_OFFSETS[letter]!;
-      expect(rotateOffset(dxRel, dyRel, facing)).toEqual(expected);
-    }
-  });
-
-  it('DSC_SHAPE_INDEX / DSC_SHAPE_X / CELL_LETTERS all have the expected real lengths', () => {
-    expect(DSC_SHAPE_INDEX.length).toBe(36);
-    expect(DSC_SHAPE_X.length).toBe(18);
-    expect(CELL_LETTERS.length).toBe(18);
-    expect(CELL_LETTERS.filter((c) => c !== null).length).toBe(17); // matches CELL_OFFSETS' 17 named cells.
+describe('rotateOffset', () => {
+  it('turns the cell straight ahead with the party', () => {
+    const [dx, dy] = CELL_OFFSETS['D']!;
+    expect(([0, 1, 2, 3] as Facing[]).map(f => rotateOffset(dx, dy, f))).toEqual([[0, -3], [3, 0], [0, 3], [-3, 0]]);
   });
 });
 

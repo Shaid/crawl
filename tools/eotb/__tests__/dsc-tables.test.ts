@@ -1,22 +1,31 @@
-/** The constants of tools/eotb/dsc-tables.ts are what the user's executables hold; skipped without them. */
+/** The layout tables read from the user's executables; the retail checks are skipped without them. */
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { DSC_BLOCK_MAP, DSC_SHAPE_COORDS, DSC_SHAPE_INDEX, DSC_SHAPE_X, readDscTables } from '../dsc-tables.ts';
+import { CELL_LETTERS, readDscTables } from '../dsc-tables.ts';
+import { DSC_EXECUTABLES } from '../dsc-load.ts';
+import { CELL_OFFSETS } from '../decode-vmp.ts';
+
+const read = (file: string) => new Uint8Array(readFileSync(resolve(file)));
 
 describe('dsc tables', () => {
-  for (const file of ['data/eotb/amiga/eob2', 'data/eotb/dosvga/EOB.EXE']) {
-    it.skipIf(!existsSync(resolve(file)))(`equal the tables in ${file}`, () => {
-      const exe = new Uint8Array(readFileSync(resolve(file)));
-      const read = readDscTables(exe);
-      expect(read.blockMap).toEqual(DSC_BLOCK_MAP);
-      expect(read.coords).toEqual(DSC_SHAPE_COORDS);
-      expect(read.shapeIndex).toEqual(DSC_SHAPE_INDEX);
-      expect(read.shapeX).toEqual(DSC_SHAPE_X);
-      // null control: the same read one byte later is something else
-      const shifted = new Uint8Array(exe.length);
-      shifted.set(exe.subarray(1));
-      expect(readDscTables(shifted).coords).not.toEqual(DSC_SHAPE_COORDS);
-    });
-  }
+  it('refuses a file it does not know', () => {
+    expect(() => readDscTables(new Uint8Array(100))).toThrow(/unknown executable/);
+  });
+
+  it('17 of the 18 positions are cells of ours', () => {
+    expect(CELL_LETTERS.filter(c => c !== null).sort()).toEqual(Object.keys(CELL_OFFSETS).sort());
+  });
+
+  it.skipIf(!DSC_EXECUTABLES.every(f => existsSync(resolve(f))))('are the same in the DOS and the Amiga program', () => {
+    const [dos, amiga] = DSC_EXECUTABLES.map(read) as [Uint8Array, Uint8Array];
+    const tables = readDscTables(dos);
+    expect(readDscTables(amiga)).toEqual(tables);
+    expect([tables.blockMap.length, tables.coords.length, tables.shapeIndex.length, tables.shapeX.length]).toEqual([12, 180, 36, 18]);
+    expect(Math.max(...tables.shapeIndex.map(Math.abs))).toBeLessThanOrEqual(10);
+    // null control: the same read one byte later is something else
+    const shifted = new Uint8Array(dos.length);
+    shifted.set(dos.subarray(1));
+    expect(readDscTables(shifted)).not.toEqual(tables);
+  });
 });

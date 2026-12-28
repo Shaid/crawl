@@ -1,4 +1,7 @@
 /**
+ * Contains a table from Gold Box Explorer, Copyright (c) 2018 Bil Simser, MIT License: see
+ * tools/shared/THIRD-PARTY-LICENSES.txt.
+ *
  * Pool of Radiance (Amiga) `walldef.dax` + `8x8d.dax` — the real-time
  * dungeon-corridor wall renderer's data, and the answer to the standing
  * "is the first-person view a small library of static scene pictures

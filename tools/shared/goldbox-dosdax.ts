@@ -1,4 +1,6 @@
 /**
+ * Contains code from Gold Box Explorer, Copyright (c) 2018 Bil Simser, MIT License: see THIRD-PARTY-LICENSES.txt.
+ *
  * "DOS DaxFile" container + PackBits-style codec — used by Champions of
  * Krynn and Death Knights of Krynn's AMIGA ports (`data/ssi/ChampionsOfKrynn/
  * data/*.DAX`, `data/ssi/DeathKnightsOfKrynn/data/*.DAX`).
@@ -11,7 +13,7 @@
  * Death Knights use a GENUINELY DIFFERENT, much simpler format — confirmed
  * by exhaustively brute-forcing every plausible directory-entry byte layout
  * against PoR's own scheme (zero matches), then finding this format matches
- * **CodePlex/GitHub `simeonpilgrim/goldboxexplorer`'s own DOS-side
+ * **Gold Box Explorer's (github.com/bsimser/Gold-Box-Explorer) DOS-side
  * `Common/Plugins/Dax/DaxFile.cs`/`DaxFileHeaderEntry.cs`** (a tool PoR's own
  * docs already used for its Amiga-side WALLDEF/8x8-tile geometry
  * cross-checks, `docs/poolofradiance/amiga/data-structure.md` §3) — i.e.

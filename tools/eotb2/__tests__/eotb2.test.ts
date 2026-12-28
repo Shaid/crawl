@@ -9,6 +9,7 @@ import { decodeVmp, WALL_RENDER_SLOTS } from '../decode-vmp.ts';
 import { decodePal } from '../palette.ts';
 import { decodeCps } from '../decode-cps.ts';
 import { decodeDecorations, decorationChain, type DecorationData } from '../../eotb/decode-decorations.ts';
+import { loadDscTables } from '../../eotb/dsc-load.ts';
 import { renderView, VIEWPORT_W, VIEWPORT_H } from '../renderer.ts';
 
 const DATA_DIR = 'data/eotb2/dosvga';
@@ -299,6 +300,7 @@ describe('renderView (end-to-end, real EOB2 corpus data)', () => {
       wallDecorations,
       decorationsByFile,
       sheets,
+      tables: loadDscTables(),
     });
 
     expect(withDecorations.width).toBe(VIEWPORT_W);

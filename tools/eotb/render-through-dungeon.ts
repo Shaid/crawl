@@ -6,6 +6,7 @@
  *
  * Usage: npx tsx tools/eotb/render-through-dungeon.ts <level> <x> <y> <facing>
  */
+import { loadDscTables } from './dsc-load.ts';
 import { resolve } from 'node:path';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { writePNG } from '@seer-project/pipeline';
@@ -69,7 +70,7 @@ function main() {
   const { maze, wallSet, wallTypeMap, wallDecorations } = loadMaze(level);
   const { vcn, vmp, palette, decorations, sheets } = loadWallSet(wallSet);
 
-  const surface = renderView(maze, x, y, facing, vcn, vmp, wallTypeMap, { wallDecorations, decorations, sheets });
+  const surface = renderView(maze, x, y, facing, vcn, vmp, wallTypeMap, { wallDecorations, decorations, sheets, tables: loadDscTables() });
 
   const rgba = new Uint8Array(VIEWPORT_W * VIEWPORT_H * 4);
   for (let i = 0; i < VIEWPORT_W * VIEWPORT_H; i++) {

@@ -3,9 +3,9 @@
 **Game:** Might & Magic: The Secret of the Inner Sanctum (New World
 Computing, 1986) — MS-DOS release (GOG build, `data/mm1/dosega/`).
 
-**Source of truth:** Vairn/MM2 `EXTRACTED/docs/22-mm1-mazedata-format.md`
-plus ScummVM `engines/mm/mm1` (MM1's map loader is ScummVM-supported, so the
-"MapWalls" bit layout below is independently implemented there).
+**Sources:** Vairn/MM2 `EXTRACTED/docs/22-mm1-mazedata-format.md` for the maze container; the rest is read from the
+game's own code and checked by running it (`game-rules.md`). Earlier versions of this page quoted ScummVM's engine for
+the character record and the overlays; those sections were rewritten on 2026-12-28 from our own ports.
 
 All file offsets in this doc are **file-relative**.
 
@@ -35,11 +35,10 @@ MM2 codec (`tools/mm2/map.ts` → `tools/mm1/map.ts`).
 > permutation of the real layout. Neighbour-wall symmetry (a cell's E face
 > must equal its east neighbour's W face): the labels below pair correctly on
 > 99.9% of faces (6,996/7,005 E<->W, 7,150/7,160 N<->S) vs ~37% for the old
-> order; ScummVM `DIRMASK_N=0xC0, E=0x30, S=0x0C, W=0x03` and `getMoveDelta`
-> (S = (0,-1)) agree. **Real layout: visual page `W = byte&3`,
+> order; the facing masks the game writes (N 0xC0, E 0x30, S 0x0C, W 0x03, "Party and roster memory" below) agree. **Real layout: visual page `W = byte&3`,
 > `S = (byte>>2)&3`, `E = (byte>>4)&3`, `N = (byte>>6)&3`; y+1 = north,
 > `idx = y*16+x`. Collision page: wall bits `0x55 & dirmask` (W 0x01, S 0x04,
-> E 0x10, N 0x40); `0x20` = cell-level DARK flag (`CELL_DARK`); `0x80` =
+> E 0x10, N 0x40); `0x20` = cell-level DARK flag; `0x80` =
 > special/event cell; `0x02` = anti-magic square and `0x08` = no-rest square (identified 2026-11-26, game-rules.md section 6.4)** (not "per-direction
 > dark"). Engine/movement code was never affected (it repacks the raw
 > bytes); `tools/mm1|mm2/map.ts` field names and `dark` are fixed and
@@ -164,30 +163,33 @@ Extractor `scripts/extract_mm1_misc.py` (`npm run mm1:misc`).
 
 ### `ROSTER.DTA` — 18 starting characters (2304 B, **confirmed**)
 
-18 × **127-byte** records + 18 town bytes = 2304 B exactly. Layout ported
-from ScummVM `data/roster.cpp` (`Roster::synchronize`, 18 `Character`s) +
-`data/character.cpp` (`Character::synchronize`). Record:
+18 × **127-byte** records + 18 town bytes = 2304 B exactly. The record as the game's code uses it. Where the evidence
+says "sheet", `notparty` CODE+0x6A6C prints the field on the character sheet; "creation" is CODE+0x57B7..0x5A24.
 
-| Offset | Size | Field |
-|--------|------|-------|
-| +0x00 | 16 | name (padded; stored uppercase) |
-| +0x10 | 5 | sex, alignmentInitial, alignment, race, class (1 B each) |
-| +0x15 | 16 | 8 × `(base, current)` AttributePairs: intelligence, might, personality, endurance, speed, accuracy, luck, level |
-| +0x25 | 2 | age, ageDayCtr |
-| +0x27 | 4 | experience `u32LE` |
-| +0x2B | 4 | `sp.current`, `sp.base` (`u16LE` each) |
-| +0x2F | 2 | spellLevel `(base, current)` |
-| +0x31 | 2 | gems `u16LE` |
-| +0x33 | 6 | `hpCurrent`, `hp`, `hpMax` (`u16LE` each) |
-| +0x39 | 3 | gold: `u16LE` lo + 1 byte hi |
-| +0x3C | 2 | AC `(base, current)` |
-| +0x3E | 2 | food, condition |
-| +0x40 | 24 | 4 × 6-byte inventory pass (equipped ids, backpack ids, equipped charges, backpack charges) |
-| +0x58 | 16 | 8 × resistances `(base, current)`: magic, fire, cold, electricity, acid, fear, poison, psychic |
-| +0x68 | 4 | physical, missile `(base, current)` pairs |
-| +0x6C | 4 | trapCtr, quest, worthiness, alignmentCtr |
-| +0x70 | 14 | `_flags[14]` |
-| +0x7E | 1 | portrait |
+| Offset | Size | Field | Evidence |
+|--------|------|-------|----------|
+| +0x00 | 16 | name (15 characters, upper case) | creation |
+| +0x10 | 5 | sex, alignment at creation, alignment now, race, class | creation (the alignment is written to both) |
+| +0x15 | 14 | seven attributes, two bytes each: lasting value, value now. Order: intellect, might, personality, endurance, speed, accuracy, luck | creation; sheet (the second byte); rest copies the first onto the second (`tools/mm1/world.ts`) |
+| +0x23 | 2 | level: lasting, now | creation; training; rest |
+| +0x25 | 2 | age in years; day counter | sheet; rest |
+| +0x27 | 4 | experience, `u32LE` | training compares it with the threshold; `after.ts` adds to it |
+| +0x2B | 4 | spell points now, maximum (`u16LE` each) | sheet; creation `setspell` 0x5A00 |
+| +0x2F | 2 | spell level: lasting, now | sheet; rest |
+| +0x31 | 2 | gems, `u16LE` | sheet; gather / share |
+| +0x33 | 6 | hit points: now, maximum now, lasting maximum (`u16LE` each) | creation `hpOf` 0x5982; sheet prints the first and the third |
+| +0x39 | 3 | gold, 24 bits | gather / share, training cost |
+| +0x3C | 2 | armour class: from equipment, now | creation; sheet (the second) |
+| +0x3E | 1 | food (at most 40) | sheet; gather |
+| +0x3F | 1 | condition | `game-rules.md` sections 3, 4 and 7 |
+| +0x40 | 24 | items worn (6), items carried (6), charges of the worn (6), charges of the carried (6) | equip / trade commands |
+| +0x58 | 16 | eight resistances, lasting and now: magic, fire, cold, electricity, acid, fear, poison, psychic | `resetres` 0x73C2; creation's race bonuses; `rules.ts` resistance check |
+| +0x68 | 4 | two pairs set from the weapon worn: +0x68 melee, +0x6A missile | equip and remove, `tools/mm1/remake/sheet-items.ts` |
+| +0x6C | 1 | thief skill | `game-rules.md` 6.5 |
+| +0x6D | 2 | quest number, worthiness | the screens' handlers |
+| +0x6F | 1 | alignment counter | creation reads its start value from DS:0x222E by alignment |
+| +0x70 | 14 | story bits | the screens' handlers |
+| +0x7E | 1 | the record's own number, see below | inn, `retfmaze` |
 
 > **Correction (2026-12-04):** `+0x7E` is the record's own roster index (0..17; the shipped file holds 0..17 in order,
 > and creation leaves it untouched), not a portrait. MM2's DOS import of MM1 characters reads it to choose the MM2
@@ -195,19 +197,13 @@ from ScummVM `data/roster.cpp` (`Roster::synchronize`, 18 `Character`s) +
 > projector cells on screen 54, bit 6 by the DEMON screen's handler, and the endgame sets the whole byte to 0xFF for
 > worthy members (bit 7 = finished). See `docs/mm1/mm1-vs-mm2.md` sections 1-2.
 
-Then 18 town bytes (1 = Sorpigal; the shipped party all start in Sorpigal).
-Decoded record 0 = **"CRAG THE HACK"** (Knight, lvl 1, 14/14 HP, 60 XP, 200
-gold) — the canonical MM1 starter party (Crag the Hack, Sir Galand =
-Paladin, Zenon III = Archer, Swifty Sarg = Robber, Serena = Cleric, Wizz
-Bane = Sorcerer), all 6 town bytes = Sorpigal. Note the on-disk portrait
-bytes 0–5 are remapped at load to ScummVM's `DEFAULT_PORTRAITS
-{0,11,9,7,4,3}` — the stored values are sequential, the remap is the
-canonical character-creation portraits. → `data/roster.json`.
+Then 18 town bytes (0 = free slot, 1 = Sorpigal; the shipped party starts there). There is no portrait in the record.
+→ `data/roster.json` (the stored byte +0x7E is `recordNumber` there; the old `portrait` and `defaultPortraits` fields are gone).
 
 ### `SCREEN0-9` — title/menu screens (**confirmed**)
 
 Each = `u16LE` size word + a stream in the picture coding above at **320×200**, 0
-remainder on all 10. Colour remap `_indexes = [0,2,4,15]` (screen 2 uses
+remainder on all 10. EGA colours of the four values: `[0,2,4,15]` (screen 2 uses
 `[0,3,5,15]`). → `screens/title-*.png`.
 
 ### `MM.RSM` — overlay-loader symbol table (6656 B, **confirmed**, 579 symbols)
@@ -223,7 +219,7 @@ remainder on all 10. Colour remap `_indexes = [0,2,4,15]` (screen 2 uses
 > `mm1-rsm-encoding`. See `game-rules.md` §0.
 
 
-Not consumed by ScummVM. `parse_rsm_symbols()` (`scripts/extract_mm1_misc.py`)
+`parse_rsm_symbols()` (`scripts/extract_mm1_misc.py`)
 scans null-terminated names, each followed by a 4-byte address field
 (`seg-byte, 0x28, u16LE offset`) — **412 symbols**, offsets 0x22–0x1281,
 all identifier-shaped (letters/digits/underscore): `$ovbgn`, `main_`,
@@ -242,43 +238,19 @@ bytes looking for the next null — usually desyncing from the true
 name/address boundary and missing most of the table. Fixed by advancing
 past the address field on every successful match.
 
-The full address encoding is **not** confirmed (the `0x28` constant byte's
-role is unclear) — the symbol list itself is solid.
 → `data/mm-rsm-symbols.json` (will inform the `*.OVR` script work).
-
-**Oracle check (both come up empty):** neither external source has this.
-Vairn/MM2 — `grep -rli rsm EXTRACTED/docs/` across the whole doc tree
-returns **zero hits**; its only overlay-loader discussion (`08-event-runtime.md`
-`-$7DFA`/`event_dat_loader`) is MM2 Amiga's `event.dat` runtime, an
-unrelated system. ScummVM — `engines/mm/mm1/maps/map.cpp`
-`Map::loadOverlay()` (see `.OVR` section above) reads the container header
-and data segment directly and **skips the code segment entirely**, so
-structurally it never needs an overlay-loader symbol table at all; there
-is no `.rsm`/RSM-named file in `engines/mm/mm1/`'s directory listing or the
-`dists/engine-data/mm1` manifest (checked via the GitHub contents API — a
-full source-wide code search wasn't available in this environment:
-`api.github.com/search/code` requires auth, `grep.app` returned no usable
-response for either `RSM` or a known-present control string). Given the
-self-contained loader shown above and zero hits in every check that did
-work, `mm1-rsm-encoding` is **answered-by-neither** — the `0x28`-byte
-address encoding remains genuinely open and would need manual analysis
-(the overlay-loader routines the symbol table names — `ovloader_`,
-`loadmaze`, `readwall_`, etc. — are themselves inside `MM.EXE`, not
-reimplemented by any oracle we have access to).
 
 ### `GACARD.DTA` — copy-protection card state (**hypothesis**)
 
 1 byte (`0x03`). MM1's copy protection is the "Game Access Card" grid;
-this file likely stores the card variant the install uses. No consumer
-found in ScummVM (it bypasses the protection). No decode attempted.
+this file likely stores the card variant the install uses. No decode attempted.
 
 ## Items / Monsters / Spells tables (**solved / documented**)
 
 `scripts/extract_mm1_tables.py` (`npm run mm1:tables`). MM1 has **no**
 items.dat/monsters.dat — the tables are embedded in **MM.EXE**. Both were
-located by searching the exe for known item/monster names, then verified
-byte-exact against ScummVM's static transcriptions (`devtools/create_mm/
-files/mm1/items.txt` 255/255, `monsters.txt` 195/195).
+located by searching the exe for known item/monster names; the game's code
+reads them at these places (`game-rules.md` sections 3 and 6).
 
 ### Items — MM.EXE file offset `0x19B2A`, 255 × 24 B (**confirmed**)
 
@@ -330,175 +302,61 @@ names was found in MM.EXE. No spell list is extracted.
 > **Correction:** `data/spells.json` used to be written from a list copied from a third-party engine; it is no longer
 > produced (delete a stale copy under `public/assets/` if present).
 
-## `.OVR` map-script overlays — container, selection fields, and text (**solved**; script *behavior* answered by ScummVM, raw 8086 opcodes still undecoded)
+## `.OVR` map overlays (**solved**)
 
-55 files, one per MAZEDATA screen, named by the slug table (SORPIGAL.OVR,
-AREAA1.OVR, ...). `scripts/mm1lib/ovr.py` + `scripts/extract_mm1_ovr.py`
-(`npm run mm1:ovr`).
+55 files, one per MAZEDATA screen in the order of the map-key table DS:0x017B (`sorpigal`, `portsmit`, ...). Each is
+machine code with a data segment. `scripts/mm1lib/ovr.py`, `scripts/extract_mm1_ovr.py` (`npm run mm1:ovr`),
+`tools/mm1/ovr.ts`. What the code does per square is in `game-rules.md` sections 5, 8 and 15; the handlers are
+generated TypeScript (`tools/mm1/remake/handlers/`).
 
-### Container (**confirmed**, 55/55: `14 + code_sz + data_sz == file size`, 0 deviation)
+### Container (**confirmed**, 55/55: `14 + code size + data size == file size`)
 
-| Offset | Size | Field |
-|--------|------|-------|
-| +0x00 | 2 | magic 0xF2 (242) in all 55 files. > **Correction (2026-11-26):** not an entry offset; +0x02 = code load offset 0xF48F, +0x0C = entry offset (see game-rules.md § 4) |
-| +0x02 | 2 | far-data constant 0xF48F (all files) |
-| +0x04 | 2 | `code_sz` |
-| +0x06 | 2 | far-data constant 0xC940 (all files; the code entry writes it — `MOV AX,0xC940` / `MOV [0x132],AX`) |
-| +0x08 | 2 | `data_sz` |
-| +0x0A | 2 | 0 |
-| +0x0C | 2 | per-file value (candidate: overlay runtime load segment) |
-| +0x0E | code_sz | **compiled 8086 machine code** — not a custom bytecode. Position-bound: references absolute game memory addresses (0xC973, 0x3C3A, ...), i.e. the game's fixed data layout (MM.RSM's territory) |
-| +0x0E+code_sz | data_sz | data segment: selection tables + the map's text |
+Seven little-endian words, then the code, then the data.
 
-Independent cross-check, ScummVM `engines/mm/mm1/maps/map.cpp`
-`Map::loadOverlay()`: reads and validates the exact same 14-byte header
-(field names differ but offsets/sizes match byte-for-byte — `magicId` @
-+0x00 must be `0xF2` = 242 decimal, `codePtr` @ +0x02 must be `0xF48F` **or**
-`0xF47C`), then **skips the code segment outright** (`f.skip(codeSize)`)
-and reads only the data segment into `_data[]`. Comment in the source:
-*"Skip over code segment, since each map's code is going to be
-reimplemented in C++"* — i.e. ScummVM never disassembled the 8086 either;
-it re-derived each map's behavior independently (design docs / manual
-replay) and hard-coded it in C++. `0xF47C` as an alternate +0x02 constant
-is new information vs. our "0xF48F all files" note — not a contradiction
-(our 55/55 GOG files are all `0xF48F`), just evidence ScummVM's engine also
-targets a variant release where it differs.
+| Offset | Field |
+|--------|-------|
+| +0x00 | magic 0xF2 |
+| +0x02 | code load address 0xF48F |
+| +0x04 | code size |
+| +0x06 | data load address 0xC940; the entry code stores it at DS:0x132 |
+| +0x08 | data size |
+| +0x0A | size of zeroed memory (0) |
+| +0x0C | entry address; the entry installs the special-square dispatcher at DS:0x134 |
 
-### Data segment (**confirmed header fields**, via ScummVM `maps/map.h` `DataOffset` enum — a byte-exact independent decode of the same struct)
+### Data: the screen's settings
 
-`Map::_data[]` in ScummVM is loaded directly from our `+0x0E+code_sz`
-data-segment bytes (`loadOverlay()`: `_data.resize(dataSize); f.read(&_data[0], dataSize)`),
-and `maps/map.h` names every field up to offset 50 via its `DataOffset` enum:
+Read by the game through `getod(n)` (0xD5B: byte n of the data at DS:[0x132]). Every row names the code that reads it;
+bytes without a row are not read by any routine we ported.
 
-| Offset | Size | Field | ScummVM name |
-|--------|------|-------|--------------|
-| +0x00 | 1 | map id/code: towns 1–5, caves 6–14 (screen index+1), overland 0x81–0x94 (0x80\|(index−13)), dungeons 0x20–0x40 (doom 0x20, alamar 0x22, demon 0x40, astral 0x39) | `MAP_ID` |
-| +0x01 | 1 | WALLPIX area table (1–3 → `maps.cpp` TILE_AREAS) | `MAP_1` |
-| +0x02 | 6 | 3 × `u16` wall/lane ids selected **by wall code** (code 1 -> `MAP_2`, 2 (door) -> `MAP_4`, 3 (torch) -> `MAP_6`; ScummVM `GameView::drawTile`/`loadTiles`) — *not* near/mid/far depth lanes (2026-11-13 correction); overland codes select biome art | `MAP_2`/`MAP_4`/`MAP_6` |
-| +0x08 | 3 | **north exit**: `u16` dest map id, 1-byte dest section | `MAP_NORTH_EXIT_ID`/`_SECTION` |
-| +0x0B | 3 | **east exit**: `u16` dest map id, 1-byte dest section | `MAP_EAST_EXIT_ID`/`_SECTION` |
-| +0x0E | 3 | **south exit**: `u16` dest map id, 1-byte dest section | `MAP_SOUTH_EXIT_ID`/`_SECTION` |
-| +0x11 | 3 | **west exit**: `u16` dest map id, 1-byte dest section | `MAP_WEST_EXIT_ID`/`_SECTION` |
-| +0x14–0x15 | 2 | unlabeled | `MAP_20`/`MAP_21` |
-| +0x16 | 1 | flee threshold | `MAP_FLEE_THRESHOLD` |
-| +0x17–0x18 | 2 | flee-to (x, y) | `MAP_FLEE_X`/`_Y` |
-| +0x19 | 1 | surrender threshold | `MAP_SURRENDER_THRESHOLD` |
-| +0x1A–0x1B | 2 | surrender-to (x, y) | `MAP_SURRENDER_X`/`_Y` |
-| +0x1C | 1 | bribe threshold | `MAP_BRIBE_THRESHOLD` |
-| +0x1D–0x21 | 5 | unlabeled | `MAP_29`..`MAP_33` |
-| +0x22 | 1 | max monsters (encounter cap) | `MAP_MAX_MONSTERS` |
-| +0x23–0x24 | 2 | sector1/sector2 (overland grid coords) | `MAP_SECTOR1`/`_2` |
-| +0x25 | 1 | map type | `MAP_TYPE` |
-| +0x26 | 1 | dispel threshold | `MAP_DISPEL_THRESHOLD` |
-| +0x27 | 5 | surface exit: `u16` id, section, x, y | `MAP_SURFACE_ID`/`_SECTION`/`_X`/`_Y` |
-| +0x2C–0x2D | 2 | unlabeled | `MAP_44`/`MAP_45` |
-| +0x2E | 1 | state flags | `MAP_FLAGS` |
-| +0x2F | 1 | unlabeled | `MAP_47` |
-| +0x30 | 1 | trap threshold | `MAP_TRAP_THRESHOLD` |
-| +0x31 | 1 | unlabeled | `MAP_49` |
-| +0x33 (=51) | N | **special-cell map-offset table** (see below) | — |
-| +0x32+N (≈74/75) | N | **special-cell direction-mask table** (see below) | — |
-| after | … | further per-map data, then the map's text strings (null-separated, `\r\n` line breaks) | — |
+| Offset | Meaning | Read by |
+|--------|---------|---------|
+| +0x00 | map type; bit 7 = outdoors (some spells work only there) | cast, `tools/mm1/world.ts` |
+| +0x01 | area byte: which set of wall pictures | `getshape`, `tools/mm1/screen.ts` |
+| +0x02 | three words: the wall-picture entry for wall code 1, 2 and 3 | `getshape` |
+| +0x08 | four exits N, E, S, W: map key (word), section byte | `loadmaze` 0xD35 / `screenKey` |
+| +0x14, +0x15 | chance in 100 that the party surprises, is surprised | greeting 0x3206 |
+| +0x16, +0x17, +0x18 | retreat: chance, and the square the party lands on (x, y) | greeting |
+| +0x19, +0x1A, +0x1B | surrender: chance, and square | greeting |
+| +0x1C | bribe: chance | greeting |
+| +0x1D | wandering encounter: 1 in n a step | 0x4DE9 |
+| +0x1E + wall code | 1 = that kind of wall holds a door that can open, 4 = a wall that blocks | doors, `Step` 0x4D7E |
+| +0x21, +0x2F, +0x22 | encounter: highest and lowest monster level, most monsters | `encounter` 0x2F87 |
+| +0x23, +0x24, +0x25 | map letter and number, depth; shown by the location spell | `world.ts` |
+| +0x26 | dispel: the spell fails when the roll of 100 is lower | `world.ts` |
+| +0x27 to +0x2B | way to the surface: map key, section, x, y | the surface spell |
+| +0x2C | rest: ambush, 1 in n | `world.ts` |
+| +0x2D | door: strength needed to bash | 0x4BE4 |
+| +0x2E | flags: 1 dark, 2 / 4 / 8 = a travel spell fails here | `draw`, `world.ts` |
+| +0x30, +0x31 | trap: chance, level (also the lock's) | chest and doors, `game-rules.md` 4 and 6 |
+| +0x32 | number of special squares, then their squares, facing masks and handlers | the dispatcher |
 
-> **Correction (2026-11-13):** `+0x32` (= 50) is `MAP_SPECIAL_COUNT`; the special-cell offset table starts at +0x33 (51). Exits are now exported as `ovr.json` `overlays[].exits[{id,section,screen}]` (N,E,S,W; `scripts/mm1lib/ovr.py` `MAP_IDS`/`resolve_exit`, read from MM.EXE DS:0x017B): every indoor map's four exits point at itself (edges wrap); the 20 overland sectors (14-33) form a 5x4 grid, 62/62 links reciprocal (null control N<->N: 0); only `pp2` (all four exits -> `dragad`) is non-reciprocal (4 links); `pp1`'s exits (`0x010f`) match no map id. The walker wires these into `neighbors`.
+> The tables behind +0x32 have no fixed place: the dispatcher of each overlay carries their addresses
+> (`game-rules.md` 5.1). A flagged square without an entry rolls an encounter or does nothing, as its overlay's own
+> miss code says.
 
-> **Correction vs. earlier text**: `+0x08 | 12 | 4 × 3-byte event records
-> (x, y, kind)` was a guess. ScummVM's `DataOffset` enum shows those 12
-> bytes are actually the **4-directional exit table** (N/E/S/W, each a
-> `u16` destination map id + 1-byte destination section) — the exact
-> `(id, section)` pair pattern already independently observed in
-> `Maps::step()` (`mm/mm1/maps/maps.cpp`), which reads `MAP_NORTH_EXIT_ID`
-> etc. when the party walks off a map edge.
-
-**Special-cell dispatch (the actual "map script" mechanism, confirmed
-identical in every sampled map — Map00/Map05/Map34/Map49/Map54):** each
-map keeps a small fixed table of "special" cells starting at data-segment
-offset 51: one map-offset byte per cell (offset 51+i) and one direction
-bitmask byte per cell later in the table (`DIRMASK_N/E/S/W` =
-`0xC0/0x30/0xC/0x03`, offset 74 or 75+i depending on the map's special-cell
-count). `Map::special()` (each `mapNN.cpp`'s override) scans that table
-for `party_offset == special_offset[i]`; if the party is also facing the
-cell's required direction it calls a per-map `specialNN()` handler
-(door/sign/exit/statue/plot logic); every other cell — the overwhelming
-majority of the 256 — falls through to a **generic monster encounter roll**
-(`g_globals->_encounters.execute()`). This *is* what the compiled 8086
-code segment does per map; ScummVM's C++ is a clean-room behavioral
-reimplementation of it, not a decode of the actual opcodes.
-
-Wall/lane resolution cross-checks: towns → WALLPIX entries 0–2, caves → 3–5,
-overland → 6–13 with **AREAA1 = entries 6/13/12 (wall07/wall14/wall13),
-byte-for-byte matching Vairn/MM2 doc 24**; dungeons via area table 3.
-→ `data/ovr.json` (per-map header/fields/events) and `data/ovr-text.json`
-(**387 text strings** — the actual in-game dialogues/descriptions per screen,
-e.g. Sorpigal's "EULARDS FINE FOODS", "THE INN OF SORPIGAL").
-
-### Code-segment semantics — answered-by-ScummVM (behavior), not by disassembly
-
-**Verdict:** the open question "what do the `.OVR` code segments do —
-encounters, doors, exits, text dispatch" is **answered at the behavioral
-level** by ScummVM's `engines/mm/mm1/maps/mapNN.cpp` (one C++ file per
-map, `map00.cpp`..`map54.cpp`, 55 files — `map55.cpp` is a ScummVM-only
-"Secret ScummVM" easter-egg map with no `.OVR` counterpart). It is **not**
-answered at the opcode level: ScummVM's own loader explicitly skips the
-code segment (see container note above) and reimplements behavior from
-other sources, so there is no disassembly or opcode table to import —
-only ground-truth *behavior*, which is what the open TODO item actually
-needed (encounter/door/exit/text-dispatch semantics), just not via
-disassembly.
-
-**`.OVR` file ↔ `mapNN.cpp` mapping is solved and complete, not just
-sampled:** each `MapNN` constructor passes the exact slug string as its
-overlay filename base (used by `loadOverlay()` as `<name>.ovr`), and
-`Maps::Maps()` (`maps.cpp`) constructs `Map00()..Map54()` in exactly
-MAZEDATA/slug-table order. Confirmed directly:
-
-| Index | Constructor | Slug in our table |
-|-------|-------------|--------------------|
-| 0 | `Map00() : MapTown(0, "sorpigal", 0x604, 1)` | `sorpigal` |
-| 1 | `Map01() : MapTown(1, "portsmit", 0xc03, 1, "Portsmith")` | `portsmit` |
-| 5 | `Map05() : Map(5, "cave1", 0xa11, 1)` | `cave1` |
-| 34 | `Map34() : Map(34, "doom", 0x706, 3, "Castle Doom")` | `doom` |
-| 49 | `Map49() : Map(49, "alamar", 0xb07, 3, "Castle Alamar")` | `alamar` |
-| 54 | `Map54() : Map(54, "astral", 0xb1a, 3, "The Astral Plane")` | `astral` |
-
-i.e. `mapNN.cpp` for `NN = 00..54` is `screens[NN]` in our slug table,
-**no MM.RSM or id-byte cross-referencing needed** — the future-pass idea
-of matching via the data-segment `MAP_ID` byte + `maps.cpp` town-id
-constants turned out to be unnecessary; the literal filename string
-already gives a complete 1:1 mapping.
-
-**Concrete examples of what a map's compiled routine does:**
-
-- **Locked door, `map34.cpp` (Doom) `special07()`:** `if
-  (g_globals->_party.hasItem(GOLD_KEY_ID)) { checkPartyDead(); } else {
-  send(SoundMessage(STRING["maps.map34.door"])); g_maps->_mapPos.y--;
-  updateGame(); }` — classic gated-door check: has the required key →
-  proceed (just re-check death state); otherwise show a door message and
-  bounce the party back one tile.
-- **Overland exit, `map34.cpp` `special01()`:** `visitedExit();
-  send(SoundMessage(STRING["maps.passage_outside1"], []() {
-  g_maps->_mapPos = Common::Point(7, 15); g_maps->changeMap(0xf01, 2); }));`
-  — mark the cell visited-as-exit, show a transition message, then jump to
-  map id `0xf01` section 2 at position (7,15).
-- **Flag-gated encounter, `map34.cpp` `special20()`:** `if (_data[VAL1])
-  { g_maps->clearSpecial(); g_globals->_encounters.execute(); } else {
-  none160(); }` — an encounter that only fires if a data-segment flag
-  (set earlier by `special17()`, a "box" event) was previously written.
-- **Sign / static text, `map00.cpp` (Sorpigal) `special01()`:** dispatches
-  on the party's facing direction (`DIRMASK_E`/`DIRMASK_W`/default) to
-  show one of three different shop-sign strings at the same cell.
-- **Default case, every map:** `g_maps->clearSpecial();
-  g_globals->_encounters.execute();` — any cell not in the special-cell
-  table just rolls a monster encounter.
-
-**Genuinely still open:** the raw 8086 opcode bytes of the `.OVR` code
-segment have not been disassembled or mapped instruction-by-instruction
-to these behaviors — what's answered is "what each map's script *does*"
-(via a trusted clean-room reimplementation), not "which bytes at which
-`.OVR` code-segment offset implement which special-cell handler." Closing
-that opcode-level gap would still require hand disassembly against
-MM.RSM/the exe's overlay loader, which remains unattempted (and is a much
-lower-value exercise now that behavior is independently known).
+Exits resolve through the map-key table (`resolve_exit`): every indoor map's four exits point at itself; the 20
+overland sectors (14-33) form a 5x4 grid, 62 of 62 links reciprocal (control N<->N: 0); `pp2` leads to `dragad` on all
+four sides, and `pp1`'s key matches no map. → `data/ovr.json`, `data/ovr-text.json` (387 strings).
 
 ## Still open (not part of this pass)
 
@@ -506,14 +364,6 @@ lower-value exercise now that behavior is independently known).
 - A live-game (DOSBox) screenshot comparison for the WALLPIX/MONPIX/title
   renders would be a stronger visual oracle than the structural checks
   above — not yet performed (no DOSBox in this environment).
-- `MM.RSM` address-field encoding — observed but not fully decoded; checked
-  against both external oracles (Vairn/MM2, ScummVM), neither has it (see
-  § "MM.RSM" above). Would need manual analysis.
-- `.OVR` code segment, opcode level — script *behavior* is answered by
-  ScummVM's `mapNN.cpp` reimplementation (see § ".OVR map-script overlays"
-  above), but the raw 8086 bytes are still undisassembled and unmapped to
-  that behavior instruction-by-instruction.
-
 
 ## Party and roster memory in play (`mm1-party-memory`, 2026-12-04)
 
@@ -545,7 +395,7 @@ the facing masks DS:3C3D..3C44, the light counter, the party effects DS:3C95..3C
 **Town starts** (the inn exit CODE+0x63F5..0x649A, by the town byte DS:3BBC): `loadnext` keys (AL, BL) with area class 1, square, facing:
 Sorpigal (4, 6) x 8 y 3 N; Portsmith (3, 0x0C) x 3 y 12 W; Algary (3, 2) x 14 y 13 W; Dusk (2, 8) x 11 y 8 E; Erliquin (0x1A, 0x0B) x 4 y 4 N. (code)
 
-> **Correction (2026-12-04):** the start-positions note below (from ScummVM `Maps::loadTown`) gives Algary (14,8); the game's own code puts the party at
+> **Correction (2026-12-04):** an earlier start-positions note gave Algary (14,8); the game's own code puts the party at
 > **(14,13)** facing W (`mov bp,0xD` -> DS:3C39). The other four towns agree. `MM1_TOWN_START` in `tools/walker/games-mm.ts` now has (14,13).
 
 **Not modelled by the engine's display stubs** (the battle oracle stubs them as screen calls): `pmonst` 0xB958 calls `setmony2` (DS:3CB4 / 38B2,
@@ -580,10 +430,8 @@ bytes are the user's.
 
 `maps.json` `entry` and the walker's old "entry cell (4,2)" for Sorpigal come
 from `tools/mm1/map.ts` `findEntry` (first fully open cell) — a heuristic; no
-`.OVR` field gives a start. The game's real town starts (ScummVM
-`Maps::loadTown`): Sorpigal (8,3) facing N, Portsmith (3,12) W, Algary
-(14,8) W, Dusk (11,8) E, Erliquin (4,4) N — `MM1_TOWN_START` in
-`tools/walker/games-mm.ts`. Other screens have no fixed start.
+`.OVR` field gives a start. The game's real town starts are in "Party and roster memory in play" above
+(`MM1_TOWN_START` in `tools/walker/games-mm.ts`). Other screens have no fixed start.
 
 **2026-12-04 (`mm1-start-nontown`, closed):** the game places the party on a
 non-town screen only by an arrival (a teleport, stairs or an exit handler
@@ -597,9 +445,8 @@ get a start (`MM1_STARTS`, used by the walker and `newGame({ screen })`); 9
 
 ## Movement rule (2026-11-13 audit)
 
-Only the **current** cell's collision wall bit for the facing blocks a step
-(ScummVM `ViewBase::forward`: `_currentState & 0x55 & mask`); the destination
+Only the **current** cell's collision wall bit for the facing blocks a step (`Step` CODE+0x4D7E); the destination
 cell's back face is not checked. 121 door faces are open on one side and
-blocked on the other (`Map::unlockDoor` toggles the current cell's bit), so the
+blocked on the other (unlocking 0x4A6C toggles the current cell's bit), so the
 old two-sided check wrongly blocked 356 of 33,600 indoor moves (1.1%) plus 28
 overland ones.

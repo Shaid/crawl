@@ -20,7 +20,7 @@ import type { MazeData } from './decode-maze.ts';
 import type { DecorationData } from './decode-decorations.ts';
 import { decorationChain } from './decode-decorations.ts';
 import type { WallDecorationAssignment } from './decode-inf.ts';
-import { DSC_SHAPE_INDEX, DSC_SHAPE_X, DSC_SHAPE_COORDS, CELL_LETTERS } from './dsc-tables.ts';
+import { CELL_LETTERS, type DscTables } from './dsc-tables.ts';
 
 export const VIEWPORT_W = 176;
 export const VIEWPORT_H = 120;
@@ -145,6 +145,7 @@ export function drawWallDecorations(
   wallDecorations: Record<number, WallDecorationAssignment>,
   decorations: DecorationData,
   sheets: Record<string, DecorationSheet>,
+  tables: DscTables,
   /** (x + y + facing) & 1: front decorations with flag 2 are mirrored when it is set */
   parity = 0,
 ): void {
@@ -155,7 +156,7 @@ export function drawWallDecorations(
     if (!assigned || !sheet) continue;
     const cell = CELL_LETTERS.indexOf(face.cellLetter);
     const front = face.slot.label.endsWith('south');
-    const index = DSC_SHAPE_INDEX[2 * cell + (front ? 0 : 1)]!;
+    const index = tables.shapeIndex[2 * cell + (front ? 0 : 1)]!;
     if (!index) continue;
     let mask = masks.get(sheet);
     if (!mask) masks.set(sheet, mask = sheet.indices.map(v => (v ? 1 : 0)));
@@ -168,7 +169,7 @@ export function drawWallDecorations(
       if (!rect) continue;
       const mirrored = signed < 0;
       let x = mirrored ? VIEWPORT_W - record.shapeX[k]! - rect.w : record.shapeX[k]!;
-      if (front) x += flags & 4 ? DSC_SHAPE_COORDS[cell * 10 + 8]! : DSC_SHAPE_X[cell]!;
+      if (front) x += flags & 4 ? tables.coords[cell * 10 + 8]! : tables.shapeX[cell]!;
       surface.blit(source, rect.x, rect.y, rect.w, rect.h, x, record.shapeY[k]!, mirrored, 'mask');
     }
   }
@@ -186,6 +187,7 @@ export function renderView(
     wallDecorations: Record<number, WallDecorationAssignment>;
     decorations: DecorationData;
     sheets: Record<string, DecorationSheet>;
+    tables: DscTables;
   },
   rules?: ViewRules,
 ): IndexedSurface {
@@ -194,8 +196,8 @@ export function renderView(
   drawBackdrop(surface, vcn, vmp, parity === 1);
   drawWallLayer(surface, vcn, wallLayer(maze, x, y, facing, vmp, wallTypeMap, rules));
   if (decorationParams) {
-    const { wallDecorations, decorations, sheets } = decorationParams;
-    drawWallDecorations(surface, resolveWallTypes(maze, x, y, facing, wallTypeMap), wallDecorations, decorations, sheets, parity);
+    const { wallDecorations, decorations, sheets, tables } = decorationParams;
+    drawWallDecorations(surface, resolveWallTypes(maze, x, y, facing, wallTypeMap), wallDecorations, decorations, sheets, tables, parity);
   }
   return surface;
 }
