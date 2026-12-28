@@ -3,14 +3,13 @@
  * `GameView` for the game's first-person maze/room sections.
  *
  * Renderer shape: the game draws **one pre-composed picture per room and
- * facing** -- the room's script (`subroutine_id` of its `room` child) runs
- * `picture <VC script> <window 4>` selected by the facing variable (b150),
- * and that VC script blits the street/wall pieces of the shared graphics bank
- * (zone 18 / 94 for the 15 type-1-only zones) into the 224x127 scene window at
+ * facing** -- the room's script asks for a picture script by the facing (variable
+ * 150), and that one draws the street/wall pieces of the zone's own bank
+ * (or a shared one: zone 18 / 94 for the 15 zones without) into the 224x127 scene window at
  * screen (48,3). `tools/waxworks/amiga/export-maze.ts` replays those scripts
  * offline, so this view only shows the resulting pictures; there is no
  * per-depth wall compositor. Map = the room database in `gameamiga`
- * (`tools/shared/agos-gamepc.ts`): exits per direction with 2-bit door
+ * (`tools/shared/horrorsoft-world.ts`): exits per direction with 2-bit door
  * states, 2,890/2,890 exits reciprocal.
  *
  * Pose: level = world (connected room graph), x/y = layout cell (N = -y), the
@@ -22,7 +21,7 @@
  * left turn is facing-1 (subroutine 25 = +3 mod 4, 24 = +1 mod 4 -- which of
  * the two the on-screen Left arrow calls is not verified); pictures gated by
  * object state (doors opened by keys, lamps, NPCs) show their default state;
- * animated sprites (`loadSprite`) are not drawn.
+ * animated sprites are not drawn.
  */
 import type { KeyStateLike, Pose, DrawItem, RGBAColor, PieceBankLookup } from '@seer-project/dungeon';
 import type { SlotTableFile } from '@seer-project/dungeon/schema';
@@ -35,7 +34,7 @@ export const SCREEN_H = 200;
 export const SCENE_X = 48;
 export const SCENE_Y = 3;
 const STEP_COOLDOWN_MS = 200;
-/** Item id of the game's start room (`gameamiga` subroutine 101: `goto i311`). */
+/** Item id of the game's start room (where the new-game script puts the player). */
 export const START_ROOM_ID = 311;
 
 export function turnRight(f: number): number {

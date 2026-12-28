@@ -1,23 +1,15 @@
 /**
- * Waxworks walker: movement/collision/turning on synthetic data, the room
- * script evaluator, the view's blit placement, and real-data checks (skipped
+ * Waxworks walker: movement/collision/turning on synthetic data, the
+ * view's blit placement, and real-data checks (skipped
  * when `data/waxworks` is absent) with null controls.
  */
 import { describe, expect, it } from 'vitest';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { layoutRooms, tryMove, doorState, type MazeFile, type MazeRoom } from '../../waxworks/amiga/maze-map.ts';
-import { roomPictureFor } from '../../waxworks/amiga/room-script.ts';
+import { BACK_DIR, layoutRooms, tryMove, doorState, type MazeFile, type MazeRoom } from '../../waxworks/amiga/maze-map.ts';
+import { WAXWORKS_MAZE } from '../../waxworks/amiga/export-maze.ts';
+import { buildMaze, openGame } from '../../shared/horrorsoft-maze.ts';
 import { WaxworksView, SCENE_X, SCENE_Y, turnLeft, turnRight } from '../games-waxworks.ts';
-import type { Subroutine, ScriptOp, Operand, AgosItem } from '../../shared/agos-gamepc.ts';
-import { readGamePc, readGrammarFromExe, readSubroutineBlock, roomsOf } from '../../shared/agos-gamepc.ts';
-import { unpackPkd, discoverZones } from '../../shared/horrorsoft-vga.ts';
-import { parseVga1, scriptStarts, walkScript, VC_PARAM_BYTES } from '../../shared/agos-vc.ts';
-import { buildMaze } from '../../waxworks/amiga/export-maze.ts';
-
-const w = (v: number): Operand => ({ k: 'w', v });
-const b = (v: number): Operand => ({ k: 'b', v });
-const op = (o: number, ...args: Operand[]): ScriptOp => ({ op: o, args });
 
 function room(id: number, x: number, y: number, exits: Record<number, [number, number]>, pics = [0, 0, 0, 0]): MazeRoom {
   const e = [0, 0, 0, 0, 0, 0];
@@ -40,7 +32,7 @@ function synthMaze(): MazeFile {
   return { version: 1, picWidth: 224, picHeight: 127, sheetCols: 8, worlds: [{ id: 0, label: 'synthetic', zones: { '10': 9 }, rooms }], pictures, stats: {} };
 }
 
-describe('movement rule (moveDirn: only door state 1 passes)', () => {
+describe('movement rule (only door state 1 passes)', () => {
   const byId = new Map(synthMaze().worlds[0].rooms.map((r) => [r.id, r]));
   it('open exit moves; closed/locked/none do not', () => {
     expect(tryMove(byId, 1, 1)).toEqual({ ok: true, to: 2 });
@@ -72,34 +64,6 @@ describe('layout', () => {
     const { pos, conflicts } = layoutRooms([1, 2, 3, 4, 5], (id) => ex[id]);
     expect(conflicts).toBe(1);
     expect(new Set([...pos.values()].map((p) => p.join(','))).size).toBe(5);
-  });
-});
-
-describe('room script evaluator', () => {
-  const items = new Map<number, AgosItem>();
-  const sub: Subroutine = {
-    id: 1,
-    lines: [
-      { ops: [op(13, b(150), w(1)), op(96, w(1402), b(4))] }, // eq facing 1 -> picture
-      { ops: [op(11, b(150)), op(96, w(1410), b(4))] }, // zero facing -> picture
-      { ops: [op(0), op(13, b(150), w(2)), op(96, w(1500), b(4))] }, // inverted: facing != 2
-      { ops: [op(27, { k: 'i', v: -9 }, w(2)), op(96, w(1999), b(4))] }, // item state on a special item: unmodelled -> skipped
-    ],
-  };
-  it('selects the picture by facing; the last drawn picture wins', () => {
-    expect(roomPictureFor(sub, items, 0).id).toBe(1500); // line 2 (zero) then line 3 (!=2)
-    expect(roomPictureFor(sub, items, 1).id).toBe(1500);
-    expect(roomPictureFor(sub, items, 2).id).toBe(null);
-  });
-  it('a condition on game state it cannot see aborts its line and is reported', () => {
-    const r = roomPictureFor(sub, items, 3);
-    expect(r.id).toBe(1500);
-    expect(r.result.unmodelled.has(27)).toBe(true);
-    expect(r.result.pictures.map((p) => p.id)).not.toContain(1999);
-  });
-  it('done ends the subroutine', () => {
-    const s2: Subroutine = { id: 2, lines: [{ ops: [op(69)] }, { ops: [op(96, w(5), b(4))] }] };
-    expect(roomPictureFor(s2, items, 0).id).toBe(null);
   });
 });
 
@@ -147,85 +111,29 @@ describe('WaxworksView', () => {
 
 const DATA = resolve('data/waxworks/amiga/data');
 const HAVE = existsSync(resolve(DATA, 'gameamiga'));
-describe('real data: room database', { skip: !HAVE }, () => {
-  const raw = (f: string) => unpackPkd(new Uint8Array(readFileSync(resolve(DATA, f))));
-  const grammar = HAVE ? readGrammarFromExe(new Uint8Array(readFileSync(resolve(DATA, 'runit')))) : [];
-  const db = HAVE ? readGamePc(raw('gameamiga'), 'waxworks', grammar) : null;
 
-  it('the executable-derived opcode grammar parses every database/table file to its last byte', () => {
-    expect(grammar.length).toBe(191);
-    expect(db!.end).toBe(raw('gameamiga').length);
-    expect(db!.items.size).toBe(1759);
-    const files = readdirSync(DATA).filter((n) => /^(tables|xtable)\d\d$/.test(n));
-    expect(files.length).toBe(20);
-    for (const f of files) {
-      const buf = new Uint8Array(readFileSync(resolve(DATA, f)));
-      expect(readSubroutineBlock(buf, 0, grammar).end, f).toBe(buf.length);
-    }
-  });
-  it('a deliberately wrong grammar entry desynchronises the walk (null control)', () => {
-    const bad = grammar.slice();
-    bad[13] = 'B'; // eq: BN -> B
-    const buf = new Uint8Array(readFileSync(resolve(DATA, 'tables04')));
-    let ok = true;
-    try { ok = readSubroutineBlock(buf, 0, bad).end === buf.length; } catch { ok = false; }
-    expect(ok).toBe(false);
-  });
-  it('every exit has its reciprocal back-exit (2,890/2,890); shuffled destinations do not', () => {
-    const rooms = roomsOf(db!);
-    const BACK = [2, 3, 0, 1, 5, 4];
-    let total = 0, rec = 0;
-    const dests: number[] = [];
-    for (const r of rooms.values()) for (const e of r.exits) dests.push(e.dest);
-    for (const [id, r] of rooms) for (const e of r.exits) { total++; if (rooms.get(e.dest)?.exits.some((x) => x.dir === BACK[e.dir] && x.dest === id)) rec++; }
-    expect([total, rec, rooms.size]).toEqual([2890, 2890, 1396]);
-    // null control: rotate the destination list by a prime step
-    let k = 0, rec2 = 0;
-    for (const [id, r] of rooms) for (const e of r.exits) { const d = dests[(k++ * 7919 + 13) % dests.length]; if (rooms.get(d)?.exits.some((x) => x.dir === BACK[e.dir] && x.dest === id)) rec2++; }
-    expect(rec2).toBeLessThan(total * 0.02);
-  });
-});
-
-describe('real data: VC scripts and the maze export', { skip: !HAVE }, () => {
-  const raw = (f: string) => unpackPkd(new Uint8Array(readFileSync(resolve(DATA, f))));
-  it('every VC script ends (opcode 0) exactly where the next begins: 3,496/3,496; perturbed table collapses', () => {
-    const zs = discoverZones(readdirSync(DATA), 'waxworks').filter((z) => z.type1);
-    const count = (tweak: (op: number) => number | undefined) => {
-      let good = 0, total = 0;
-      for (const z of zs) {
-        const v = parseVga1(raw(z.type1!));
-        const st = scriptStarts(v);
-        for (let i = 0; i + 1 < st.length; i++) {
-          total++;
-          let p = st[i];
-          try {
-            for (;;) {
-              const o = (v.data[p] << 8) | v.data[p + 1];
-              p += 2;
-              if (o === 0) break;
-              const n = tweak(o) ?? VC_PARAM_BYTES[o];
-              if (n < 0) throw new Error('unknown');
-              p += n;
-              if (p > st[i + 1]) break;
-            }
-          } catch { continue; }
-          if (p === st[i + 1]) good++;
-        }
-      }
-      return { good, total };
-    };
-    const ok = count(() => undefined);
-    expect(ok).toEqual({ good: 3496, total: 3496 });
-    const bad = count((o) => (o === 10 ? 6 : undefined)); // draw with a wrong operand length
-    expect(bad.good).toBeLessThan(bad.total / 2);
-    // and walkScript itself accepts the draw script of picture 1000 (zone 10): 24 draws
-    const v10 = parseVga1(raw('0101.pkd'));
-    expect(walkScript(v10, v10.images.get(1000)!.script).filter((o) => o.op === 10).length).toBe(24);
+describe('real data: the maze export', { skip: !HAVE }, () => {
+  it('every exit has its way back (2,890 of 2,890); shuffled ones do not', () => {
+    const { world } = openGame('waxworks', DATA);
+    const rooms = new Map(world.rooms().map((id) => [id, world.exits(id).map((e) => e.to)]));
+    const dests = [...rooms.values()].flat().filter(Boolean);
+    let total = 0, back = 0, wrong = 0;
+    for (const [id, exits] of rooms) exits.forEach((to, dir) => {
+      if (!to) return;
+      const other = dests[(total++ * 7919 + 13) % dests.length];
+      if (rooms.get(to)?.[BACK_DIR[dir]] === id) back++;
+      if (rooms.get(other)?.[BACK_DIR[dir]] === id) wrong++;
+    });
+    expect([total, back, rooms.size]).toEqual([2890, 2890, 1396]);
+    expect(wrong).toBeLessThan(total * 0.02);
   });
 
   it('maze export: 5 worlds, maze-zone rooms render all 4 facings, and the picture for a facing shows a wall when that exit is blocked', () => {
-    const { maze, sheets } = buildMaze(DATA);
+    const { maze, sheets } = buildMaze('waxworks', DATA, WAXWORKS_MAZE);
     expect(maze.worlds.map((x) => x.rooms.length)).toEqual([579, 386, 217, 180, 21]);
+    // Nearly every room has a picture each way.
+    expect(maze.stats.roomPicturesRendered).toBe(5463);
+    expect(maze.worlds.map((x) => x.rooms.filter((r) => r.pics.every(Boolean)).length / x.rooms.length > 0.8)).toEqual([true, true, true, true, true]);
     const MAZE = new Set([10, 20, 21, 22, 24, 32, 34, 35, 85, 89, 91, 92, 93, 95, 96]);
     const mz = maze.worlds.flatMap((x) => x.rooms).filter((r) => r.pics.some((p) => p && MAZE.has(maze.pictures[String(p)].zone)));
     expect(mz.length).toBeGreaterThanOrEqual(355);
@@ -265,18 +173,4 @@ describe('real data: VC scripts and the maze export', { skip: !HAVE }, () => {
     expect(Math.abs(a0 - 0.5)).toBeGreaterThan(0.3); // strong separation under the game's mapping
     for (const rot of [1, 2, 3]) expect(Math.abs(auc(rot) - 0.5)).toBeLessThan(0.25); // collapses when rotated
   }, 90_000);
-});
-
-describe('Elvira II shares the room/exit reader', { skip: !existsSync(resolve('data/elvira2/amiga/data/gameamiga')) }, () => {
-  it('items + rooms parse; every tables file consumes to EOF with the grammar read from its own runit', () => {
-    const d = resolve('data/elvira2/amiga/data');
-    const g = readGrammarFromExe(new Uint8Array(readFileSync(resolve(d, 'runit'))));
-    const db = readGamePc(new Uint8Array(readFileSync(resolve(d, 'gameamiga'))), 'elvira2', g);
-    expect(db.items.size).toBe(853);
-    expect(roomsOf(db).size).toBe(167);
-    for (const f of readdirSync(d).filter((n) => /^(tables|xtable)\d\d$/.test(n))) {
-      const buf = new Uint8Array(readFileSync(resolve(d, f)));
-      expect(readSubroutineBlock(buf, 0, g).end, f).toBe(buf.length);
-    }
-  });
 });

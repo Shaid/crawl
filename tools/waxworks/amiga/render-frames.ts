@@ -7,13 +7,14 @@
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { writePNG } from '@seer-project/pipeline';
-import { buildMaze } from './export-maze.ts';
+import { buildMaze } from '../../shared/horrorsoft-maze.ts';
+import { WAXWORKS_MAZE } from './export-maze.ts';
 import { WaxworksView, SCENE_X, SCENE_Y, startRoomFor } from '../../walker/games-waxworks.ts';
 
 const dataDir = resolve(process.argv[2] ?? 'data/waxworks/amiga/data');
 const outDir = resolve('build/cache/waxworks/walker-frames');
 mkdirSync(outDir, { recursive: true });
-const { maze, sheets } = buildMaze(dataDir);
+const { maze, sheets } = buildMaze('waxworks', dataDir, WAXWORKS_MAZE);
 
 async function frame(view: WaxworksView, name: string) {
   const W = 320, H = 200;

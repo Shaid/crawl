@@ -1,18 +1,13 @@
 /**
- * Elvira II walker: the VC opcode table derived for this game, the shared
- * room/exit reader on its database, the Waxworks pipeline run with Elvira II's
- * spec, and the view's movement. Real-data blocks skip when `data/elvira2`
- * is absent; each oracle has a null control.
+ * Elvira II walker: the exported map and the view's movement. Real-data blocks skip when
+ * `data/elvira2` is absent; each oracle has a null control.
  */
 import { describe, expect, it } from 'vitest';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { doorState, tryMove, type MazeFile, type MazeRoom } from '../../waxworks/amiga/maze-map.ts';
-import { BACK_DIR, readGamePc, readGrammarFromExe, readSubroutineBlock, roomsOf } from '../../shared/agos-gamepc.ts';
-import { unpackPkd, discoverZones } from '../../shared/horrorsoft-vga.ts';
-import { parseVga1, scriptStarts, ELVIRA2_VC_PARAM_BYTES, VC_PARAM_BYTES } from '../../shared/agos-vc.ts';
-import { buildMaze } from '../../waxworks/amiga/export-maze.ts';
-import { ELVIRA2_SPEC } from '../../elvira2/amiga/export-maze.ts';
+import { BACK_DIR, doorState, tryMove, type MazeFile, type MazeRoom } from '../../waxworks/amiga/maze-map.ts';
+import { buildMaze, openGame } from '../../shared/horrorsoft-maze.ts';
+import { ELVIRA2_MAZE } from '../../elvira2/amiga/export-maze.ts';
 import { WaxworksView, startRoomFor } from '../games-waxworks.ts';
 
 const DATA = resolve('data/elvira2/amiga/data');
@@ -54,68 +49,27 @@ describe('Elvira II view on synthetic data', () => {
 });
 
 describe('real data: Elvira II', { skip: !HAVE }, () => {
-  const raw = (f: string) => unpackPkd(new Uint8Array(readFileSync(resolve(DATA, f))));
-
-  it('VC scripts: the Elvira II length table ends every script on its successor (1,268/1,268); Waxworks table and perturbed table do not', () => {
-    const zs = discoverZones(readdirSync(DATA), 'elvira').filter((z) => z.type1);
-    const count = (table: readonly number[], tweak?: (op: number) => number | undefined) => {
-      let good = 0, total = 0;
-      for (const z of zs) {
-        const v = parseVga1(raw(z.type1!), table);
-        const st = scriptStarts(v);
-        for (let i = 0; i + 1 < st.length; i++) {
-          total++;
-          let p = st[i];
-          let fail = false;
-          for (;;) {
-            const o = (v.data[p] << 8) | v.data[p + 1];
-            p += 2;
-            if (o === 0) break;
-            const n = tweak?.(o) ?? table[o];
-            if (n === undefined || n < 0) { fail = true; break; }
-            p += n;
-            if (p > st[i + 1]) { fail = true; break; }
-          }
-          if (!fail && p === st[i + 1]) good++;
-        }
-      }
-      return { good, total };
-    };
-    expect(count(ELVIRA2_VC_PARAM_BYTES)).toEqual({ good: 1268, total: 1268 });
-    expect(count(VC_PARAM_BYTES).good).toBeLessThan(1268); // 1,237: the dialects differ
-    expect(count(ELVIRA2_VC_PARAM_BYTES, (o) => (o === 10 ? 6 : undefined)).good).toBeLessThan(1000); // a wrong draw length drops every script that draws (711)
-  });
-
-  it('database: 167 rooms, exits reciprocal (rotated mapping = null control), 2 super-rooms', () => {
-    const g = readGrammarFromExe(new Uint8Array(readFileSync(resolve(DATA, 'runit'))));
-    const db = readGamePc(new Uint8Array(readFileSync(resolve(DATA, 'gameamiga'))), 'elvira2', g);
-    const rooms = roomsOf(db);
-    expect(rooms.size).toBe(167);
-    let tot = 0, rec = 0, rot1 = 0;
-    for (const [id, r] of rooms) for (const e of r.exits) {
-      const t = rooms.get(e.dest);
-      if (!t) continue;
-      tot++;
-      if (t.exits.some((x) => x.dir === BACK_DIR[e.dir] && x.dest === id)) rec++;
-      if (e.dir < 4 && t.exits.some((x) => x.dir === (BACK_DIR[e.dir] + 1) % 4 && x.dest === id)) rot1++;
-    }
-    expect(tot).toBe(283);
-    expect(rec).toBe(280);
-    expect(rot1).toBe(0);
-    expect([...db.items.values()].filter((i) => i.children.some((c) => c.kind === 'superroom')).length).toBe(2);
-    for (const f of readdirSync(DATA).filter((n) => /^tables\d\d$/.test(n))) {
-      const buf = new Uint8Array(readFileSync(resolve(DATA, f)));
-      expect(readSubroutineBlock(buf, 0, g).end, f).toBe(buf.length);
-    }
+  it('167 rooms, exits lead back (280 of 283); a rotated pairing never does', () => {
+    const { world } = openGame('elvira2', DATA);
+    const rooms = new Map(world.rooms().map((id) => [id, world.exits(id).map((e) => e.to)]));
+    let total = 0, back = 0, wrong = 0;
+    for (const [id, exits] of rooms) exits.forEach((to, dir) => {
+      const there = rooms.get(to);
+      if (!there) return;
+      total++;
+      if (there[BACK_DIR[dir]] === id) back++;
+      if (dir < 4 && there[(BACK_DIR[dir] + 1) % 4] === id) wrong++;
+    });
+    expect([rooms.size, total, back, wrong]).toEqual([167, 283, 280, 0]);
   });
 
   it('maze export: worlds, pictures non-blank, picture differs per facing in a corridor-like sample', () => {
-    const { maze, sheets } = buildMaze(DATA, ELVIRA2_SPEC);
+    const { maze, sheets } = buildMaze('elvira2', DATA, ELVIRA2_MAZE);
     expect(maze.worlds.slice(0, 3).map((x) => x.rooms.length)).toEqual([118, 22, 4]);
     expect(maze.worlds[3].rooms.length).toBe(22); // the maze-760 doorway rooms (no other exits); room 452 -> maze 744 sits in area 3
     expect(maze.worlds.length).toBe(14); // + 4 levels of maze 744 and 6 of maze 760
-    expect(maze.stats.roomPicturesRendered).toBeGreaterThanOrEqual(540);
-    expect(maze.stats.picturesWithoutSetPalette).toBe(0);
+    expect(maze.stats.roomPicturesRendered).toBe(643);
+    expect(maze.stats.picturesWithGuessedColours).toBe(0);
     // every picture uses > 4 distinct colours (a blank/garbled composite would not)
     let flat = 0;
     for (const [h, ref] of Object.entries(maze.pictures)) {

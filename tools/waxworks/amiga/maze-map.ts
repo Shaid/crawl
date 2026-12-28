@@ -3,13 +3,10 @@
  * tests: types for `data/maze.json`, the 3-D layout of the room graph, and
  * the movement rule.
  *
- * Movement (`moveDirn`, Elvira II loader's Waxworks override): the exit in
- * direction `d` is taken only when that direction's 2-bit door state is 1
- * (open); states 2/3 are closed/locked doors. Directions 0..3 are the four
- * compass sides in facing order (forward = exit[facing]), 4/5 up/down;
- * back-exits pair 0<->2, 1<->3, 4<->5 (2,890/2,890 exits reciprocal in the
- * shipped database). Turning is `facing = (facing + 1) % 4` (right) /
- * `(facing + 3) % 4` (left), subroutines 24/25.
+ * Movement: the exit in direction `d` is taken only when that side's state is 1
+ * (open); 2 and 3 are closed and locked doors. Directions 0..3 are the four
+ * sides in the order of the facing (forward = exit[facing]), 4/5 up/down; the
+ * way back pairs 0<->2, 1<->3, 4<->5. Turning is facing + 1 or + 3, modulo 4.
  */
 
 export interface MazeRoom {
@@ -24,7 +21,7 @@ export interface MazeRoom {
   doorStates: number;
   /** Picture handle (key of `MazeFile.pictures`) per facing 0..3; 0 = no picture. */
   pics: number[];
-  /** A line gated by an unmodelled condition was skipped while resolving this room's pictures. */
+  /** A picture hangs on something only a running game knows (chance, the clock), or its scripts never end. */
   uncertain: boolean;
 }
 
@@ -39,7 +36,7 @@ export interface MazeWorld {
 }
 
 export interface MazePictureRef {
-  /** VC script id the picture came from (zone = script/100). Distinct handles can share a script (different consulted variables). */
+  /** Picture script the picture came from (zone = script/100). Several pictures can share one: scripts ask variables. */
   script: number;
   zone: number;
   /** Cell index in that zone's sheet (`cols` per row). */
@@ -57,7 +54,7 @@ export interface MazeFile {
 }
 
 export const BACK_DIR = [2, 3, 0, 1, 5, 4] as const;
-/** Layout step per direction: N (0,-1), E (+1,0), S (0,+1), W (-1,0), up z+1, down z-1. */
+/** Layout step per direction: N (0,-1), E (+1,0), S (0,+1), W (-1,0), up z+1, down z-1 (rooms only; the levels of a grid maze count downwards). */
 export const DIR_STEP: ReadonlyArray<readonly [number, number, number]> = [
   [0, -1, 0],
   [1, 0, 0],

@@ -2,16 +2,15 @@
  * Elvira: Mistress of the Dark (Horror Soft, 1990, Amiga) walker view. Same
  * renderer shape as Waxworks / Elvira II (`games-waxworks.ts`'s
  * `WaxworksView`): one pre-composed picture per room and facing, produced
- * offline by replaying Elvira 1's own room scripts (subroutine `1000 +
- * userflags[0]`, facing v150 = 0/2/4/6) and VC picture scripts
- * (`tools/elvira/amiga/export-maze.ts`). Facing 0..3 = `moveDirn` direction
+ * offline by replaying Elvira 1's own room and picture scripts
+ * (`tools/elvira/amiga/export-maze.ts`). Facing 0..3
  * (0 N, 1 E, 2 S, 3 W); forward = exit[facing].
  */
 import type { Pose } from '@seer-project/dungeon';
 import { WaxworksView, startRoomFor, takeArrival } from './games-waxworks.ts';
 import type { MazeFile } from '../waxworks/amiga/maze-map.ts';
 
-/** Start room of the game (`goto i876` closing the start-up block of subroutine 101); exported with the world as `world.start`. HYPOTHESIS: that block is the initial location. */
+/** Start room of the game: where the new-game script puts the player; exported with the world as `world.start`. */
 export const ELVIRA1_START_ROOM_ID = 876;
 
 let cached: MazeFile | null = null;

@@ -5,15 +5,15 @@
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { writePNG } from '@seer-project/pipeline';
-import { buildMaze } from '../../waxworks/amiga/export-maze.ts';
-import { ELVIRA2_SPEC } from './export-maze.ts';
+import { buildMaze } from '../../shared/horrorsoft-maze.ts';
+import { ELVIRA2_MAZE } from './export-maze.ts';
 import { WaxworksView, SCENE_X, SCENE_Y, startRoomFor } from '../../walker/games-waxworks.ts';
 import { ELVIRA2_START_ROOM_ID } from '../../walker/games-elvira2.ts';
 
 const dataDir = resolve(process.argv[2] ?? 'data/elvira2/amiga/data');
 const outDir = resolve('build/cache/elvira2/walker-frames');
 mkdirSync(outDir, { recursive: true });
-const { maze, sheets } = buildMaze(dataDir, ELVIRA2_SPEC);
+const { maze, sheets } = buildMaze('elvira2', dataDir, ELVIRA2_MAZE);
 
 async function frame(view: WaxworksView, name: string) {
   const W = 320, H = 200;
