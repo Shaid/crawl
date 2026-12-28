@@ -74,7 +74,7 @@ Two traps this document paid for:
 | `bcdfa`          | 197,894 B | BCSPEED effects + **item icons** | **bcdfq**   | **Mixed** container, at least four blocks: `.GFK` = one RLE stream at `+0x0DFFB` → 73 sprites, 16×16 mask+6bpp EHB (**solved**); `.PRG` = 34 **uncompressed** script records; **item icon bank** = RLE streams at `+0x1B5B3` (175 icons) and `+0x2FE5C` (5 icons), 24×24 @ 6bpp, no mask (**solved**); **chest-armour paperdoll bank** = RLE stream at `+0x2D05E`, 19 × 32×29 @ 6bpp, no mask (**solved**); **dungeon-floor item sprites** = RLE stream at `+0x270C4` → 31,388 B, 147 masked variable-size sprites = 49 items × 3 view depths, geometry from a 10-byte descriptor table in `bcdft` S_1 `+0x271B6` (**solved**); **large equipment-panel art** = 7 records inside the RLE stream at `+0x036FD`, 48-px rows, 6bpp, no mask (**solved**; the rest of that stream is other UI art at 32/16/80-px widths, unclassified). Not a flat run of RLE streams. |
 | `bcdfb`–`bcdfn`  | 48–72 KB  | RLE monster sprites (per dungeon level) | **`bcdft` S_1 `+0x21E7E`** | 12-byte header + 42 × 28-byte directory + 214-byte raw table + one RLE stream from offset **1402**. 7 sequential planes (mask + 6bpp EHB) per sprite. **204 sprites extracted, verified.** |
 | `bcdfo`          | 63,010 B  | Character portraits + UI elements | bcdfp        | **Fully accounted (0 remainder).** **36** portraits × 32×24×6bpp at offset $60 (corrected from an earlier miscount of 109), 23 **7-plane masked** UI elements at bcdfp `LAB_010D` descriptor offsets, three 8×8 fonts (`0x9E28`/`0xA148`/`0xA320`) and the mouse-pointer sprite bank (`0xA028`) — see the bcdfo section |
-| `bcdfp`          | 23,960 B  | HUNK overlay (CODE+DATA)    | BlackCrypt   | All 3D rendering, blitter routines, BCSub, item/class tables, save/load |
+| `bcdfp`          | 23,960 B  | HUNK overlay (CODE+DATA)    | BlackCrypt   | Character creation, its blitter routines, item/class tables, save/load (the 3D view is in `bcdft`; corrected 2026-12-28) |
 | `bcdfq`          | 87,220 B  | HUNK overlay + appended data | BlackCrypt  | Intro screens + music engine. Holds 3 palettes at file `0x0266` / `0x0286` / `0x02C6` (gold accent variant) |
 | `bcdfr`          | 138,560 B | Full-screen images (4 screens, per-screen BPP) | bcdfq | 32KB Raven (4bpp, 320×200) + 48KB Title (6bpp, 320×200) + 10,560B Logo (6bpp, 320×44) + 48KB Plot (6bpp, 320×200) — chunk sizes from bcdfq LAB_0022/27/2B/2F |
 | `bcdfs`          | 171,005 B | Dungeon/map data            | bcdfp        | Read in `LAB_0022/27/2B` chunks    |
@@ -8514,7 +8514,7 @@ Offset  Size  Type    Description
 
 ## Music Format
 
-### OctaMED MMD0 Modules
+### MED MMD0 Modules (the player is MED's, not OctaMED's: game-rules §30)
 
 Three MMD0 tracker modules were found in `bcdfu`:
 

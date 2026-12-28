@@ -21,6 +21,11 @@ project's own standalone Amiga/AtariST `.pkd` extractor). Both fetched from
 `github.com/scummvm/scummvm` and `github.com/scummvm/scummvm-tools`
 (`master`, fetched 2026-09-02).
 
+> **Licence (2026-12-28):** the unpacker (`simonDecr`) is a port of GPL code and the picture code was
+> written from GPL code. Both are to be replaced by our own, read from the games' programs (row
+> `gpl-derived-extractors` in `docs/remake-TODO.md`). Whoever writes that must not have read
+> `tools/shared/agos-vga.ts` or the ScummVM source.
+
 ## 0. Probe recon was wrong about Elvira 2's `.pkd` being a different format
 
 The prior triage pass (`docs/_unexplored_/probe-recon.md`, superseded by

@@ -8,8 +8,9 @@
  * `docs/elvira/amiga/data-structure.md` / `docs/elvira2/amiga/data-structure.md`
  * / `docs/waxworks/amiga/data-structure.md` for the per-game specs).
  *
- * Ground truth: ScummVM's `engines/agos/` source (GPLv3, MIT-compatible
- * reference — read directly, not reimplemented from a fan doc):
+ * Ground truth: ScummVM's `engines/agos/` source, which is GPLv3. `simonDecr` is a
+ * port of it and the picture code was written from it, so this file is GPL-derived
+ * and is to be replaced by our own (`gpl-derived-extractors`, docs/remake-TODO.md):
  *  - `res_ami.cpp` (`convertAmigaImage`/`convertCompressedImage`/
  *    `uncompressPlane`/`bitplaneToChunky`) — the planar->chunky conversion.
  *  - `vga.cpp:drawImage_init` — anim-table entry layout + compressed/

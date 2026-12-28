@@ -1,5 +1,8 @@
 # Might & Magic: The Secret of the Inner Sanctum — integration plan
 
+> **Outdated (2026-12-28).** This is the plan of the first pass. The rules, the remake and the
+> NES version came later: see `dosega/game-rules.md`, `remake-plan.md` and `nes/data-structure.md`.
+
 ## Ground truth
 
 Like MM2, this game's reverse engineering is treated as a **finished project**
