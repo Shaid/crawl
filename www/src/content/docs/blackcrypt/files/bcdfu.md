@@ -32,6 +32,6 @@ MMD0 tracker modules. See [8SVX samples](/blackcrypt/sound/8svx/) and
 
 ## The epilogue player
 
-`bcdfu`'s own strings ("THROUGH INCREDIBLE BRAVERY…") identify it as the
-epilogue player. It reads the 16-block sequence data from `bcdfv` and displays
-the narrated ending. See [bcdfv](/blackcrypt/files/bcdfv/).
+`bcdfu`'s own text strings identify it as the epilogue player. It reads the
+16-block sequence data from `bcdfv` and shows it. See
+[bcdfv](/blackcrypt/files/bcdfv/).

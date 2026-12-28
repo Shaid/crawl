@@ -86,7 +86,13 @@ mkdirSync(join(root, 'public', 'assets'), { recursive: true });
 const hasLiveAssetSrc = existsSync(ASSET_SRC);
 if (hasLiveAssetSrc) {
 	rmSync(ASSET_DST, { recursive: true, force: true });
-	cpSync(ASSET_SRC, ASSET_DST, { recursive: true });
+	// The ending's pictures and text stay off the site (no spoilers), and out of the asset list.
+	cpSync(ASSET_SRC, ASSET_DST, { recursive: true, filter: (from) => !/[\\/]ending-[^\\/]*$/.test(from) });
+	const list = join(ASSET_DST, 'amiga', 'manifest.json');
+	if (existsSync(list)) {
+		const kept = JSON.parse(readFileSync(list, 'utf8')).filter((e) => !JSON.stringify(e).includes('/ending-'));
+		writeFileSync(list, JSON.stringify(kept, null, 2));
+	}
 	console.log(`Copied assets: ${ASSET_SRC} -> ${ASSET_DST}`);
 } else if (existsSync(ASSET_DST)) {
 	console.log(`Using committed site assets in ${ASSET_DST}`);

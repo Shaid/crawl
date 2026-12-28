@@ -20,10 +20,8 @@ is a JSON file describing the 12-bit → RGB colour table.
 
 ## Ending palettes
 
-- `ending-congrats.json` — the congratulations screen.
-- `ending-crypt.json` / `ending-crypt-lit.json` / `ending-crypt-ruin.json` —
-  the Black Crypt facade variants.
-- `ending-panel-a.json` … `ending-panel-e.json` — the narrated panels.
+The ending's pictures have nine palettes of their own. Like the pictures, they are
+not on this site.
 
 ## DOS palettes
 

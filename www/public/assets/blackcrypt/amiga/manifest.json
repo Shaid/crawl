@@ -32,14 +32,6 @@
     "data": "data/classes.json"
   },
   {
-    "name": "data/ending-script",
-    "sprites": 0,
-    "hasPalette": false,
-    "png": "",
-    "kind": "data",
-    "data": "data/ending-script.json"
-  },
-  {
     "name": "data/fire-animation",
     "sprites": 0,
     "hasPalette": false,
@@ -146,18 +138,6 @@
     "sprites": 59,
     "hasPalette": false,
     "png": "sprites/chargen-font-cg.png"
-  },
-  {
-    "name": "sprites/ending-font",
-    "sprites": 59,
-    "hasPalette": false,
-    "png": "sprites/ending-font.png"
-  },
-  {
-    "name": "sprites/ending-panels",
-    "sprites": 10,
-    "hasPalette": false,
-    "png": "sprites/ending-panels.png"
   },
   {
     "name": "sprites/fire-animation",
