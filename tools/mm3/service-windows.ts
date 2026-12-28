@@ -54,6 +54,21 @@ export const SPELLS_A = -0x32ae, SPELLS_B = -0x32d6, ANSWERS = -0x2a72;
 const ABOUT = [0x5a, 0x2d, 0x82, 0x70, 1, 0x96, 4, 0x18];
 const SPELL_LIST = [0x1b, 6, 0xb4, 0x88, 1, 0x96, 0xffff, 1];
 const DIALOG_WIDE = [0x4b, 0x24, 0xaa, 0x7e, 1, 0x96, 4, 0x18];
+/**
+ * The frames a door's picture runs through, one each time the program draws it again while it waits (`OV5+0x0000`, which
+ * moves the figures on the frame in the same pass; code grade). The tables are the data segment's; the smithy counts
+ * straight on, the arena keeps each of its four frames for four passes. The guild is heard at two of its steps.
+ */
+const DOOR_FRAMES: Record<number, readonly [table: number, length: number]> = { 0: [-0x3baf, 8], 2: [-0x3b7a, 11], 3: [-0x3b87, 13], 4: [-0x3b94, 13], 5: [-0x3ba7, 19], 6: [-0x3b6f, 10] };
+export function doorCycle(m: Mem, place: number): { frames: number[]; sound?: { n: number; at: number[] } } {
+  if (place === 7) return { frames: Array.from({ length: 16 }, (_, i) => i >> 2) };
+  const t = DOOR_FRAMES[place];
+  const frames = t ? Array.from({ length: t[1] }, (_, i) => m.r8(g(t[0]) + i)) : Array.from({ length: 12 }, (_, i) => i);
+  return place === 5 ? { frames, sound: { n: 0x18, at: [0, 15] } } : { frames };
+}
+
+/** the tavern's texts: the question about food, by map */
+const FOOD = 0xbf;
 const BOTTOM = [0, 0x8f, 0x140, 0x38, 1, 0x96, 4, 0x18];
 const OPTIONS = [0xe2, 0, 0x5d, 0x92, 1, 0x96, 4, 0x18];
 const SIDE = [0xe2, 0x1a, 0x5d, 0x78, 1, 0x96, 4, 0x18];
@@ -85,6 +100,8 @@ export function serviceWindows(m: Mem, s: ServiceScreen, w: ServiceWords): Servi
     return place === undefined ? null : [{ open: BOTTOM, texts: [w.square(place)] }];
   }
   if (!WINDOWED.includes(s.service)) return null;
+  // the tavern's question about food stands alone: the column is closed for it (`OV5+0x11F4`)
+  if (s.stage === 'food') return [{ open: BOTTOM, texts: [w.tavern(FOOD + m.r8(g(-0x1665)))] }];
   const gold = m.r32(g(-0x1308));
   const name = memberName(m, s.member);
   // `OV5+0x2618`: a sum of a million or more is told in millions
@@ -115,7 +132,8 @@ export function serviceWindows(m: Mem, s: ServiceScreen, w: ServiceWords): Servi
     }
     case 'tavern': {
       const menu = w.name(-0x4346);
-      const page = (middle: string) => column(sprintf(menu, [w.list(COLUMN), name, middle, sum(gold)]));
+      // under a tip's answer the column still shows the gold from before the tip
+      const page = (middle: string) => column(sprintf(menu, [w.list(COLUMN), name, middle, sum(s.info?.before?.[0] ?? gold)]));
       const said = s.info?.said;
       if (s.stage === 'menu') return [page(w.string(AT.tavernMenu))];
       if (said === 'good' || said === 'drunk' || said === 'drink') return [page(w.string(AT[said]))];

@@ -10,7 +10,11 @@ import { paintCell, prepare } from '../paint.ts';
 import { codeHunks } from '../sound/tables.ts';
 import { textWidth, type Font } from './font.ts';
 
-export interface ListItem { sheet: string; x: number; y: number; flags: number; frame: number }
+export interface ListItem {
+  sheet: string; x: number; y: number; flags: number; frame: number;
+  /** a picture that moves: its frames, one a beat of the view's clock (shown only), and a sound heard at some of them */
+  cycle?: { frames: number[]; sound?: { n: number; at: number[] } };
+}
 export interface Box {
   x: number; y: number; w: number; h: number; pen: number; style: number; frame: boolean;
   /** what has been printed into it, oldest first */
@@ -82,6 +86,8 @@ export interface BoxArt {
   data: Uint8Array;
   /** another copy's picture for a list item, painted instead of ours (the shell's DOS art); absent = the files above */
   picture?: (screen: Uint8Array, item: ListItem) => void;
+  /** the view's clock for moving pictures; absent = their first frame */
+  beat?: number;
 }
 
 export function paintSet(art: BoxArt): Omit<PaintSet, 'list'> & { region: [number, number, number, number]; print: Record<1 | 2, PrintFont> } {
@@ -103,7 +109,8 @@ export function paintSet(art: BoxArt): Omit<PaintSet, 'list'> & { region: [numbe
 
 /** paint a draw list with every item moved by (dx, dy) */
 function paintItems(screen: Uint8Array, art: BoxArt, items: readonly ListItem[], dx: number, dy: number) {
-  for (const i of items) {
+  for (const item of items) {
+    const c = item.cycle?.frames, i = c?.length ? { ...item, frame: c[(art.beat ?? 0) % c.length]! } : item;
     if (art.picture) { art.picture(screen, { ...i, x: i.x + dx, y: i.y + dy }); continue; }
     const bytes = art.files(i.sheet);
     const cell = bytes && prepare(bytes, i.frame, i.flags, art.tables);

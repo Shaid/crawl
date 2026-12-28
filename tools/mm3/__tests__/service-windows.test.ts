@@ -17,6 +17,8 @@ describe.skipIf(!existsSync(EXE))('mm3 windows of the town services against the 
   const { a4, runs } = JSON.parse(gunzipSync(readFileSync(FILE)).toString()) as { a4: number; runs: Run[] };
   type Twist = 'level' | 'window' | 'string' | null;
 
+  /** how often each kind of wait was compared */
+  const met: Record<string, number> = {};
   /** every key wait of a run: how many compared, and the first difference */
   const run = (v: Run, twist: Twist = null) => {
     const init: Record<string, number> = {};
@@ -25,17 +27,19 @@ describe.skipIf(!existsSync(EXE))('mm3 windows of the town services against the 
     const m = new StrictMem(init, {});
     const words: ServiceWords = {
       string: at => (twist === 'string' ? '.' : '') + v.ov[String(at)]!, name: disp => v.names[String(disp)]!,
-      square: i => v.square[i]!, tavern: () => '', joke: () => '', list: disp => (a4 + disp) >>> 0,
+      square: i => v.square[i]!, tavern: i => `tv${i}`, joke: i => `tv${i}`, list: disp => (a4 + disp) >>> 0,
       spellString: () => '', root: () => '', spell: () => '', about: () => '',
     };
     let used = 0, compared = 0, next = 0;
     const nums = [...v.nums], yes = [...v.yes], out = new Error('out');
     let bad: string | null = null;
-    const keyWaits = v.waits.filter(w => w[0] === 'key');
+    const keyWaits = v.waits.filter(w => w[0] === 'key'), yesWaits = v.waits.filter(w => w[0] === 'yes');
+    let food = 0;
     const look = (s: ServiceScreen) => {
-      const shown = keyWaits[next++];
-      // the tavern's and the jester's own texts come from files that are not there under the program either
-      if (!shown || s.info?.said === 'rumour' || s.info?.said === 'tip' || s.service === 'jester') return;
+      const shown = s.stage === 'food' ? yesWaits[food++] : keyWaits[next++];
+      if (!shown) return;
+      const kind = s.info?.said ?? (s.service === 'jester' ? 'jester' : s.stage);
+      met[kind] = (met[kind] ?? 0) + 1;
       const got = serviceWindows(m, twist === 'level' && s.info?.costs ? { ...s, member: (s.member + 1) % 2 } : s, words);
       if (!got) return;
       compared++;
@@ -53,7 +57,7 @@ describe.skipIf(!existsSync(EXE))('mm3 windows of the town services against the 
       runService(m, v.service, {
         key: s => { look(s); if (used >= v.used) throw out; return v.keys[used++]!; },
         amount: () => { if (!nums.length) throw out; return nums.shift()!; },
-        confirm: () => { if (!yes.length) throw out; return yes.shift()! !== 0; },
+        confirm: s => { look(s); if (!yes.length) throw out; return yes.shift()! !== 0; },
         say: () => {}, time: () => {}, endEffects: () => {}, items: () => 0, signedIn: () => {},
       });
     } catch (e) { if (e !== out) throw e; }
@@ -72,6 +76,7 @@ describe.skipIf(!existsSync(EXE))('mm3 windows of the town services against the 
     console.log('mm3 service windows: runs', runs.length, 'key waits compared', compared, 'different', bad.length);
     expect({ n: bad.length, first: bad.slice(0, 4) }).toEqual({ n: 0, first: [] });
     expect(compared).toBeGreaterThan(3000);
+    for (const kind of ['food', 'tip', 'rumour', 'jester', 'good', 'drunk', 'drink']) expect(met[kind], kind).toBeGreaterThan(4);
   }, 200000);
 
   it('can tell a wrong version apart', () => {

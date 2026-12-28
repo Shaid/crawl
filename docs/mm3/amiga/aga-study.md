@@ -260,11 +260,11 @@ Things the comparison turned up:
 - **Frame ornaments.** The Amiga scenery cells that reach under the view carry a copy of the ornament of the frame
   (or are cut round it); the DOS cells do not, because the DOS game draws its frame over the view afterwards. So the
   converter takes the composer's own places of each cell and puts the DOS backdrop's pixel where the cell carries the
-  ornament. The browser remake's VGA switch paints DOS cells without this and should show the same fault (not checked
-  there).
+  ornament. The browser remake is not affected since it draws the program's frame pass over the view (`R+0x86A8`, game-rules
+  45.17); without that pass it would lose most of the ornament (measured 2026-12-28).
 - **Cell forms.** Some run-length cells have exactly a raw cell's packed size; `amigaForm` in
-  `tools/mm3/dos/bitmaps.ts` takes them for raw. The converter tries the run lengths first. The frame map was made
-  with `amigaForm`, so it is worth remaking with the same order.
+  `tools/mm3/dos/bitmaps.ts` takes them for raw. The converter tries the run lengths first. `amigaForm`
+  now does too (39 cells in 12 files); the frame map made with it is byte for byte the same as before.
 - **Frame map.** `water.vga` and two trap files are different pictures in the DOS game and stay Amiga. Every other
   frame whose outline agrees badly was looked at on a contact sheet: the same object drawn differently.
 

@@ -16,8 +16,8 @@ export const serviceName = (n: number) => (Object.keys(SERVICE) as ServiceName[]
 /** what the screen shows while it waits */
 export interface ServiceScreen {
   service: ServiceName;
-  /** 'door': enter? 'menu': the service; 'deposit' / 'withdraw': the bank's second menu; 'text': something said, any key */
-  stage: 'door' | 'menu' | 'deposit' | 'withdraw' | 'text' | 'spells' | 'spell' | 'about';
+  /** 'door': enter? 'menu': the service; 'deposit' / 'withdraw': the bank's second menu; 'text': something said, any key; 'food': the tavern's question */
+  stage: 'door' | 'menu' | 'deposit' | 'withdraw' | 'text' | 'food' | 'spells' | 'spell' | 'about';
   /** party position of the member being served */
   member: number;
   info?: { costs?: Record<string, number>; need?: number; capped?: boolean; said?: 'good' | 'drunk' | 'drink' | 'tip' | 'rumour'; string?: number; spells?: GuildList; moved?: boolean; before?: number[]; spell?: number; price?: number; browse?: boolean };
@@ -234,7 +234,7 @@ function bar(m: Mem, h: ServiceHost, o: ServiceOpts) {
   h.time(0x78);
   let member = 0, drank = false;
   const screen = (): ServiceScreen => ({ service: 'tavern', stage: 'menu', member });
-  const told = (said: NonNullable<ServiceScreen['info']>['said'], string?: number) => h.key({ service: 'tavern', stage: 'text', member, info: { said, ...(string === undefined ? {} : { string }) } });
+  const told = (said: NonNullable<ServiceScreen['info']>['said'], string?: number, before?: number[]) => h.key({ service: 'tavern', stage: 'text', member, info: { said, ...(string === undefined ? {} : { string }), ...(before ? { before } : {}) } });
   for (;;) {
     const k = h.key(screen()), c = chr(member);
     if (k === 0 || k === ESC) break;
@@ -245,7 +245,7 @@ function bar(m: Mem, h: ServiceHost, o: ServiceOpts) {
       if (randRange(m, 1, 100) < 26) m.w8(c + 0x11a, m.r8(c + 0x11a) + 1);
       told('good');
     } else if (k === 2 || k === 0x46) {
-      if (!h.confirm({ service: 'tavern', stage: 'menu', member })) continue;
+      if (!h.confirm({ service: 'tavern', stage: 'food', member })) continue;
       const stock = u8(m, -0x3b42 + here(m) - 1) * size(m) * 3;
       if (m.r16(g(-0x1318)) >= stock) h.say('full');
       else if (pay(m, 0, m.r16(g(-0x3b3c) + 2 * (here(m) - 1)), 0).ok) m.w16(g(-0x1318), stock);
@@ -255,13 +255,14 @@ function bar(m: Mem, h: ServiceHost, o: ServiceOpts) {
       if (!drank) { told('drink'); continue; }
       drank = false;
       if (m.r8(c + 0x11a)) { told('drunk'); continue; }
+      const held = m.r32(g(-0x1308));
       if (!pay(m, 0, 1, 0).ok) { h.say('short', [0, 0]); continue; }
       // the counter of the tips given out lives in the map's header
       const count = g(-0xde) + ((u8(m, 0xdb9) << 24) >> 24) * 0x340 + 0x310;
       const base = u8(m, -0x3b32 + here(m) - 1), n = m.r8(count) + base;
       m.w8(count, m.r8(count) + 1);
       if (m.r8(count) + base > u8(m, -0x3b32 + here(m)) - 1) m.w8(count, m.r8(count) + 0xff);
-      told('tip', n);
+      told('tip', n, [held]);
     } else if (k === 4 || k === 0x52) {
       told('rumour', u8(m, -0x1327) % 10 + here(m) * 10 - 10);
     } else if (k >= 201 && k <= 208 && k - 201 < size(m)) { member = k - 201; drank = false; }

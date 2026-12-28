@@ -78,11 +78,47 @@ describe.skipIf(!present)('mm3 remake: the smaller routines in play', () => {
       engine.step(st, [{ kind: 'move', code: MOVE.forward }]);
     }
     expect(st.ask?.kind).toBe('yesno');
+    expect(engine.view(st).shown.boxes?.length).toBe(1);
+    // a no is answered with a window too
+    const no = engine.restore(st.world, engine.save(st)) as Mm3State;
+    engine.step(no, [{ kind: 'yes', yes: false }]);
+    expect(no.ask?.kind).toBe('key');
+    engine.step(no, [{ kind: 'yes', yes: true }]);
+    // refused, the party is put back in the town
+    expect(no.ask).toBeNull();
+    expect(no.m.r8(g(W.map))).not.toBe(at.map);
     engine.step(st, [{ kind: 'yes', yes: true }]);
+    // the answer waits for a key, and a save keeps the wait with its window
+    expect(st.ask?.kind).toBe('key');
+    const held = engine.restore(st.world, engine.save(st)) as Mm3State;
+    expect(engine.view(held).shown.boxes).toEqual(engine.view(st).shown.boxes);
+    engine.step(st, [{ kind: 'yes', yes: true }]);
+    expect(st.ask).toBeNull();
+    expect(st.m.r8(g(W.map))).toBe(at.map);
     expect(st.m.r8(g(0x1f72))).toBeGreaterThan(0);
     expect(st.pictures.slice(5).every(p => p.endsWith('.mon'))).toBe(true);
     const saved = engine.restore(st.world, engine.save(st)) as Mm3State;
     expect(saved.pictures).toEqual(st.pictures);
+  });
+
+  it('the arena tells of a fight left unfinished and of a won one, each with a key wait', async () => {
+    for (const dead of [false, true]) {
+      const st = await fresh(), { m } = st, at = find(st, 0x11, 7);
+      putOnMap(st, at.map);
+      m.w8(g(0x1f72), 2);
+      for (let i = 0; i < 2; i++) { m.w16(g(0xf42) + 2 * i, dead ? 0x80 : 14); m.w16(g(0xdee) + 2 * i, dead ? 0x80 : 14); }
+      for (const [f, dx, dy] of [[0, 0, 1], [1, 0, -1], [2, 1, 0], [3, -1, 0]] as const) {
+        if (st.ask) break;
+        m.w8(g(W.x), at.x - dx); m.w8(g(W.y), at.y - dy); m.w8(g(W.facing), f);
+        engine.step(st, [{ kind: 'move', code: MOVE.forward }]);
+      }
+      expect(st.ask?.kind, `dead ${dead}`).toBe('key');
+      expect(engine.view(st).shown.boxes?.[0]?.texts.join('').length, 'words').toBeGreaterThan(20);
+      engine.step(st, [{ kind: 'yes', yes: true }]);
+      expect(st.ask).toBeNull();
+      expect(m.r8(g(W.map)) === at.map, 'left on the arena\'s map').toBe(!dead);
+      expect(engine.view(st).shown.boxes ?? []).toEqual([]);
+    }
   });
 
   it('the last square refuses a party without what it wants, and ends the game for one with it', async () => {

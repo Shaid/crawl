@@ -42,6 +42,8 @@ def gen(rnd, n, e, entry, setup_of, part):
         v['wpre'] = {k: x for k, x in v['wpre'].items() if keep(k)}
         v['fin'] = {k: x for k, x in v['fin'].items() if keep(k)}
         v['init'] = {k: x for k, x in v['init'].items() if not 0x333a <= int(k) - A4V < 0x3342}
+        # `R+0x971C`: a flight that is stopped asks for a sound
+        v['sounds'] = [a[0] for name, a in v['calls'] if name == 'sound']
         del v['wset'], v['calls'], v['ret']
         out.append(v)
     return out
@@ -51,13 +53,14 @@ def with_free(e):
     def free(e2, sp):
         e2.w32(e2.r32(sp), 0)
         return 0
+    e.stub(jt(e, -0x7e4e), 'sound', nargs=1)
     e.stub(jt(e, -0x7ec6), 'free2', fn=free, nargs=1, quiet=True)
     return e
 
 def main():
     rnd = random.Random(19)
     n = int(sys.argv[sys.argv.index('--n') + 1]) if '--n' in sys.argv else 200
-    del V.VIEW_STUBS['free']
+    del V.VIEW_STUBS['free'], V.VIEW_STUBS['cue']
     indoor = gen(rnd, n, with_free(W.emu()), 0, O.setup_for, O.part)
     outdoor = gen(rnd, n, with_free(W.emu()), W.ENTRY, W.setup_for, W.part)
     # item power 76 (`OV8+0x2518`): one byte of the user of the item

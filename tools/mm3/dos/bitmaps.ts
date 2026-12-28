@@ -10,19 +10,27 @@ const u32 = (b: Uint8Array, at: number) => u16(b, at) * 0x10000 + u16(b, at + 2)
 
 export const amigaFrames = (sheet: Uint8Array) => u16(sheet, 0);
 
-/** how an Amiga cell is stored (the flag bits that draw it), told by its size and by where its run lengths end */
+/**
+ * How an Amiga cell is stored (the flag bits that draw it). The run lengths are tried first: some packed cells happen to
+ * have exactly the size of an unpacked one, but no unpacked cell reads as run lengths that fill it and end where it ends.
+ */
 export function amigaForm(sheet: Uint8Array, frame: number): number | null {
   const starts = Array.from({ length: amigaFrames(sheet) * 2 }, (_, i) => u32(sheet, 2 + 4 * i)).filter(v => v).sort((a, b) => a - b);
   const at = u32(sheet, 2 + 8 * frame), next = starts.find(v => v > at) ?? sheet.length;
   const h = u16(sheet, at + 4), row = 2 * Math.ceil(u16(sheet, at + 6) / 16), size = next - at - 8;
-  if (size === 6 * h * row) return 0x8000;
-  if (size === row + 5 * h * row) return 0x4000;
+  let words = 0;
   for (let p = at + 8; p + 2 <= next;) {
     const n = u16(sheet, p);
     p += 2;
-    if (n === 0xffff) return 0;
-    if (!(n & 0x8000)) p += 2 * n;
+    if (n === 0xffff) {
+      if (words === 3 * row * h && p === next) return 0;
+      break;
+    }
+    if (n & 0x8000) words += ~n & 0xffff;
+    else { words += n; p += 2 * n; }
   }
+  if (size === 6 * h * row) return 0x8000;
+  if (size === row + 5 * h * row) return 0x4000;
   return null;
 }
 

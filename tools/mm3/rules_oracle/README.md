@@ -58,3 +58,8 @@ Item screen page (`rules31.py OUT.json.gz [--n N]`, vectors `item-page.json.gz`)
 - `rules41.py`: the rest's three windows (`R+0xFEA6`) and the hirelings' pay page (`OV4+0xC704`) whole (`vectors/notice-windows.json.gz`, 150 of each; 2,000 for `generated/`).
 - `rules38.py`: the fight panel `R+0x11B6E` and the quick fight options `R+0x1235C` (`vectors/panel-windows.json.gz`, 300 and 150).
 
+
+Arena windows (`rules43.py OUT.json.gz [--n N]`, vectors `arena-windows.json.gz`): the arena's routine whole on made-up
+state and strings, with every window, print and key wait; the same file holds the two routines that take a thing out of
+a pack and close its gaps, as digests of a made-up record. `rules19.py` also records the sounds the view's composer asks
+for when a missile is stopped.

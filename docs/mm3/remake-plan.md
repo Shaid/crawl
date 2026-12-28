@@ -368,3 +368,27 @@ Assets: run `npm run mm3:extract`, then `mm3:extract:vga`.
 What still separates the remake from complete: nobody has played it through without aids or listened to it, and nothing
 is compared with the running game; the arena's window and the script items of `mm3-remake-services`; the program's own save
 files; timing (redraws, fades, door pictures); DOS title, film and font. The check out of the manual stays out.
+
+## Round 37 (2026-12-28): the arena's windows, moving doors, a flight that is stopped
+
+Done: the arena's windows with their key waits, the doors' moving pictures, the pack routines of square scripts, the
+tavern's food question, tips and rumours and the jester compared (game-rules 45.4, 45.18); sound 9 where a wall stops a
+flight (section 37); the reading of 39 Amiga cells for the DOS pictures (`dosvga/remake-art.md`). Mended: the training
+hall is what shuts at night with a notice, not the temple (45.5); our row of letters lay over the view beside a shut
+door's notice; the arena's text file had been left out of the export.
+
+Player bot, six seeds of 12,000 keys, before and after: five play on differently and one is the same. The cause is the
+training hall's notice, which now takes a key: with that one line taken back all differing seeds (and the one of
+`longplay.ts` that differed) are again the same as before. No failure and no stuck wait in either.
+
+Assets: run `npm run mm3:extract`. The DOS pictures' frame map does not change. Saves do not change.
+
+What still separates the remake from complete, in the order a player would notice:
+
+1. Nobody has played it through without debug aids, and nobody has listened to it.
+2. Nothing is compared with the running game; the pace of redraws, fades, figures, doors and notices is a guess.
+3. With the DOS pictures: sizes and places of far objects and monsters are a guess, and title, film, lost party, font and
+   window borders stay Amiga.
+4. Saves are the shell's own; the program's files are neither read nor written.
+5. The step by step return of the view after a won arena fight, and what the program's blitter does with an empty picture.
+6. The check out of the manual stays out on purpose.

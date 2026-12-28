@@ -174,11 +174,13 @@ def main():
     add('spfx9.icn')
     # the figures and gems on the frame around the view
     for n in ('gargoyle.brd', 'grabber.brd', 'bat.brd', 'fecp.brd'): add(n)
+    # a map's texts; one of the files stands in the archive without a listed name
+    text_of = lambda i: texts.get('text%02d.maz' % i) or keyed.get(amiga_hash('text%02d.maz' % i))
     text_file = lambda n: b64(named.get(n) or keyed[amiga_hash(n)])
     json.dump({'version': 1, 'mapSheets': map_sheets, 'corak': text_file('corak.bin'), 'quests': text_file('quest.bin'), 'weekdays': weekdays, 'tavern': b64(named.get('tavern.bin', b'')), 'spldesc': b64(named['spldesc.bin']), 'jester': b64(named['jester.bin']), 'awards': b64(named.get('award.bin') or keyed[amiga_hash('award.bin')]), 'mazes': mazes, 'party': b64(party), 'roster': b64(roster),
                'bins': {k: b64(m) for k, m in bins.items()}, 'pictures': pictures, 'monsterPictures': monster_pictures, 'monsterNames': monster_names, 'spellNames': spell_names, 'itemNames': item_names,
                'events': {str(i): b64(m) for i in range(1, 121) for m in [member('maze%02d.evt' % i)] if m},
-               'texts': {str(i): b64(m) for i in range(1, 121) for m in [texts.get('text%02d.maz' % i)] if m},
+               'texts': {str(i): b64(m) for i in range(1, 121) for m in [text_of(i)] if m},
                'seriesOfMap': series_of, 'wallOrder': order, 'series': series, 'skies': skies, 'outdoorSheets': outdoor_sheets},
               open(os.path.join(OUT, 'world.json'), 'w'), separators=(',', ':'))
 

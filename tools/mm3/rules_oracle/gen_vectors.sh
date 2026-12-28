@@ -129,3 +129,6 @@ PY
 # the panel's Bash, Dismiss, View and Map, the little map, the member picker and the picker of saved games
 .venv/bin/python rules42.py vectors/panel-buttons.json.gz --n 40
 .venv/bin/python rules42.py generated/panel-buttons.json.gz --n 400
+# the arena's windows, and the two routines a square's script changes a pack with
+.venv/bin/python rules43.py vectors/arena-windows.json.gz --n 120
+.venv/bin/python rules43.py generated/arena-windows.json.gz --n 1000

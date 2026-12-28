@@ -169,6 +169,8 @@ def gen(rnd, n):
         service = services[len(out) % len(services)]
         e.reset(); e.uc.ctl_flush_tb(); e.shown.clear(); e.waits.clear(); e.loaded.clear(); e.fmts.clear()
         keys = r14.script(rnd, service, n)
+        # a drink, then a tip: chance alone rarely puts the two in this order
+        if service == 'tavern' and len(out) % 12 == 4: keys = [0, 1, 13, 3, 13, 1, 13, 3, 13] + keys[1:]
         nums = [rnd.choice((0, 1, 10, 500)) for _ in range(12)]; yes = [rnd.choice((1, 0)) for _ in range(12)]
         e.keys[:] = keys; e.nums[:] = nums; e.yes[:] = yes
         e.back[:] = [0] * 40; e.events.clear(); e.used = 0
@@ -183,6 +185,13 @@ def gen(rnd, n):
             x.w32(A4V + 0xcba, FAKE + 0x9000)
             for i in range(8):
                 x.w16(A4V + 0x5b96 + 2 * i, 16 * i); x.uc.mem_write(FAKE + 0x9000 + 16 * i, f'sq{i}{rnd.randrange(99)}'.encode() + b'\0')
+            # the tavern's and the jester's text file, which the program finds through a pointer and 16-bit places
+            x.w32(A4V + 0x1f8c, FAKE + 0xa000)
+            for i in range(200):
+                x.w16(A4V + 0x1f90 + 2 * i, 8 * i); x.uc.mem_write(FAKE + 0xa000 + 8 * i, f'tv{i}'.encode() + b'\0')
+            # the counts of tips given out stay inside that file, as the program's own do
+            for i in range(7): x.w8(A4V - 0x3b32 + i, x.r8(A4V - 0x3b32 + i) % 20)
+            for i in range(4): x.w8(A4V - 0xde + 0x340 * i + 0x310, x.r8(A4V - 0xde + 0x340 * i + 0x310) % 100)
             # what the port reads to fill the strings (the emulated `sprintf` reads past the recorder)
             spans = [(CH + 0x130 * k - A4V, 25) for k in range(8)] + [(CH + 0x130 * k + 0x23 - A4V, 1) for k in range(8)] + [(-0x1310, 16)]
             box['pre'] = {d + i: x.uc.mem_read(A4V + d + i, 1)[0] for d, n in spans for i in range(n)}

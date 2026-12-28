@@ -42,9 +42,12 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
   if (!r.ok) throw new Error(`sheets.json: ${r.status}; run \`npm run mm3:extract\``);
   const sheets = await r.json() as ScreenJson;
   const screen = new Uint8Array(320 * 200), image = c.createImageData(320, 200);
+  /** the beat a door's moving picture was last shown at */
+  let doorBeat = 0;
   let last = '', typed = '', asked: Mm3View['ask'] = null, prompted: 'ask' | 'any' | null = null, fighting = false, screenOpen: string | null = null;
   let marked = -1, markedAt = 0;
   let flashed = '', flashAt = 0, flown = -1, flownAt = 0;
+  const stops: { n: number; at: number }[] = [];
   // the pages of a window that appear one by one; a key or a click brings them all
   let revealed = '', revealAt = 0, revealing = false;
   const back = Uint8Array.from(atob(sheets.back), ch => ch.charCodeAt(0));
@@ -444,10 +447,11 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const signing = v.inn?.screen === 'roster';
       if (signing && !innOpen) { const name = ctx.store?.get(gameName()); if (name) saveAsGame(name, v.party); }
       innOpen = signing || (innOpen && v.inn !== null);
+      const landing: { n: number; step: number }[] = [];
       if (sound) {
         // a sound asked for while the browser still holds audio back would be heard late: dropped
         sound.setScene({ map: v.map, service: v.service, dead: v.lost });
-        if (ctx.audio?.unlocked) for (const e of (frame?.events ?? []) as Mm3Event[]) if (e.type === 'sound') sound.effect(e.n);
+        if (ctx.audio?.unlocked) for (const e of (frame?.events ?? []) as Mm3Event[]) if (e.type === 'sound') { if (e.step !== undefined) landing.push({ n: e.n, step: e.step }); else sound.effect(e.n); }
       }
       asked = v.ask;
       prompted = v.ask ? v.shown.prompt ?? null : null;
@@ -457,6 +461,9 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       // a hit or miss shows once, ahead of the loop
       // missiles fly first, one redraw a step; the state is already the one after they landed
       if (v.turn !== flown) { flown = v.turn; flownAt = performance.now(); }
+      // a missile stopped by a wall is heard when the picture has come that far
+      stops.push(...landing.map(s => ({ n: s.n, at: s.step ? flownAt + s.step * FLIGHT_MS : performance.now() })));
+      while (stops.length && stops[0]!.at <= performance.now()) sound?.effect(stops.shift()!.n);
       const at = Math.floor((performance.now() - flownAt) / FLIGHT_MS), flying = at < v.flight.length ? v.flight[at]! : null;
       const hit = JSON.stringify(v.flash);
       if (hit !== flashed || flying) { flashed = hit; flashAt = performance.now(); }
@@ -465,6 +472,11 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const step = v.frames.length > 1 ? Math.floor(performance.now() / 200) % v.frames.length : 0;
       // the figures on the frame move with the same beat
       const turning = v.frame.border.length > 1 ? Math.floor(performance.now() / 200) % v.frame.border.length : 0;
+      // a door's picture moves with that beat too
+      const moving = [...(v.shown.boxes ?? []), v.shown.screen].flatMap(b => Object.values(b?.lists ?? {}).flat()).find(i => i.cycle)?.cycle;
+      const beatNow = moving ? Math.floor(performance.now() / 200) : 0;
+      if (moving?.sound && beatNow !== doorBeat && moving.sound.at.includes(beatNow % moving.frames.length)) sound?.effect(moving.sound.n);
+      doorBeat = beatNow;
       const last2 = v.log.filter(l => !l.startsWith(TOLD)).at(-1) ?? '', said = `${v.log.length}:${last2}:${v.minutes}:${v.fight?.actor}`;
       if (said !== spoken.said) spoken = { said, line: last2, until: performance.now() + REPORT_MS };
       const pages = v.shown.boxes?.find(b => b.reveal);
@@ -483,7 +495,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       if (inn?.dice && !dice) { dice = diceStart(); diceAt = performance.now(); }
       if (!inn?.raw) dice = null;
       if (dice && inn?.dice) while (performance.now() - diceAt >= DICE_MS) { diceStep(dice, inn.dice.wide, inn.dice.tall); diceAt += DICE_MS; if (performance.now() - diceAt > 2000) diceAt = performance.now(); }
-      const key = `${turning}|${onFaces.length ? `b${beat}` : ''}${picking ? `P${picking.marked}` : ''}${v.control ? `${musicOn()}${effectsOn()}` : ''}${dice ? diceAt : 0}:${stands}:${dos ? 'D' : 'A'}${flying ? `m${at}` : showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
+      const key = `${turning}|${beatNow}|${onFaces.length ? `b${beat}` : ''}${picking ? `P${picking.marked}` : ''}${v.control ? `${musicOn()}${effectsOn()}` : ''}${dice ? diceAt : 0}:${stands}:${dos ? 'D' : 'A'}${flying ? `m${at}` : showing ? `f${early}` : step}:${performance.now() < spoken.until}:${performance.now() < pressed.until}:${JSON.stringify(v)}${typed}`;
       if (key === last) return;
       last = key;
       const list = { ...v, draws: showing ?? v.frames[step] ?? v.draws };
@@ -518,6 +530,7 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       const boxes = windows ? (v.shown.boxes ?? []).map(b => (b.reveal ? { ...b, texts: b.texts.slice(0, stands) } : b)) : [];
       // the faces, frames and pictures of the program's windows go to the same layer
       const layer = dos;
+      if (windows) windows.beat = beatNow;
       if (windows) windows.picture = layer ? (into, item) => layer.paint(into, [item], i => i.sheet) : undefined;
       if (windows && v.shown.screen) paintScreenText(screen, windows, v.shown.screen.text, v.shown.screen.lists);
       if (windows && v.sign && !v.fight && !inn) paintScreenText(screen, windows, v.sign.text, v.sign.lists);
@@ -560,8 +573,8 @@ export async function createMm3View(ctx: ViewContext): Promise<ViewSurface> {
       // where the program's windows hold everything, nothing of ours stands beside them
       const full = !!(windows && v.shown.full);
       if (!full && !promptedByGame && ((v.ask && v.ask.kind !== 'inn' && v.ask.kind !== 'create') || v.screen)) {
-        // a town service in the program's windows offers its own buttons
-        const offered = own && v.shown.screen ? [] : keyRow(v);
+        // a town service in the program's windows offers its own buttons, and a notice over it is clicked away anywhere
+        const offered = own && (v.shown.screen || v.shown.areas?.length) ? [] : keyRow(v);
         if (offered.length) {
           let x = 12;
           const rows: [string, string][][] = [[]];

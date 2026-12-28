@@ -136,9 +136,17 @@ keys through the view over several maps with the switch off, on and toggled: the
 A redraw of the whole screen in Node took about 2 to 4 ms with the DOS pictures and 10 to 20 ms with the Amiga's (the
 Amiga path's final loop is the slow part).
 
+## Cell forms and the frame (2026-12-28)
+
+- An Amiga cell does not say how it is stored. 39 run-length cells in 12 files are exactly as long as a raw cell and were
+  read as raw. `amigaForm` tries the run lengths first and asks that they fill the cell and end where it ends. The frame
+  map made with it does not differ in a byte: those frames had kept their usual number either way.
+- The DOS scenery is plain where the frame's ornament reaches into the view. The frame is drawn over the view with every
+  redraw (`R+0x86A8`, game-rules 45.17), so nothing is lost: over 96 views of 8 maps the same 20 of 3,220 ornament pixels
+  differ from the DOS backdrop, all under the compass. Without that pass 2,927 would on average (12 views of 3 maps).
+
 ## Open
 
 - DOS shrink levels and positions for objects and monsters: `MM3.EXE` is packed and its composer was not read.
-- A mouse control for the switch (needs a hook in `tools/remake`).
 - DOS font, title, film; windows' border art.
 - Not compared with the running DOS game.

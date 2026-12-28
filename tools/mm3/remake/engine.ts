@@ -28,6 +28,7 @@ import { serviceOfAsk } from './town.ts';
 import { toEntrance } from '../fight.ts';
 import { statLines, statWords, type StatWords } from './statbox-text.ts';
 import { arena } from '../arena.ts';
+import { arenaShown } from './arena-boxes.ts';
 import { DELAY, panelKey, wizardHelp, type PanelAt } from '../control-panel.ts';
 import { detectList, endingScore, hallWave, identify, payHirelings, saveParty, statBox } from '../rules7.ts';
 import { InnMem, ROSTER_AT, ROSTER_BYTES, runInn, type InnView, type InnWords } from './inn.ts';
@@ -80,7 +81,7 @@ export interface Shownwindows {
   scene?: Mm3View['draws'] | undefined;
 }
 export interface Ask extends Shownwindows { code: number | null; answers: (number | string)[]; kind: AskKind; label: string; window: string[] }
-export type Mm3Event = { type: 'message'; text: string } | { type: 'sound'; n: number }
+export type Mm3Event = { type: 'message'; text: string } | { type: 'sound'; n: number; /** heard after so many steps of the command's flight have been shown */ step?: number }
   /** a button of the control panel that the shell carries out: the switches, the save slots, leaving for the title */
   | { type: 'panel'; what: 'effects' | 'music' | 'save' | 'load' | 'quit' };
 export interface Mm3State {
@@ -280,8 +281,10 @@ export function enterMap(st: Mm3State, map: number, from: number | null) {
 /** the program's one redraw (`OV4+0x0000`) is two: indoors and out */
 /** the steps of a flight of missiles as the redraws of one command drew them, to be played once on screen: not state */
 const flights = new WeakMap<ImageMem, Draw[][]>();
-function redraw(m: ImageMem) {
-  if (m.r8(g(W.outdoors))) redrawOutdoor(m); else redrawIndoor(m);
+function redraw(m: ImageMem, sound: Turn['sound']) {
+  // a missile stopped by a wall is heard when the flight is played that far
+  const o = { sound: (n: number) => sound(n, flights.get(m)?.length ?? 0) };
+  if (m.r8(g(W.outdoors))) redrawOutdoor(m, o); else redrawIndoor(m, o);
   const list = drawList(m);
   if (list.some(d => missileOf(d.sheet) >= 0)) {
     const steps = flights.get(m) ?? [];
@@ -302,7 +305,7 @@ function meet(st: Mm3State, turn: Turn) {
 function ending(st: Mm3State, turn: Turn) {
   const { m } = st;
   turn.say(lost(m) ? 'The whole party has fallen. Load a saved game or start a new one.' : 'The fight is over.');
-  redraw(m);
+  redraw(m, turn.sound);
 }
 
 /** the hand-out's window while a square or a step waits on it */
@@ -315,7 +318,7 @@ function fightHost(st: Mm3State, turn: Turn): FightHost {
   const { m } = st;
   const name = (i: number) => member(m, i).name;
   return {
-    redraw: () => redraw(m),
+    redraw: () => redraw(m, turn.sound),
     load: missileMark,
     time: () => passTime(st, 1, turn),
     // the screens of a command are answered by `fight`; the opening of a fight has none
@@ -409,7 +412,7 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
     say: (text, quiet) => { if (quiet) told_lines.add(events.length); events.push({ type: 'message', text }); },
     ask: () => { throw new Error('no question in a fight'); },
     page: shown => { found = { ...shown, boxed: true, full: true }; host.nextKey({ screen: 'key' }); found = null; },
-    sound: n => events.push({ type: 'sound', n }),
+    sound: (n, step) => events.push({ type: 'sound', n, ...(step === undefined ? {} : { step }) }),
     time: minutes => passTime(st, minutes, turn),
   };
   const emit = () => {
@@ -525,7 +528,11 @@ function fight(st: Mm3State, code: number, out: Mm3Event[], sub: Sub | null = nu
   const now = m.r8(g(W.map));
   if (now !== loaded) load(now);
   if (now !== map || m.r16(g(W.x)) !== at) command(st, null, [], out);
-  else redraw(m);
+  else {
+    const said = events.length;
+    redraw(m, turn.sound);
+    out.push(...events.slice(said));
+  }
 }
 
 /** the screen a command is waiting at, in our own words */
@@ -660,7 +667,7 @@ class NeedInput extends Error {
 interface Turn {
   /** `told`: the program's own window says it, so our line goes to the shell's log but is not drawn on the picture */
   say(t: string, told?: boolean): void;
-  ask(kind: AskKind, label: string): number | string; sound(n: number): void; time(minutes: number): void;
+  ask(kind: AskKind, label: string): number | string; sound(n: number, step?: number): void; time(minutes: number): void;
   /** a window of the program's over what stands, until a key */
   page(shown: Page): void;
 }
@@ -809,16 +816,23 @@ function arrive(st: Mm3State, turn: Turn) {
         const r = arena(m, {
           enter: () => {
             io.screen(['The arena. Its fights grow with each one won.', 'Go in and fight? (Y / N)']);
+            arenaShown(m, { at: 'door' }, io.boxes);
             const yes = Number(turn.ask('yesno', 'The arena. (Y / N)')) !== 0;
             io.screen([]);
             return yes;
+          },
+          told: stage => {
+            io.screen([]);
+            arenaShown(m, stage, io.boxes);
+            turn.ask('key', 'Press a key.');
+            io.screen([]);
           },
           loadMap: () => io.loadMap(m.r8(g(-0x1665))),
           entrance: () => toEntrance(m),
           pictures: (slot, type) => { st.pictures[5 + slot] = world.monsterPictures[String(type)] ?? ''; },
         });
-        if (r.how === 'won') turn.say(`The arena is won: ${r.wins} in all, and ${r.wins * 1000} experience to each.`);
-        else if (r.how === 'unfinished') turn.say('The arena\'s fight is not finished.');
+        if (r.how === 'won') turn.say(`The arena is won: ${r.wins} in all, and ${r.wins * 1000} experience to each.`, !!io.boxes);
+        else if (r.how === 'unfinished') turn.say('The arena\'s fight is not finished.', !!io.boxes);
       },
       inn: () => {
         saveAtSignIn(st);
@@ -850,9 +864,9 @@ function arrive(st: Mm3State, turn: Turn) {
     if (runSquare(m, io)) loadSquares(st, m.r8(g(W.map)));
   }
   recoverMonsters(m);
-  redraw(m);
+  redraw(m, turn.sound);
   // a step leaves the monsters' turn pending; the program takes it a few redraws later
-  if (m.r8(g(-0x32e0))) { monstersAct(m, fightHost(st, turn)); redraw(m); }
+  if (m.r8(g(-0x32e0))) { monstersAct(m, fightHost(st, turn)); redraw(m, turn.sound); }
   meet(st, turn);
   m.w8(g(W.events), 0);
 }
@@ -956,7 +970,7 @@ function command(st: Mm3State, code: number | null, answers: (number | string)[]
       if (used < answers.length) return answers[used++]!;
       throw new NeedInput(kind, label, st.window, { ...st.shown, scene: viewOf(st).draws });
     },
-    sound: n => out.push({ type: 'sound', n }),
+    sound: (n, step) => out.push({ type: 'sound', n, ...(step === undefined ? {} : { step }) }),
     time: minutes => passTime(st, minutes, turn),
   };
   st.window = [];
@@ -1291,7 +1305,7 @@ export const COVERAGE: CoverageRow[] = [
   { area: 'monsters moving towards the party (indoors)', grade: 'harness', note: 'when the move runs after a step is code-read; their shots are resolved by the volley' },
   { area: 'square events: scripts, their field tests, gifts and takes', grade: 'harness', note: 'runner and field routines; how the engine answers their calls is code grade' },
   { area: 'town services: smithy (buy, sell, repair, identify), guild, training, temple, bank, inn, tavern, jester, shop restocking', grade: 'harness', note: 'whole screens with keys; the pages are ours, and after signing in the party walks out again' },
-  { area: 'the arena', grade: 'harness', note: 'the routine whole; its question and words are ours' },
+  { area: 'the arena', grade: 'harness', note: 'the routine whole, and its windows at every key wait' },
   { area: 'the ending: the item test and the score', grade: 'harness', note: 'the party saved, marked and scored, the time played in it (wall clock; its keeping is read, not run)' },
   { area: 'the ending film', grade: 'harness', note: 'the list of requests and the two painters; the printer, fades, waits and sound on screen are read, not compared' },
     { area: 'the title and its menu, the lost party\'s scene', grade: 'harness', note: 'lists of requests on made-up numbers; the windows\' frames and line places are ours; the check out of the manual is left out; the shell\'s save slots stand for the program\'s files' },

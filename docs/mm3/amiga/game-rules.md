@@ -714,7 +714,10 @@ An outgoing flight ends where it is blocked, without being drawn: indoors by the
 and `0x7032` for the party's square, then `0x7084`/`0x7035`, `0x708B`/`0x7038`, `0x7094`/`0x703D`); out of doors by the
 wall kinds 1, 3, 5, 6, 7, 8, 11 of the nearer of two squares ahead, or raised ground on the farther (`A4-0x33A6` says
 the party already stands high). One that is drawn moves on: out 1, 2, 3, 4, gone; in down to 0. When no slot is left
-and `A4+0xDCA` holds a picture, the composer frees it and clears `A4-0x33AB`. Sound 9 on a block is not ported here.
+and `A4+0xDCA` holds a picture, the composer frees it and clears `A4-0x33AB`. Each slot stopped that way
+asks for sound 9 once (four places indoors, four out of doors), an incoming flight never. **harness** (round 37: the
+sounds of 240 made-up views equal; muted, the comparison fails). The engine plays it when the flight has been shown that
+far; the other uses of sound 9 are blocked steps, already in.
 
 **Pictures** (code). `pow<n>.icn`: a monster's shot by its class (`A4-0x53C8` over `A4-0x5D42`), class 12 the shared
 `pow12.icn`; the party's arrows `pow11.icn`; a spell by its animation number. `pow11` and `pow12` are loaded with the
@@ -799,8 +802,7 @@ The time played is `A4-0x1300` plus the seconds since the session's start (`R+0x
 the sum and starts the session again (read). The remake counts it the same way by the wall clock (2026-12-27).
 
 **In the remake, ours:** the
-game goes on where the party stands instead of at the title menu (the film has since been ported, section 41), the arena's
-question and words, the windows of the two spells, the letters for the twenty boxes, and the reload of a second wave's pictures
+game goes on where the party stands instead of at the title menu (the film has since been ported, section 41), the windows of the two spells, the letters for the twenty boxes, and the reload of a second wave's pictures
 when a map is entered again. Spell-driven map changes (returning to the entrance, travel to another map, the rest of
 Super Shelter) were recorded by the ports and ignored by the engine until now; they are answered (code grade). The one
 question a rest may ask is answered yes inside Super Shelter. A square's find with every pack full now opens the item
@@ -964,9 +966,11 @@ saves, loads and gets on. Two things it met were taken back to the program:
 | Control panel (load, save, music, effects, delay, quit, the wizard's help) | `OV4+0xB90C` | 50,1C,B0,78 | keys, buttons | in (45.13) |
 | Casting screen and the spells' own windows | `OV8` (about 10 calls) | E2,0,5D,92 and others | keys | in (45.11) |
 | Roster, creation | `OV3+0x776`, `OV6+0xA1C` | several | keys, places | in (45.14) |
-| Short notices (not enough, warnings, whom, hirelings' pay) | root `0xBEF6`, `OV4+0x808E`, `+0xB6F8`, `+0xC704`, `OV7` | 32,4C,D8,30 and near | key | item screen, not-enough, shut door and full packs (45.5), rest, pay and turned back (45.15) in; dismissing a member and a few program-only messages have no counterpart |
+| Short notices (not enough, warnings, whom, hirelings' pay) | root `0xBEF6`, `OV4+0x808E`, `+0xB6F8`, `+0xC704`, `OV7` | 32,4C,D8,30 and near | key | item screen, not-enough, shut door and full packs (45.5), rest, pay and turned back (45.15) in; dismissing a member in (45.16); what is left is the program's own debug and file-error messages |
 | Confirm dialog | `R+0x8A40` | 4B,24,AA,7E or 63,3B,8A,52 | Y, N, Esc | the item screen's (45.5), the control panel's (45.13) and the rest's (45.15) in |
-| Load-game picker, Corak's notes, memory and error screens, debug screens | root, `OV4+0xC068`, `+0xC9FA` | | | not ported |
+| Load-game picker | root, `OV4+0xC068` | | keys, places | in (45.16) |
+| Arena | `OV5+0x2858` | 8,8,D8,84 | yes / no, any key | in (45.18) |
+| Memory, error and debug screens | root, `OV4+0xC9FA` | | | no counterpart |
 | Check out of the manual | `OV3+0x40` | | | left out on purpose, never read |
 
 ### 45.3 In the engine
@@ -975,20 +979,22 @@ saves, loads and gets on. Two things it met were taken back to the program:
 
 ### 45.4 The town services (round 27)
 
-- A door (`OV5+0x206`): the picture named by the data table `A4-0x436E` with `.out`, frame at (8,8) of the view; the two buttons in the panel; the bottom box with the square's string whose number is the place (training 0, smithy 1, temple 2, tavern 3, inn 4, guild 5, bank 6). The program then animates the picture; the remake shows frame 0.
+- A door (`OV5+0x206`): the picture named by the data table `A4-0x436E` with `.out`, frame at (8,8) of the view; the two buttons in the panel; the bottom box with the square's string whose number is the place (training 0, smithy 1, temple 2, tavern 3, inn 4, guild 5, bank 6). The program then animates the picture (45.18).
 - The column (0xE2,0,0x5D,0x92) holds one composed page: training, temple, smithy, bank, tavern. The bank's deposit and withdraw stand in a second window (0xE2,0x1A,0x5D,0x78) with its three buttons moved up (`OV5+0x4FE`). A sum of a million or more is printed in millions (`OV5+0x2618`). This program's `sprintf` takes every argument as a long.
 - Click areas: x, y, width, height tables at `A4-0x31BE` (training), `-0x31F4` (bank), `-0x3182` (the others); the area's number is the key code. **code**.
-- Compared (`rules29.py`, made-up strings): 300 whole runs, 3,815 key waits, windows (all eight words) and their words equal, 0 different; null controls (another member, a moved window, a changed string) fail. **harness** for training, temple, smithy, bank, tavern menu and its three replies. The tavern's rumour and tip box, the food question, the jester's window, pictures, buttons and click areas are **code** grade; none was compared with the running game.
-- Not ported: the guild's windows, the smithy's item screen (`OV7`), the arena, the short notices `R+0xBEF6` / `OV4+0xB6F8` and the confirm dialog `R+0x8A40`: these stay our panels. Port: `tools/mm3/service-windows.ts`, `remake/town-windows.ts`.
+- Compared (`rules29.py`, made-up strings): 300 whole runs, 4,300 waits (3,815 before round 37), windows (all eight words) and their words equal, 0 different; null controls (another member, a moved window, a changed string) fail. **harness** for training, temple, smithy, bank, tavern menu and its three replies. Since round 37 also the food question, the tavern's tip and rumour boxes and the jester's window. Pictures, buttons and click areas are **code** grade; none was compared with the running game.
+- The food question closes the column and stands alone in the bottom box with the two buttons in the panel; under a tip the column still shows the gold from before it was paid. Port: `tools/mm3/service-windows.ts`, `remake/town-windows.ts`.
 
 ### 45.5 Notices and the item screen's questions (round 28)
 
 - `R+0xBEF6(text)`: window (0x2A,0x4C,0xE0,0x30; 1, 0x96, 4, 0x18) opened with a fixed root string and the text printed into it; any key. `OV4+0xB6F8(what, side, how)`: window (0x32,0x4C,0xD8,0x30), "not enough" (`how` 0) or "nothing to move" (1), words from two data-segment lists. `R+0x8A40(text, 0)`: window (0x63,0x3B,0x8A,0x52), a list of two answer buttons named in the string; Y, N, Esc or a button.
 - Item screen (overlay 7): the item's name `OV7+0x05CC`; "which item?" (0x32,0x67,0xD8,0x24), words by command and mode (`A4-0x455E`, 7 counts as 0); class refusal `OV7+0x087A` and worn-thing clashes `OV7+0x2764` in their own 0x32 window; the sell, buy, repair, identify and discard questions; the other messages through `R+0xBEF6`. A not-enough notice waits for its own key inside a deal.
 - Compared (`rules30.py`, every string overwritten by made-up text of the same length): 220 whole item screens, 1,157 windows at a key wait, all eight open words and the texts, 0 different; 12 short notices equal. Null controls (every string changed, another member) fail. **harness**. Correction: the item screen port went on after a not-enough notice without its key; `rules13.py --venue` now runs the notice and the vectors are regenerated.
-- In play: the smithy's and every item screen's notices and questions, a service's not-enough and nothing-to-move notices (now a key wait), shut bank, tavern, guild, temple and smithy, and full food packs (the choice of these strings by service is **code**). Click places of the two answers are **code**. Under them the list of things is still our panel.
+- In play: the smithy's and every item screen's notices and questions, a service's not-enough and nothing-to-move notices (now a key wait), shut bank, tavern, guild, training hall and smithy, and full food packs (the choice of these strings by service is **code**). Click places of the two answers are **code**. Under them the list of things is still our panel.
 - Under them the page is now the program's (45.6).
-- Not ported: the "blocked" notice of a service; the notices of squares, rest, wages, the inn and the fight; the confirm askers outside the item screen.
+
+> **Correction (round 37):** the string at `OV5+0x203A` belongs to the training hall (`OV5+0x1DAA`), not to the temple, which
+> never shuts. Until now the training hall at night showed our own words and waited for nothing.
 
 ### 45.6 The item screen's page (round 29)
 
@@ -1179,3 +1185,24 @@ the slot's name on the file line; two lines of report after a bash.
 - **Fault mended:** some outdoor lists name a picture that is empty or missing in its sheet. Mirrored, such an empty picture made our painter
   loop for ever, which froze the page; it depended on the step of the animation being drawn. It is left out now (`paint.ts`;
   what the program's blitter does with one is not known).
+
+### 45.18 The arena, the doors' pictures, a pack changed by a square (round 37)
+
+- **Arena** (`OV5+0x2858`): the door is the service door's routine in its form for place 7: window (8,8,0xD8,0x84) with the
+  picture in its frame, the square's question and the two buttons. Yes and no are each answered by words in the same window
+  and a key; a fight left unfinished and a won one by the speaker's window (`OV5+0x23B2`) and a key. Compared
+  (`rules43.py`, made-up state and strings): 1,000 whole runs, 2,042 waits, windows, words and picture lists equal, 0
+  different; 120 of them committed. Null controls (words, window, picture place, number of wins, the answer) fail.
+  **harness** (`arena-windows.ts`, `remake/arena-boxes.ts`). After a win the program brings the view back in five steps of a
+  print; not ported (presentation).
+- **The arena's words** come from a text file the archive holds without a listed name; the extractor had left it out, so
+  the windows stood empty. It is found by its hash now, like the pictures (`extract.py`).
+- **Doors' pictures** (`OV5+0x0000`, **code**): each pass of the wait loop draws the figures on the frame and the next
+  frame of the picture, from a table of the data segment with 8 to 19 entries (`A4-0x3BAF`, `-0x3BA7`, `-0x3B94`,
+  `-0x3B87`, `-0x3B7A`, `-0x3B6F`; the smithy counts 0 to 11, the arena keeps each of four frames four passes). The guild is
+  heard (sound 0x18) at two of its steps. The tables are read from the user's program; 200 ms a step is ours, as for the
+  figures. Speakers' faces stand still, in the program too.
+- **Pack changes in square scripts**: `OV4+0xF08A` (clear a place) and `OV4+0xEFBA` (close the gaps) equal the program on
+  1,000 made-up records, **harness**. They were ports from the listing before.
+- All callers of the notice, the asker and the second notice (`R+0xBEF6`, `R+0x8A40`, `OV4+0xB6F8`) are now either in or
+  the program's own debug, memory and file-error messages (census of the listing, **code**).

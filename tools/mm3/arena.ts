@@ -6,9 +6,13 @@ import { g, type Mem } from './rules-mem';
 import { CHAR0, CHAR_SIZE, randRange } from './rules.ts';
 import { leave } from './services.ts';
 
+/** a wait of the arena's (`arena-windows.ts`): the question, the words that answer it, and the speaker after a fight */
+export type ArenaStage = { at: 'door' } | { at: 'reply'; yes: boolean } | { at: 'unfinished' } | { at: 'won'; wins: number };
 export interface ArenaHost {
   /** the question at the door; false = not taken up */
   enter(): boolean;
+  /** a window that waits for any key */
+  told?(stage: Exclude<ArenaStage, { at: 'door' }>): void;
   /** `OV4+0x97E6`: the party is on the map of `A4-0x1665`, which is loaded */
   loadMap(): void;
   /** `OV4+0x60`: the map's entrance */
@@ -38,6 +42,7 @@ export function arena(m: Mem, h: ArenaHost, o: ArenaOpts = {}): ArenaEnd {
   if (count) {
     for (let i = 0; i < count; i++) {
       if (((m.r16(g(0xdee) + 2 * i) | m.r16(g(0xf42) + 2 * i)) & 0xff) !== 0x80) {
+        h.told?.({ at: 'unfinished' });
         centre(); h.entrance();
         return { how: 'unfinished' };
       }
@@ -48,6 +53,7 @@ export function arena(m: Mem, h: ArenaHost, o: ArenaOpts = {}): ArenaEnd {
       m.w32(chr(i) + 0x12c, (m.r32(chr(i) + 0x12c) + wins * (1000 + (o.plus ?? 0))) >>> 0);
     }
     const wins = m.r8(chr(0) + 0x4e);
+    h.told?.({ at: 'won', wins });
     m.w8(g(-0x1665), 1);
     m.w8(g(MONSTERS), 0);
     const was = m.r8(g(-0x104a));
@@ -59,7 +65,9 @@ export function arena(m: Mem, h: ArenaHost, o: ArenaOpts = {}): ArenaEnd {
     return { how: 'won', wins };
   }
 
-  if (!h.enter()) {
+  const yes = h.enter();
+  h.told?.({ at: 'reply', yes });
+  if (!yes) {
     away(); h.entrance();
     return { how: 'declined' };
   }

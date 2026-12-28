@@ -16,11 +16,15 @@ describe.skipIf(!present)('mm3 missiles in the view against the program', () => 
   const all = (present ? load('missiles') : { indoor: [], outdoor: [] }) as any;
   for (const v of [...all.indoor, ...all.outdoor]) for (const a of v.rom ?? []) v.init[a] = data!.at(a - 0x207ffe);
   const A4 = 0x207ffe;
-  const same = (v: any, redraw: (m: any) => void, patch: Record<number, number> = {}) => {
+  /** the sounds of stopped flights; the redraw's other one belongs to what lies on the party's square (`objectHere`, loop.ts) */
+  const stops = (v: any) => (v.sounds as number[]).filter(n => n !== 0);
+  const same = (v: any, redraw: (m: any, o?: any) => void, patch: Record<number, number> = {}, mute = false) => {
     const init = { ...v.init };
     for (const [d, x] of Object.entries(patch)) if (A4 + Number(d) in init) init[A4 + Number(d)] = x;
     const m = new StrictMem(init, v.wpre);
-    try { redraw(m); } catch { return false; }
+    const heard: number[] = [];
+    try { redraw(m, mute ? {} : { sound: (n: number) => { heard.push(n); } }); } catch { return false; }
+    if (JSON.stringify(heard) !== JSON.stringify(stops(v))) return false;
     const got = m.changes() as Record<string, number>, keys = new Set([...Object.keys(got), ...Object.keys(v.fin)]);
     for (const k of keys) if (got[k] !== v.fin[k]) return false;
     return true;
@@ -29,6 +33,11 @@ describe.skipIf(!present)('mm3 missiles in the view against the program', () => 
     it(`${name}: the same list, slots and picture`, () => {
       expect(all[name].length).toBe(120);
       expect(all[name].filter((v: any) => !same(v, redraw)).length).toBe(0);
+    });
+    it(`${name}: a stopped flight is heard, once each (null control: without the sound those views differ)`, () => {
+      const stopped = all[name].filter((v: any) => stops(v).length);
+      expect(stopped.length).toBeGreaterThan(30);
+      expect(stopped.filter((v: any) => same(v, redraw, {}, true)).length).toBe(0);
     });
     it(`${name}: turning the direction of flight round differs (null control)`, () => {
       const turned = all[name].filter((v: any) => same(v, redraw, { [-0x33a9]: v.init[A4 - 0x33a9] ? 0 : 1 })).length;

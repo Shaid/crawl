@@ -24,7 +24,13 @@ export const SHEET = { wall1: 0xc6a, wall2: 0xc6e, wall3: 0xc72, wall4: 0xc76, s
 const s8 = (v: number) => (v << 24) >> 24;
 const s16 = (v: number) => (v << 16) >> 16;
 const u8 = (m: Mem, d: number) => m.r8(g(d));
-export interface ViewOpts { noLight?: boolean; noOcclusion?: boolean; oneFrameTorch?: boolean }
+export interface ViewOpts {
+  noLight?: boolean; noOcclusion?: boolean; oneFrameTorch?: boolean;
+  /** a sound the composer asks for (`R+0x971C`) */
+  sound?: ((n: number) => void) | undefined;
+}
+/** a missile stopped by a wall */
+const STOPPED = 9;
 
 /** `OV4+0x778`: clear the view's flags; `0xA7A`: the light; `0xAE0`: sample the walls ahead */
 export function sampleView(m: Mem, o: ViewOpts = {}): void {
@@ -94,13 +100,13 @@ const FLIGHT = [
 /**
  * The missiles of one depth (`k` = 3 farthest .. 0 the party's square): eight slots at `A4+0x21E8` (0 = free, else the
  * step 1..4), with the step less one noted at `-0x333A` as the redraw began. A missile going out (`A4-0x33A9` clear)
- * ends at a wall; each one drawn moves on a step, out (1, 2, 3, 4, gone) or in (down to 0).
+ * ends at a wall, with a sound; each one drawn moves on a step, out (1, 2, 3, 4, gone) or in (down to 0).
  */
-function missiles(m: Mem, list: List, k: number, stopped: (walls: readonly number[], ahead: readonly number[]) => boolean): void {
+function missiles(m: Mem, list: List, k: number, stopped: (walls: readonly number[], ahead: readonly number[]) => boolean, sound?: ViewOpts['sound']): void {
   const { walls, ahead } = FLIGHT[k]!;
   for (let i = 0; i < 8; i++) {
     if (!u8(m, 0x21e8 + i) || u8(m, 0x333a + i) !== k) continue;
-    if (!u8(m, -0x33a9) && stopped(walls, ahead)) { m.w8(g(0x21e8 + i), 0); continue; }
+    if (!u8(m, -0x33a9) && stopped(walls, ahead)) { m.w8(g(0x21e8 + i), 0); sound?.(STOPPED); continue; }
     list.sheet(MISSILE_SHEET);
     const arrow = m.r16(g(-0x351a)) !== 0;
     list.put(u8(m, -0x3361 - 18 * k + i), u8(m, -0x3358 - 18 * k + i), (k << 8) | (arrow ? 0 : i % 2), arrow ? (i % 2) * 3 + (k % 3) : k % 3);
@@ -130,19 +136,19 @@ export function composeIndoor(m: Mem, o: ViewOpts = {}): void {
   list.run(GROUND);
   const walled = (walls: readonly number[]) => walls.some(d => u8(m, d) !== 0);
   layer(m, list, FAR, FAR_MONSTERS);
-  missiles(m, list, 3, walled);
+  missiles(m, list, 3, walled, o.sound);
   list.sheet(SHEET.wall3);
   list.run(MIDDLE);
   layer(m, list, MID, MID_MONSTERS);
-  missiles(m, list, 2, walled);
+  missiles(m, list, 2, walled, o.sound);
   list.sheet(SHEET.wall2);
   list.run(WALLS_FAR);
   layer(m, list, NEAR, NEAR_MONSTERS);
-  missiles(m, list, 1, walled);
+  missiles(m, list, 1, walled, o.sound);
   list.sheet(SHEET.wall1);
   list.run(WALLS_NEAR);
   layer(m, list, [HERE], HERE_MONSTERS);
-  missiles(m, list, 0, walled);
+  missiles(m, list, 0, walled, o.sound);
   list.word(0xffff); list.word(0); list.word(0);
   landed(m);
 }
@@ -160,7 +166,7 @@ export function redrawIndoor(m: Mem, o: ViewOpts = {}): void {
  * bits 4-6 pick one of the map record's ground pictures, 0 is water), what stands on 23 of them (bits 0-2) and the four
  * layers of objects and monsters between.
  */
-export function composeOutdoor(m: Mem, o: { plainGround?: boolean; noThings?: boolean } = {}): void {
+export function composeOutdoor(m: Mem, o: { plainGround?: boolean; noThings?: boolean; sound?: ViewOpts['sound'] } = {}): void {
   for (let i = 0; i < 8; i++) m.w8(g(0x333a + i), u8(m, 0x21e8 + i) - 1);
   const count = (d: number) => m.w8(g(d), ((u8(m, d) + 1) & 0xff) % 18);
   count(-0x332b); count(-0x332a); count(-0x3329);
@@ -182,7 +188,7 @@ export function composeOutdoor(m: Mem, o: { plainGround?: boolean; noThings?: bo
   };
   const layers = [[FAR, FAR_MONSTERS], [MID, MID_MONSTERS], [NEAR, NEAR_MONSTERS], [[HERE], HERE_MONSTERS]] as const;
   for (const row of OUTDOOR) {
-    if ('layer' in row) { const [objects, monsters] = layers[row.layer]!; layer(m, list, objects, monsters); missiles(m, list, 3 - row.layer, blocked); }
+    if ('layer' in row) { const [objects, monsters] = layers[row.layer]!; layer(m, list, objects, monsters); missiles(m, list, 3 - row.layer, blocked, o.sound); }
     else if ('ground' in row) {
       const kind = o.plainGround ? 0 : read(row.ground, 0x70) >> 4;
       list.sheet(kind ? sheet(kind) : SHEET.water);

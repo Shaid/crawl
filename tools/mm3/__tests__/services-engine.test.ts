@@ -53,11 +53,21 @@ describe.skipIf(!present)('mm3 town services in the engine', () => {
     }
   });
 
+  it('moves the picture behind each door, by the frames of the user\'s program', () => {
+    for (const [service, minutes] of [[BANK, 600], [SMITHY, 600], [TAVERN, 1300], [TRAINING, 600]] as const) {
+      const st = atDoor(service, minutes);
+      const moving = Object.values(engine.view(st).shown.screen!.lists).flat().filter(i => i.cycle);
+      expect(moving.length, `service ${service}`).toBe(1);
+      const { frames } = moving[0]!.cycle!;
+      expect(new Set(frames).size, `service ${service}`).toBeGreaterThan(3);
+      expect(Math.max(...frames), `service ${service}`).toBeLessThan(32);
+    }
+  });
+
   it('keeps shut doors shut', () => {
     for (const [service, minutes] of [[BANK, 100], [SMITHY, 100], [TAVERN, 600], [TRAINING, 100]] as const) {
       const st = atDoor(service, minutes);
-      // the program's notice waits for a key; where its words are not established (the training hall) nothing waits
-      if (service === TRAINING) { expect(st.ask, `service ${service}`).toBeNull(); continue; }
+      // the program's notice waits for a key
       expect(st.ask?.kind, `service ${service}`).toBe('svc');
       expect(engine.view(st).shown.boxes?.length, `service ${service}`).toBe(1);
       steps(st, key(27));

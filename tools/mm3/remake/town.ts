@@ -71,7 +71,8 @@ function lines(m: ImageMem, s: ServiceScreen, words: Words, notes: readonly stri
     else out.push(`${s.stage === 'deposit' ? 'Deposit' : 'Withdraw'}. O: gold, E: gems, Esc: back.`);
     out.push(`Party: ${purse}`, `Bank: Gold ${m.r32(g(-0x1310))}   Gems ${m.r32(g(-0x130c))}`);
   } else if (s.service === 'tavern') {
-    if (s.stage === 'menu') out.push('The tavern. F1-F8 or 1-8: who; Esc: leave.', `${purse}   Food ${food}`, `${name}:`, 'D: a drink (1 gold)   F: food', 'T: tip the barman (1 gold)   R: rumours');
+    if (s.stage === 'food') out.push(`Food for the road costs ${m.r16(g(-0x3b3c) + 2 * (m.r8(g(-0x1665)) - 1))} gold. Buy it? (Y / N)`);
+    else if (s.stage === 'menu') out.push('The tavern. F1-F8 or 1-8: who; Esc: leave.', `${purse}   Food ${food}`, `${name}:`, 'D: a drink (1 gold)   F: food', 'T: tip the barman (1 gold)   R: rumours');
     else {
       const said = s.info!.said!;
       out.push(said === 'good' ? `${name} enjoys the drink.` : said === 'drunk' ? `${name} is too drunk for that.` : said === 'drink' ? 'The barman wants a drink bought first.' : words.tavern(s.info!.string!), '(any key)');
@@ -152,7 +153,7 @@ export interface TownHost {
 }
 
 /** `OV5`'s strings for a shut door, by service, and for full food packs */
-const SHUT: Partial<Record<string, number>> = { bank: 0x9ce, tavern: 0x1588, guild: 0xe98, temple: 0x203a, smithy: 0x2360 };
+const SHUT: Partial<Record<string, number>> = { bank: 0x9ce, tavern: 0x1588, guild: 0xe98, training: 0x203a, smithy: 0x2360 };
 const FOOD_FULL = 0x15fc;
 
 /** the program's window for a notice of a service; null where its words are not established */
@@ -177,14 +178,16 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
     return 0;
   }
   let notes: string[] = [];
-  const block = (bytes: Uint8Array) => { let parts: string[] | null = null; return (i: number) => plain((parts ??= new TextDecoder('latin1').decode(bytes).split('\0'))[i] ?? ''); };
-  const words: Words = { tavern: block(io.tavern), spell: host.spellName, about: block(io.spldesc), joke: block(io.jester) };
+  const block = (bytes: Uint8Array) => { let parts: string[] | null = null; return (i: number) => (parts ??= new TextDecoder('latin1').decode(bytes).split('\0'))[i] ?? ''; };
+  /** the texts as they stand, with their line breaks and codes: what the program's windows print */
+  const raw: Words = { tavern: block(io.tavern), spell: host.spellName, about: block(io.spldesc), joke: block(io.jester) };
+  const words: Words = { tavern: i => plain(raw.tavern(i)), spell: host.spellName, about: i => plain(raw.about(i)), joke: i => plain(raw.joke(i)) };
   // the program's windows where they are ported; a word of ours stays beside them in our own panel
   let current: ServiceScreen | null = null;
   const show = (s: ServiceScreen) => {
     current = s;
     io.screen(lines(m, s, words, notes));
-    const shown = io.boxes && townShown(m, s, io.boxes, words);
+    const shown = io.boxes && townShown(m, s, io.boxes, raw);
     if (shown) io.boxes!.service(shown, notes.length === 0);
   };
   const key = (s: ServiceScreen) => {
@@ -204,9 +207,9 @@ export function runTown(m: ImageMem, io: SquareIo, n: number, host: TownHost): n
       // the prompt goes into the side window, and the typed number after it
       if (io.boxes) { io.boxes.print(io.boxes.string(5, 0x757)); io.boxes.prompt(); }
       const v = Math.max(0, Math.trunc(Number(io.ask('text', AMOUNT)) || 0)); notes = []; return v >>> 0; },
-    confirm: () => {
-      const price = m.r16(g(-0x3b3c) + 2 * (m.r8(g(-0x1665)) - 1));
-      io.screen([`Food for the road costs ${price} gold. Buy it? (Y / N)`, ...notes]);
+    confirm: s => {
+      show(s);
+      // `OV4+0x13C2E(0)`: the two buttons in the panel
       io.boxes?.prompt();
       const v = Number(io.ask('yesno', FOOD));
       notes = [];

@@ -2,10 +2,10 @@
 import { buttonRects } from '../frame.ts';
 import { g } from '../rules-mem.ts';
 import type { ImageMem } from '../image-mem.ts';
-import { ANSWERS, BANK, COLUMN, PANEL, PICTURE, PLACE, SPELLS_A, SPELLS_B, TRAIN, serviceWindows, sprintf, type ServiceWords } from '../service-windows.ts';
+import { ANSWERS, BANK, COLUMN, PANEL, PICTURE, PLACE, SPELLS_A, SPELLS_B, TRAIN, doorCycle, serviceWindows, sprintf, type ServiceWords } from '../service-windows.ts';
 import { itemWords } from './item-boxes.ts';
 import type { ServiceScreen } from '../services.ts';
-import { readList, type Box, type ListItem } from './boxes.ts';
+import { FORMAT, readList, type Box, type ListItem } from './boxes.ts';
 import type { SquareIo } from './squares.ts';
 
 export interface TownShown {
@@ -60,8 +60,8 @@ export function townShown(m: ImageMem, s: ServiceScreen, host: NonNullable<Squar
     return { x: x!, y: y!, w: wd!, h: h!, pen: pen!, style: (style! << 16) >> 16, frame: frame !== 0xffff, texts: win.texts, lists: own };
   });
   const door = picture ? {
-    text: sprintf(host.string(5, DOOR_PICTURE), [handle(PICTURE), 0]) + (s.stage === 'door' ? sprintf(host.string(5, DOOR_BUTTONS), [handle(PANEL)]) : ''),
-    lists: { [handle(PICTURE)]: readList(m, PICTURE, [picture]), [handle(PANEL)]: readList(m, PANEL, ['global.icn', 'confirm2.icn']) },
+    text: sprintf(host.string(5, DOOR_PICTURE), [handle(PICTURE), 0]) + (s.stage === 'door' ? sprintf(host.string(5, DOOR_BUTTONS), [handle(PANEL)]) : s.stage === 'food' ? sprintf(host.string(FORMAT.events, FORMAT.buttons), [handle(PANEL)]) : ''),
+    lists: { [handle(PICTURE)]: readList(m, PICTURE, [picture]).map(i => ({ ...i, cycle: doorCycle(m, place!) })), [handle(PANEL)]: readList(m, PANEL, ['global.icn', 'confirm2.icn']) },
   } : null;
   let areas: TownShown['areas'] = [];
   const anywhere = [{ rect: [0, 0, 320, 200] as [number, number, number, number], code: 13 }];
@@ -72,7 +72,7 @@ export function townShown(m: ImageMem, s: ServiceScreen, host: NonNullable<Squar
     // read about, any key closes it (a yes would buy)
     const sizes = buttonRects(m, g(ANSWER_SIZES[0]), g(ANSWER_SIZES[1]), g(ANSWER_SIZES[2]), g(ANSWER_SIZES[3]));
     areas = s.info!.browse ? anywhere : ANSWER_X.map((x, code) => ({ rect: [x, ANSWER_Y, sizes[code]?.[2] || 0x18, sizes[code]?.[3] || 0x14] as [number, number, number, number], code }));
-  } else if (s.stage !== 'door' && s.service !== 'jester') {
+  } else if (s.stage !== 'door' && s.stage !== 'food' && s.service !== 'jester') {
     const t = s.service === 'training' ? AREAS.training : s.service === 'bank' ? AREAS.bank : AREAS.other;
     areas = buttonRects(m, g(t[0]), g(t[1]), g(t[2]), g(t[3])).map((rect, code) => ({ rect: rect as [number, number, number, number], code }));
   }

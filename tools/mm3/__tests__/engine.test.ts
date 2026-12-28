@@ -210,10 +210,27 @@ describe.skipIf(!present)('mm3 shell engine', () => {
     expect(engine.view(st).flight).toEqual([]);
   });
 
+  it('a flight that meets a wall is heard, after as many steps as were drawn', () => {
+    const steps: (number | undefined)[] = [];
+    for (let f = 0; f < 4; f++) {
+      const st = engine.newGame(world() as never, 1), m = st.m;
+      m.w8(g(-0xc78) + 0xdc, 0x1e);
+      m.w8(g(-0xc78) + 0x7d, 1);
+      for (let k = 0; k < f; k++) engine.step(st, [{ kind: 'move', code: MOVE.left }]);
+      const stop = engine.step(st, [{ kind: 'fight', code: 83 }]).filter(e => e.type === 'sound' && e.n === 9) as { step?: number }[];
+      // arrows leave together: heard only if the flight was cut short of the four steps, and then where it ended
+      const drawn = engine.view(st).flight.length;
+      if (stop.length) expect(stop.every(s => s.step === drawn)).toBe(true);
+      else expect(drawn).toBeGreaterThan(0);
+      steps.push(stop[0]?.step);
+    }
+    expect(steps.some(s => s !== undefined)).toBe(true);
+  });
+
   // over a minute of work: it pauses as it goes, so that the runner's messages get through
   const breathe = () => new Promise<void>(done => { setImmediate(done); });
 
-  it('wanders, saves and restores to the same play', async () => {
+  it('wanders, saves and restores to the same play', { timeout: 300_000 }, async () => {
     const w = world() as never;
     const sheets = JSON.parse(readFileSync(`${ASSETS}/sheets.json`, 'utf8')) as SheetsJson;
     let places = 0, missed = 0;
