@@ -3,9 +3,10 @@
 Horrorsoft/Adventure Soft, 1990. AGOS-family engine (ScummVM `GType_ELVIRA1`).
 First-contact pass, 2026-09-02.
 
-Container + codec: **`docs/agos-pkd-format.md`** (shared by Elvira, Elvira
+Container + codec: **`docs/horrorsoft-pkd-format.md`** (2026-12-28; what this page says about
+§§1-3 of the older `docs/agos-pkd-format.md` is history) (shared by Elvira, Elvira
 II, and Waxworks — read that doc first; this page only covers what's
-specific to Elvira 1). Implementation: `tools/shared/agos-vga.ts` +
+specific to Elvira 1). Implementation: `tools/shared/horrorsoft-vga.ts` +
 `tools/shared/agos-vga-export.ts`. Extractor:
 `tools/elvira/amiga/export-data.ts`. Open items: `docs/elvira/TODO.md`.
 

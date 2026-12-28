@@ -4,8 +4,7 @@
  * Usage: npx tsx tools/elvira/amiga/export-data.ts [dataDir]
  * (`dataDir` defaults to `data/elvira/amiga/data`.)
  *
- * Decompresses every `NN1.pkd`/`NN2.pkd` zone pair (the shared AGOS "old
- * bundle" `simon_decr` LZ77 codec, `tools/shared/agos-vga.ts`) and decodes
+ * Decompresses every `NN1.pkd`/`NN2.pkd` zone pair (`tools/shared/horrorsoft-vga.ts`) and decodes
  * every picture in each zone's VC10 animation table. Writes:
  *   public/assets/elvira/amiga/textures/zoneNNN.png (+ .json sidecar)
  *     — one atlas per zone holding every image in that zone's vga2 table.

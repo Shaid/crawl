@@ -5,8 +5,8 @@
  * (`dataDir` defaults to `data/waxworks/amiga/data`.)
  *
  * Same AGOS "old bundle" `.pkd` container + VC10 planar codec as Elvira 1
- * (`tools/shared/agos-vga.ts`) — confirmed byte-for-byte identical
- * (`simonDecr` decodes 298/298 `.pkd` files cleanly), differing only in the
+ * (`tools/shared/horrorsoft-vga.ts`) — confirmed byte-for-byte identical
+ * (`unpackPkd` reads all of them), differing only in the
  * filename digit width (`NNNT.pkd`, 3-digit zone vs Elvira's 2-digit —
  * `pkdFilename`'s `'waxworks'` scheme). See probe recon's cross-corpus
  * hypothesis, confirmed rather than just "same header shape" — this is

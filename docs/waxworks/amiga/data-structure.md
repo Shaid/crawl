@@ -3,9 +3,10 @@
 Horrorsoft/Adventure Soft, 1992. AGOS-family engine (ScummVM `GType_WW`).
 First-contact pass, 2026-09-02.
 
-Container + codec: **`docs/agos-pkd-format.md`** (shared by Elvira, Elvira
+Container + codec: **`docs/horrorsoft-pkd-format.md`** (2026-12-28; what this page says about
+§§1-3 of the older `docs/agos-pkd-format.md` is history) (shared by Elvira, Elvira
 II, and Waxworks — read that doc first). Implementation:
-`tools/shared/agos-vga.ts` + `tools/shared/agos-vga-export.ts`. Extractor:
+`tools/shared/horrorsoft-vga.ts` + `tools/shared/agos-vga-export.ts`. Extractor:
 `tools/waxworks/amiga/export-data.ts`. Open items: `docs/waxworks/TODO.md`.
 
 Raw data: `data/waxworks/amiga/data/` (297 zone `.pkd` + `icon.pkd` + 59 `.OUT`, zones
@@ -167,7 +168,7 @@ scene window (screen (48,3)); the window is first cleared to the entry's
 zone's `vga2` table (negative = value of a variable), **x in 8-pixel units**, y in rows,
 flags bit 0 = horizontal flip, bit 1 = also draw colour 0. Maze zones draw ~25
 pieces per picture; the **15 type-1-only zones draw from zone 18's bank
-(zones < 85) or zone 94's (>= 85)** with their own `vga1` palette (1 bank each, `nibble*32`).
+(zones < 85) or zone 94's (>= 85)** with their own `vga1` palette (1 bank each).
 Other ops used in picture scripts: `setPalette`, `fadeIn`, `resetSprite` (no effect on the still),
 `ifVarNotZero`/`ifEqual`/`ifBitSet`/`ifBitClear` (skip the next op), `call` (nested script, also
 by variable), `setVar`, `loadSprite` (an animated sprite: **not drawn**), `setWindow`.

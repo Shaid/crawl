@@ -6,7 +6,7 @@
  *
  * Two independent asset sources:
  *  1. `NN1.pkd`/`NN2.pkd` zone pairs — the SAME AGOS "old bundle" codec as
- *     Elvira 1 (`tools/shared/agos-vga.ts`; confirmed byte-for-byte
+ *     Elvira 1 (`tools/shared/horrorsoft-vga.ts`; confirmed byte-for-byte
  *     identical, not just a "later revision" as the initial probe recon
  *     guessed from varying compressed-content header bytes — see
  *     docs/elvira2/amiga/data-structure.md's "Container format" section).

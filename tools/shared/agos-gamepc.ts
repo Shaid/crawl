@@ -11,8 +11,8 @@
  * every shipped database/table file to exactly its last byte (a wrong
  * entry desynchronises the walk).
  *
- * Layout of the decompressed `gameamiga` (all big-endian; `simon_decr`-packed
- * on disk for Waxworks, see `simonDecr`):
+ * Layout of the decompressed `gameamiga` (all big-endian; packed
+ * on disk for Waxworks, see `unpackPkd`):
  *
  *   u32 itemCount-2   u32 0x80 (runtime-database marker)   u32 initedCount-2
  *   u32 stringCount

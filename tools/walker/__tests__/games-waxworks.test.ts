@@ -11,7 +11,7 @@ import { roomPictureFor } from '../../waxworks/amiga/room-script.ts';
 import { WaxworksView, SCENE_X, SCENE_Y, turnLeft, turnRight } from '../games-waxworks.ts';
 import type { Subroutine, ScriptOp, Operand, AgosItem } from '../../shared/agos-gamepc.ts';
 import { readGamePc, readGrammarFromExe, readSubroutineBlock, roomsOf } from '../../shared/agos-gamepc.ts';
-import { simonDecr, discoverZones } from '../../shared/agos-vga.ts';
+import { unpackPkd, discoverZones } from '../../shared/horrorsoft-vga.ts';
 import { parseVga1, scriptStarts, walkScript, VC_PARAM_BYTES } from '../../shared/agos-vc.ts';
 import { buildMaze } from '../../waxworks/amiga/export-maze.ts';
 
@@ -148,7 +148,7 @@ describe('WaxworksView', () => {
 const DATA = resolve('data/waxworks/amiga/data');
 const HAVE = existsSync(resolve(DATA, 'gameamiga'));
 describe('real data: room database', { skip: !HAVE }, () => {
-  const raw = (f: string) => simonDecr(new Uint8Array(readFileSync(resolve(DATA, f))));
+  const raw = (f: string) => unpackPkd(new Uint8Array(readFileSync(resolve(DATA, f))));
   const grammar = HAVE ? readGrammarFromExe(new Uint8Array(readFileSync(resolve(DATA, 'runit')))) : [];
   const db = HAVE ? readGamePc(raw('gameamiga'), 'waxworks', grammar) : null;
 
@@ -187,7 +187,7 @@ describe('real data: room database', { skip: !HAVE }, () => {
 });
 
 describe('real data: VC scripts and the maze export', { skip: !HAVE }, () => {
-  const raw = (f: string) => simonDecr(new Uint8Array(readFileSync(resolve(DATA, f))));
+  const raw = (f: string) => unpackPkd(new Uint8Array(readFileSync(resolve(DATA, f))));
   it('every VC script ends (opcode 0) exactly where the next begins: 3,496/3,496; perturbed table collapses', () => {
     const zs = discoverZones(readdirSync(DATA), 'waxworks').filter((z) => z.type1);
     const count = (tweak: (op: number) => number | undefined) => {

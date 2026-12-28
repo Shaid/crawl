@@ -4,8 +4,8 @@
  * every picture in its animation table, and writes one atlas PNG + sidecar
  * per zone plus a "largest image" screen render for a quick visual sample.
  *
- * See `agos-vga.ts` for the decode primitives this composes and
- * `docs/agos-pkd-format.md` for the format writeup.
+ * See `horrorsoft-vga.ts` for the decode primitives this composes and
+ * `docs/horrorsoft-pkd-format.md` for the format writeup.
  */
 import { resolve } from 'node:path';
 import { readdirSync } from 'node:fs';
@@ -13,7 +13,7 @@ import { readBinary, writePNG, writeJson } from '@seer-project/pipeline';
 import { assetDir, manifestEntry, writeManifest, type ManifestEntry } from './asset-paths.ts';
 import { shelfPack } from '@seer-project/core';
 import {
-  simonDecr,
+  unpackPkd,
   loadPalette,
   paletteBankCount,
   readAnimTable,
@@ -24,7 +24,7 @@ import {
   type AgosNamingScheme,
   type RGB,
   type AgosZoneFiles,
-} from './agos-vga.ts';
+} from './horrorsoft-vga.ts';
 
 export interface AgosExportSummary {
   zonesFound: number;
@@ -170,8 +170,8 @@ function decodeZone(dataDir: string, zf: AgosZoneFiles) {
   if (!zf.type1 || !zf.type2) return null;
   const vga1raw = readBinary(resolve(dataDir, zf.type1));
   const vga2raw = readBinary(resolve(dataDir, zf.type2));
-  const vga1 = simonDecr(vga1raw);
-  const vga2 = simonDecr(vga2raw);
+  const vga1 = unpackPkd(vga1raw);
+  const vga2 = unpackPkd(vga2raw);
   const hasPalette = paletteBankCount(vga1) > 0;
   const palette = hasPalette ? loadPalette(vga1, 0, 16) : greyRamp(16);
   const table = readAnimTable(vga2);

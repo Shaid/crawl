@@ -1,6 +1,6 @@
 ---
 title: Elvira, Elvira II and Waxworks
-description: The three Horrorsoft games on the Amiga - 628 packed files that unpack backwards, rooms as painted pictures, and two games with real mazes.
+description: The three Horrorsoft games on the Amiga - 657 packed files that unpack backwards, rooms as painted pictures, and two games with real mazes.
 ---
 
 Horrorsoft, later known as Adventure Soft, made three horror role-playing games
@@ -16,8 +16,7 @@ on one engine. Players of *Simon the Sorcerer* know its descendant.
 
 All three games pack their pictures the same way: an LZ scheme that is read from
 the **end of the file to the start**. The last four bytes give the length. All
-628 files decode, and in every one the reader stops exactly at the first byte
-with no bit left over. Files that are not packed fail the same test.
+657 packed files decode, and give the same bytes as the games' own routine. Files that are not packed fail the same test.
 
 We first took Elvira II's files for another format, because their first bytes
 look different. In a stream that is read backwards, the first bytes say nothing.
@@ -39,12 +38,15 @@ There is no browser version with rules for these games.
 
 ## Credits
 
-The packer, picture and room formats were read with the help of the source code
-of [ScummVM](https://www.scummvm.org/), whose AGOS engine plays these games.
+The packer and the pictures are read from the games' own programs (redone on
+2026-12-28: an earlier reader was based on [ScummVM](https://www.scummvm.org/), whose
+AGOS engine plays these games). The room formats were worked out with ScummVM as a
+reference for what the data means.
 
 ## Raw notes
 
-- [Shared formats](https://github.com/Shaid/crawl/blob/main/docs/agos-pkd-format.md)
+- [Packer and pictures](https://github.com/Shaid/crawl/blob/main/docs/horrorsoft-pkd-format.md)
+- [Other files](https://github.com/Shaid/crawl/blob/main/docs/agos-pkd-format.md)
 - [Elvira](https://github.com/Shaid/crawl/blob/main/docs/elvira/amiga/data-structure.md),
   [Elvira II](https://github.com/Shaid/crawl/blob/main/docs/elvira2/amiga/data-structure.md),
   [Waxworks](https://github.com/Shaid/crawl/blob/main/docs/waxworks/amiga/data-structure.md)

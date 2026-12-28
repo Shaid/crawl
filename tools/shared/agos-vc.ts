@@ -18,7 +18,7 @@
  *                  script (by offset) begins.
  */
 
-import { decodeImage, readAnimTable, unpackIndices, type AnimTableEntry, type RGB } from './agos-vga.ts';
+import { decodeImage, loadPalette, readAnimTable, unpackIndices, type AnimTableEntry, type RGB } from './horrorsoft-vga.ts';
 
 /**
  * Parameter bytes per VC opcode (index = opcode, `-1` = never seen in any
@@ -152,14 +152,9 @@ export function scriptStarts(v: Vga1): number[] {
   return [...s].sort((a, b) => a - b);
 }
 
-/** 16-colour palette (`nibble*32` truncated to a byte, as the game loads it) for `bank`. */
+/** The 16 colours of palette `bank`. */
 export function bankPalette(v: Vga1, bank: number): RGB[] {
-  const out: RGB[] = [];
-  for (let i = 0; i < 16; i++) {
-    const w = u16(v.data, v.paletteOffset + bank * 32 + i * 2);
-    out.push({ r: (((w >> 8) & 15) * 32) & 255, g: (((w >> 4) & 15) * 32) & 255, b: ((w & 15) * 32) & 255 });
-  }
-  return out;
+  return loadPalette(v.data, bank, 16);
 }
 
 // ---------------------------------------------------------------------------

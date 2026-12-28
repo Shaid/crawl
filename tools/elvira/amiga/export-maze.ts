@@ -22,7 +22,7 @@
 import { readFileSync, readdirSync, existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { writePNG, writeJson } from '@seer-project/pipeline';
-import { simonDecr, discoverZones, loadPalette } from '../../shared/agos-vga.ts';
+import { unpackPkd, discoverZones, loadPalette } from '../../shared/horrorsoft-vga.ts';
 import { readGamePc, readGrammarFromExe, type AgosItem, type GamePcDatabase, type ItemChild } from '../../shared/agos-gamepc.ts';
 import { parseVga1, composePicture, WINDOW4, ELVIRA1_VC_PARAM_BYTES, type ZoneResources } from '../../shared/agos-vc.ts';
 import { layoutRooms, type MazeFile, type MazeRoom, type MazeWorld } from '../../waxworks/amiga/maze-map.ts';
@@ -80,7 +80,7 @@ export interface BuiltMaze {
 }
 
 export function buildMaze(dataDir: string): BuiltMaze {
-  const raw = (f: string) => simonDecr(new Uint8Array(readFileSync(resolve(dataDir, f))));
+  const raw = (f: string) => unpackPkd(new Uint8Array(readFileSync(resolve(dataDir, f))));
   const { db } = loadElvira1(dataDir);
   const items = db.items;
   const subs = db.subroutines;

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { simonDecr, discoverZones } from '../../shared/agos-vga.ts';
+import { unpackPkd, discoverZones } from '../../shared/horrorsoft-vga.ts';
 import { parseVga1, scriptStarts, ELVIRA1_VC_PARAM_BYTES, ELVIRA2_VC_PARAM_BYTES, VC_PARAM_BYTES } from '../../shared/agos-vc.ts';
 
 const DATA = resolve('data/elvira/amiga/data');
@@ -15,7 +15,7 @@ const HAVE = existsSync(resolve(DATA, '011.pkd'));
 describe('real data: Elvira 1 VC dialect', { skip: !HAVE }, () => {
   const zs = discoverZones(readdirSync(DATA), 'elvira').filter((z) => z.type1);
   const segments = zs.flatMap((z) => {
-    const v = parseVga1(simonDecr(new Uint8Array(readFileSync(resolve(DATA, z.type1!)))), VC_PARAM_BYTES);
+    const v = parseVga1(unpackPkd(new Uint8Array(readFileSync(resolve(DATA, z.type1!)))), VC_PARAM_BYTES);
     const st = scriptStarts(v);
     return st.slice(0, -1).map((a, i) => ({ d: v.data, a, b: st[i + 1] }));
   });

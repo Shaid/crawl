@@ -9,7 +9,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { doorState, tryMove, type MazeFile, type MazeRoom } from '../../waxworks/amiga/maze-map.ts';
 import { BACK_DIR, readGamePc, readGrammarFromExe, readSubroutineBlock, roomsOf } from '../../shared/agos-gamepc.ts';
-import { simonDecr, discoverZones } from '../../shared/agos-vga.ts';
+import { unpackPkd, discoverZones } from '../../shared/horrorsoft-vga.ts';
 import { parseVga1, scriptStarts, ELVIRA2_VC_PARAM_BYTES, VC_PARAM_BYTES } from '../../shared/agos-vc.ts';
 import { buildMaze } from '../../waxworks/amiga/export-maze.ts';
 import { ELVIRA2_SPEC } from '../../elvira2/amiga/export-maze.ts';
@@ -54,7 +54,7 @@ describe('Elvira II view on synthetic data', () => {
 });
 
 describe('real data: Elvira II', { skip: !HAVE }, () => {
-  const raw = (f: string) => simonDecr(new Uint8Array(readFileSync(resolve(DATA, f))));
+  const raw = (f: string) => unpackPkd(new Uint8Array(readFileSync(resolve(DATA, f))));
 
   it('VC scripts: the Elvira II length table ends every script on its successor (1,268/1,268); Waxworks table and perturbed table do not', () => {
     const zs = discoverZones(readdirSync(DATA), 'elvira').filter((z) => z.type1);

@@ -15,7 +15,7 @@
 import { readFileSync, readdirSync, existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { writePNG, writeJson } from '@seer-project/pipeline';
-import { simonDecr, discoverZones, loadPalette } from '../../shared/agos-vga.ts';
+import { unpackPkd, discoverZones, loadPalette } from '../../shared/horrorsoft-vga.ts';
 import { readGamePc, readGrammarFromExe, readSubroutineBlock, roomsOf, type Subroutine } from '../../shared/agos-gamepc.ts';
 import { parseVga1, composePicture, WINDOW4, VC_PARAM_BYTES, type ZoneResources } from '../../shared/agos-vc.ts';
 import { buildSuperRoomWorlds, findMazeRoomLinks, cellId } from '../../elvira2/amiga/superrooms.ts';
@@ -116,7 +116,7 @@ export function packSheets(composed: Array<{ zone: number; script: number; indic
 }
 
 export function buildMaze(dataDir: string, spec: MazeSpec = WAXWORKS_SPEC): BuiltMaze {
-  const raw = (f: string) => simonDecr(new Uint8Array(readFileSync(resolve(dataDir, f))));
+  const raw = (f: string) => unpackPkd(new Uint8Array(readFileSync(resolve(dataDir, f))));
   const sharedBank = spec.sharedBank;
   const grammar = readGrammarFromExe(new Uint8Array(readFileSync(resolve(dataDir, 'runit'))));
   const db = readGamePc(spec.packedGamePc ? raw('gameamiga') : new Uint8Array(readFileSync(resolve(dataDir, 'gameamiga'))), spec.variant, grammar);
