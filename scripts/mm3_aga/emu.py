@@ -10,6 +10,8 @@ SCRIPT  steps separated by commas: a number waits that many seconds, `k:TEXT` ty
         `a:NAME` prints free memory and, for a profiling copy, where the program's parts lie,
         `p:NAME` prints the totals of a profiling copy (timing.py) and keeps them in NAME.json.
 --fast N adds N MB of 32-bit fast memory (4 or 8; none without it), as an expansion card without a faster processor.
+--model A500 --set chipset=ecs_agnus --set chipmem_size=2 --set bogomem_size=2 is a 68000 with 1 MB chip and 512 KB slow
+memory (chipset=ecs_agnus matters: the oldest blitter reaches only 512 KB); it needs a ROM without 68020 code (A600).
 --window opens it for a person to play instead, until the window is closed.
 
 Only what the user approved to be run: short runs. The emulator gets its own home folder and socket and is stopped by
@@ -66,7 +68,7 @@ class Machine:
             env.update(XDG_RUNTIME_DIR=self.home, SDL_VIDEODRIVER='offscreen', SDL_VIDEO_DRIVER='offscreen', SDL_AUDIODRIVER='dummy')
         settings = [*([] if a.window else ['sound_output=none']), 'filesystem2=rw,DH0:Boot:%s,1' % (out / 'boot'),
                     'filesystem2=rw,DH1:Game:%s,0' % (out / 'game'), 'nr_floppies=0', 'fastmem_size=%d' % a.fast, 'bogomem_size=0'] + a.set
-        command = [a.amiberry, '--log', '--model', 'A1200', '-r', a.rom, *[w for s in settings for w in ('-s', s)], '-G']
+        command = [a.amiberry, '--log', '--model', a.model, '-r', a.rom, *[w for s in settings for w in ('-s', s)], '-G']
         self.log = open(out / 'amiberry.log', 'w')
         self.p = subprocess.Popen(command, env=env, stdout=self.log, stderr=self.log, start_new_session=True, cwd=self.home)
         self.began = time.monotonic()
@@ -182,6 +184,7 @@ def main():
     for o in ('rom', 'workbench', 'amiberry', 'do'):
         p.add_argument('--' + o, required=o != 'do', default='')
     p.add_argument('--window', action='store_true')
+    p.add_argument('--model', default='A1200')
     p.add_argument('--fast', type=int, default=0, choices=(0, 1, 2, 4, 8), metavar='MB')
     p.add_argument('--set', action='append', default=[])
     a = p.parse_args()

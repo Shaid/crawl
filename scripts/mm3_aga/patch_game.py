@@ -1004,9 +1004,24 @@ def prepare_code(a):
     a(0x4e75)
 
 
-def cache_code(a):
+def next_place(a, name, count, spare):
+    """a4 = the next of a picture's four places; `count` (a register that runs 3, 2, 1, 0) says which bit changes:
+    place, ^64, ^192, ^128 and back to the first.  `spare`: a register to use"""
+    a(0x200c | spare << 9)                  # move.l a4,dn
+    a(0x0800 | count, 0x0000)               # btst #0,count
+    a.rel(BNE, name + '_64')
+    a(0x0840 | spare, 7)                    # bchg #7,dn
+    a.rel(BRA, name + '_next')
+    a.label(name + '_64')
+    a(0x0840 | spare, 6)
+    a.label(name + '_next')
+    a(0x2840 | spare)                       # movea.l dn,a4
+
+
+def cache_code(a, size=CACHE_BYTES, wanted=CACHE_FROM, prepared=R_PREPARED, places=2):
     """prepared pictures in one block of chip memory, used round and round: a new one takes the place of the oldest.
-    In front of every picture a long with its length and one with its place in the table"""
+    In front of every picture a long with its length and one with its place in the table.  `places`: how many a picture
+    can be in (2 or 4; found one from the other by next_place)"""
     def var(opcode, at, *first):
         a(opcode, *first)
         a.data_long(at)
@@ -1027,7 +1042,7 @@ def cache_code(a):
     a(0x740f, 0xd082, 0x0280)
     a.long(0xfffffff8)                      # moveq #15,d2 ; d0 = bytes + 8, rounded up to 8
     a(0x0c80)
-    a.long(CACHE_BYTES // 2)
+    a.long(size // 2)
     a.rel(BCC, 'no_space')
     a(0x2268, C_HEAD, 0x2209, 0xd280)       # a1 = head ; d1 = its end
     a(0xb2a8, C_END)                        # cmp.l end(a0),d1
@@ -1076,11 +1091,19 @@ def cache_code(a):
     a(0x2240)                               # movea.l d0,a1
     a(0x246d, C_KEY, 0x266d, C_SOURCE, 0x342d, C_MODE)
     a.rel(BSR, 'cache_slot')
-    a(0x4a94)                               # tst.l (a4)
-    a.rel(BEQ, 'enter_here')
-    a(0x200c, 0x0840, 6, 0x2840, 0x4a94)    # the other one of the pair
-    a.rel(BEQ, 'enter_here')
-    a(0x200c, 0x0840, 6, 0x2840)            # both taken: the first
+    if places == 4:
+        a(0x7003)                           # moveq #3,d0
+        a.label('enter_look')
+        a(0x4a94)
+        a.rel(BEQ, 'enter_here')
+        next_place(a, 'enter', 0, 1)
+        a.dbf(0, 'enter_look')              # all taken: back at the first one
+    else:
+        a(0x4a94)                               # tst.l (a4)
+        a.rel(BEQ, 'enter_here')
+        a(0x200c, 0x0840, 6, 0x2840, 0x4a94)    # the other one of the pair
+        a.rel(BEQ, 'enter_here')
+        a(0x200c, 0x0840, 6, 0x2840)            # both taken: the first
     a.label('enter_here')
     a(0x234c, -4)                           # move.l a4,-4(a1)
     a(0x28ca, 0x28c9, 0x38c2)               # key, data, mode
@@ -1121,10 +1144,10 @@ def cache_code(a):
     a.rel(BNE, 'got')
     a(0x2c78, 0x0004, 0x7202, 0x4eae, -216) # AvailMem(MEMF_CHIP)
     a(0x0c80)
-    a.long(CACHE_FROM)
+    a.long(wanted)
     a.rel(BCS, 'got')
     a(0x203c)
-    a.long(CACHE_BYTES)
+    a.long(size)
     a(0x7202, 0x4eae, -198)                 # AllocMem(n, MEMF_CHIP)
     a(0x4a80)
     a.rel(BEQ, 'got')
@@ -1132,9 +1155,10 @@ def cache_code(a):
     a.label('cache_init')                   # a0 = the block
     a.rel(LEA_A0 | 0x0a00, 'cache')
     a(0x2a88, 0x2008, 0x2200, 0x0681)       # arena ; d1 = its end
-    a.long(CACHE_BYTES)
-    a(0x2b41, C_END, 0x727f, 0xd081, 0x0280)
-    a.long(0xffffff80)                      # d0 = the next multiple of 128
+    a.long(size)
+    a(0x2b41, C_END)
+    a(*((0x727f,) if places == 2 else (0x7200, 0x123c, 0x00ff)), 0xd081, 0x0280)
+    a.long(0x100000000 - 64 * places)       # d0 = the next multiple of 128 (or 256)
     a(0x2040, 0x2b48, C_TABLE)
     a(0x323c, SLOTS * SLOT // 4 - 1)
     a.label('empty_table')
@@ -1153,9 +1177,9 @@ def cache_code(a):
     wait_blit(a, 'release_wait')            # the last plane may still be read from it
     a(0x4295, 0x52ad, C_GIVEN, 0x42ad, C_KEPT)
     var(0x23f9, R_BUFFER)                   # move.l buffer,prepared
-    a.data_long(R_PREPARED)
+    a.data_long(prepared)
     a(0x2242, 0x203c)
-    a.long(CACHE_BYTES)
+    a.long(size)
     a(0x2c78, 0x0004, 0x4eae, -210)         # FreeMem
     a.label('released')
     a(*LOAD_ALL)

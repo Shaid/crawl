@@ -980,7 +980,7 @@ def kept_machine(path, labels, room):
     return m
 
 
-def kept_session(machines, seed, forget=True):
+def kept_session(machines, seed, forget=True, cells=lambda frame: frame, rows=999):
     """one made-up run: some sheets in memory, lists of pictures drawn from them, sheets freed and others put in their
     place.  All machines get the same; -> number of lists whose screens differ from the first machine's"""
     import verify_painter as V
@@ -993,8 +993,8 @@ def kept_session(machines, seed, forget=True):
     def stock(i):
         while True:
             mode, kind, frames, x, y, flags = V.case(rnd, rnd.randrange(7))
-            data = V.sheet(frames, kind)
-            if len(data) < step - 16 and x != -1:       # (-1 is the list's mark)
+            data = V.sheet([cells(f) for f in frames], kind)
+            if len(data) < step - 16 and x != -1 and frames[0][0][0][2] <= rows:       # (-1 is the list's mark)
                 break
         body = struct.pack('>I', step - 8) + data
         for m in machines:

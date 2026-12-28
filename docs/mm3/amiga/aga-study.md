@@ -407,27 +407,53 @@ about 37 outside the redraw (game logic and building the lists).
 
 Not tried: a dungeon, a spell's picture, other shops, the ending, long play, a real A1200, sound by ear.
 
-## The original on a 68000 (measured 2026-12-28, prototype only)
+## The original on a 68000 (built 2026-12-28)
 
-Question: do round 3's findings help the 32-colour original too? Amiberry `--model A500` (68000), Kickstart 3.1 (A600 ROM),
-1 MB chip + 512 KB slow memory, one scripted run each, standing / turning in the starting town. With 1 MB in all the
-program stopped with a software failure at the title on this set-up (3.1 from a hard disk; smaller systems not tried).
+`python3 scripts/mm3_aga/patch_68000.py` writes `build/mm3-aga/install-68000`: the user's own 32-colour program, 68000 code
+only, archives untouched. `bash scripts/mm3_aga/play.sh 68000` opens it (`68000-orig`: the original on the same machine).
 
-| Time from one redraw to the next, ms | standing | turning | standing, 8 MB fast |
-|---|---|---|---|
-| original | 626 | 584 | 570 |
-| 1: page shown and copied once (the 36 bytes at `R+0x119C`) | 531 | 473 | - |
-| 2: and the flip through `ScrollVPort` + `WaitTOF` in place of `MakeScreen` + `RethinkDisplay` | 492 | 434 | - |
-| 3: and the page copy as one plain blit (625 rows of 32 words), not waited for | 454 | 391 | 395 |
-| 3 with unpacking, shrinking and mirroring left out (wrong pictures: the upper limit for a store of prepared pictures) | 216 | 208 | 184 |
+Amiberry only, one scripted run each, never a real Amiga: 68000, 1 MB chip (ECS blitter chip) + 512 KB slow memory, Kickstart 3.1.
 
-- Painting is 360 of the 626 ms. In 3, leaving out only the unpacking saves 125 ms, only the shrinking 116, only the
-  mirroring nothing, only the blits 76. A store gives less than the limit: look-ups and pictures prepared anew are not counted.
-- Free chip memory in the town with 1.5 MB: 555,712 bytes, so a store looks possible there (largest map not measured).
-- With fast memory (8 MB, or 2 MB instead of the slow memory: the same) code, data and packed sheets move there. The original
-  gains about 9 %, version 3 about 13 %.
-- Checked by screenshots at two places only; no harness run, no fight, no other Kickstart, no real Amiga. `ScrollVPort`
-  on Kickstart 1.3 is not tried. Nothing of this is in `scripts/` yet (`mm3-ocs-speed`).
+| Time from one redraw to the next, ms | original | patched |
+|---|---|---|
+| standing in the starting town | 630 | 180 |
+| turning there | 570 | 206 |
+| a fight | 383 | 194 |
+| standing, with 8 MB fast memory | 570 | 173 |
+| standing, Kickstart 2.05 | - | 180 |
+
+**What it does**
+
+| Step | Standing, ms (prototype, one after the other) |
+|---|---|
+| page shown and copied once (`R+0x119C`) | 626 -> 531 |
+| flip through `ScrollVPort` + `WaitTOF` (Kickstart 2 up) in place of `MakeScreen` + `RethinkDisplay` | -> 492 |
+| page copy as one plain blit (20 ms; waited for, because loading borrows the hidden page) | -> about 470 |
+| prepared pictures kept in 160 KB of chip memory; no wait between pictures; the blitter gets every cycle while the processor waits | -> 180 |
+
+- The program's own unpacker, shrinkers and mirroring still make every picture; the finished one is copied into the store.
+  The store is taken when 320 KB of chip memory are free, given back below 96 KB or when the program is refused memory.
+- Each picture has four possible places in the table. With two, as in the A1200 build, three pictures of one view fell on the
+  same pair with fast memory and one was prepared anew at every redraw (211 ms). The A1200 build still has two.
+- Memory: 390 KB of chip memory free in the town with 1.5 MB. With 1 MB in all there is no store, only the smaller gains.
+- Kickstart 1.3 with Workbench 1.3 (1.5 MB; 1 MB chip; 512 KB chip + 512 KB slow): title, new game, town and turning
+  work; there the start script needs `assign FONTS: fonts` without `ADD`, and full names in place of `""`. With 3.1 and 1 MB the
+  original stops with a software failure at the title.
+- What is left of 180 ms: painting 72 (nearly all blits), copy 22, flip 17, about 60 outside the redraw. The program's multiply
+  and divide routines run about 38 times a redraw, so faster arithmetic would gain next to nothing.
+- Game pace: as in the A1200 build, whatever is counted in redraws runs faster (figures about 3.5 times, fights twice).
+
+**Checked** (`verify_68000.py`, Unicorn, our blitter model, which finishes at once): 20 places changed and nothing else, overlays
+(`OV3` too) unchanged; page copy, flip, printer; more than 400 made-up picture lists against the unpatched program, with
+the store, with little room, without it: 0 different. Controls differ, the one without the source's sample not in every short
+run. Cells above 170 rows are left out: there the original does not clear its buffer (one such picture in the files, not a
+packed one). By eye: town, turning, a fight. Not tried: dungeons, shops, save and load, spells, sound, long play.
+
+**A trap:** an emulated machine with 1 MB chip and the oldest blitter chip draws garbage from anything above 512 KB; no real
+machine is built so. Set `chipset=ecs_agnus`. The patch needs no ECS.
+
+**Ideas not built:** plain copies for pictures without holes (an estimate: 10 to 20 ms); 64 colours in half-bright mode (six
+planes, all chip sets) with the DOS pictures reduced to 32 free colours and their half-bright copies.
 
 ## Design recommended, and alternatives
 
