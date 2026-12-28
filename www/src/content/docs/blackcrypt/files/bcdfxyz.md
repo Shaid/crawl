@@ -3,8 +3,6 @@ title: bcdfx / bcdfy / bcdfz — Dungeon Tilesets
 description: The three dungeon tilesets, their chunk directories, and how they're loaded.
 ---
 
-# `bcdfx` / `bcdfy` / `bcdfz` — Dungeon Tilesets
-
 These three files are the dungeon's wall/floor/door graphics. They are the
 trickiest to decode because **their chunk directory lives in the executable,
 not in the file** — each is a bare concatenation of chunks with no header or

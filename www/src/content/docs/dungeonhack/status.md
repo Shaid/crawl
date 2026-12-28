@@ -1,29 +1,31 @@
 ---
-title: Status & Open Work
-description: What is solved and what remains open in the Dungeon Hack project.
+title: "Dungeon Hack — Status & Open Work"
+description: "What is solved and what remains open for Dungeon Hack: AESOP resources, generated mazes and a first viewer."
 ---
-
-# Status & Open Work
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
 <img src="/assets/dungeonhack/dosvga/screens/hack-Main_Screen.png" alt="Dungeon Hack main title screen" width="320" height="200" style="display:block;width:100%;max-width:640px;height:auto;margin:0 auto;image-rendering:pixelated;" />
 <figcaption>Extracted Dungeon Hack main screen/title card.</figcaption>
 </figure>
 
-| Area | Status |
-|------|--------|
-| Resource container and bitmaps | Confirmed against the AESOP interpreter; extracted assets are available in the DOS/VGA tree. |
-| Palettes | Fixed-region palette assignments are known; 15% of non-fixed old-format bitmap palette assignments remain. |
-| Audio | Sample container shape is known; the game's own sample rate and music cue payload remain open. |
-| Generated dungeon | The MAZE generator and session-generated data files are explicitly deferred. |
+The files are mostly read, and mazes made by the game can be walked in our viewer.
 
-## Open work
+| Area | What we know | How sure |
+|---|---|---|
+| Resource container, bitmaps, font | Same family as Eye of the Beholder III | Confirmed against the AESOP interpreter |
+| Script machine | Shared with Eye of the Beholder III | Equal to that game's interpreter |
+| Generated mazes | Walked in our viewer | Doors, monsters and the frame around the view are missing |
+| Palettes | 97 of 632 bitmaps still lack one | Open |
+| Sound | Sample container read | The playback rate is not known |
+| Music | Seven cues found | Contents not decoded |
 
-- Resolve the 97/632 non-fixed wall/floor/selection bitmap palettes.
-- Refine the three `OPEN.RES` scene palette assignments.
-- Decode the seven inner `CAT ` music-cue payloads.
-- Keep AESOP SOP bytecode and generated-dungeon formats deferred unless the
-  project scope expands beyond shipped asset data.
+## Open questions
 
-See the [repository TODO](https://github.com/Shaid/crawl/blob/main/docs/dungeonhack/TODO.md)
-for the six tracked rows.
+- Which palette belongs to the last 97 wall, floor and selection bitmaps?
+- At what rate does the game play its samples?
+- How do the doors look, and how are monsters placed?
+
+
+
+"Equal to the game's code" has a fixed meaning here: see [how we check](/method/).
+The working list is in the [repository](https://github.com/Shaid/crawl/blob/main/docs/dungeonhack/TODO.md).

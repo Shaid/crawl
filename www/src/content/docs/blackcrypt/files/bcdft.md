@@ -3,8 +3,6 @@ title: bcdft — Data Carrier (LZ77)
 description: The overlay that decompresses game code and data, and holds the container directories.
 ---
 
-# `bcdft` — Data Carrier (LZ77)
-
 `bcdft` (85,684 bytes) is a HUNK overlay with **7 hunks**. It's the game's data
 carrier: it holds LZ77-compressed **game code + data** — not just data — and,
 crucially, it's where the container directories for the tilesets and `bcdfa`

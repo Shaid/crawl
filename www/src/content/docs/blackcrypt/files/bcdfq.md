@@ -3,8 +3,6 @@ title: bcdfq — Intro & Music
 description: The intro screens and music engine overlay.
 ---
 
-# `bcdfq` — Intro & Music
-
 `bcdfq` (87,220 bytes) is a HUNK overlay that holds the **intro screens** and
 the **music engine**. It also carries ~82 KB of appended CHIP data (memory
 -resident music/palette data) and opens `bcdfr` for the full-screen images.
@@ -12,7 +10,8 @@ the **music engine**. It also carries ~82 KB of appended CHIP data (memory
 ## What it does
 
 - Loads and displays the four intro screens from `bcdfr`.
-- Runs the OctaMED music engine.
+- Runs the MED music player, the same one as in `bcdfu`. See
+  [MED modules](/blackcrypt/sound/octamed/).
 - Holds the three title-screen palettes at file offsets `0x0266` / `0x0286` /
   `0x02C6`.
 

@@ -11,8 +11,8 @@ Manage the background server with `astro dev stop`, `astro dev status`, and `ast
 ## Build & asset wiring
 
 This site is a curated, human-readable companion to the repo's multi-game
-reverse-engineering notes. Black Crypt and Wizardry 6 have full documentation
-sections; the other curated projects have status-first pages. Three things are
+reverse-engineering notes. Black Crypt and Wizardry 6 have large sections; the
+other titles have an overview and mostly a status page. These things are
 **generated**, never edited by hand:
 
 - `public/assets/blackcrypt/` — copied from the repo's `public/assets/blackcrypt`
@@ -32,11 +32,22 @@ fonts and the sidebar stay in sync automatically. Run it manually with
 ### Editing the site
 
 - **Curated pages** live under `src/content/docs/`. Black Crypt and Wizardry 6
-  summarise `docs/blackcrypt/` and `docs/wizardry6/`; the status-first game
-  pages point to each project's raw notes as the source of truth.
+  summarise `docs/blackcrypt/` and `docs/wizardry6/`; every other page points to
+  its project's raw notes as the source of truth.
+- **Words for certainty** are defined on `src/content/docs/method.md` ("equal to
+  the game's code", "confirmed", "read from the code", "guess", "open"). Use
+  them, and never claim a comparison with the running game that did not happen.
+- **Status pages are written by hand on purpose.** The `docs/**/TODO.md` files
+  hold internal notes, some of them about copy protection. Do not generate public
+  tables from them.
+- **Never on this site:** copy-protection answers, passwords, riddle or puzzle
+  answers, level solutions, how an ending goes, contents of a user's saved
+  games, builds of the browser versions or patched programs.
 - **Sidebar order/labels**: edit `src/content/docs/_sidebar.json` for the
-  project sections or `src/content/docs/blackcrypt/_sidebar.json` for the
+  site-wide pages (its first entry) and the other games, or `src/content/docs/blackcrypt/_sidebar.json` for the
   Black Crypt reference section, then re-run the build script.
+- **Enlarging images**: put one `<Lightbox />` (`src/components/Lightbox.astro`)
+  on an `.mdx` page and `data-lightbox` on its images.
 - **Images**: reference the copied assets by URL path, e.g.
   `/assets/blackcrypt/amiga/screens/title.png`. Re-run the build script after
   the repo's `public/assets` changes.

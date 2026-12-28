@@ -1,18 +1,19 @@
 ---
 title: Crystal Dragon
-description: Crystal Dragon (Amiga, 1994) — file-id naming, the S? packer family, the SF codec (31/31 exact) and the per-level region table (23/23 levels, 83 regions).
+description: Crystal Dragon (Amiga, 1994) — file-id naming, the S? packer family (SF 31/31, SA 86/86 exact), 23 levels in 83 regions, and a dungeon view that matches the game.
 ---
 
-Crystal Dragon is a 1994 Amiga first-person dungeon crawler. This project has a
-recon, one committed codec (`SF`) and the level-grid geometry. The image codec
-(`SA`), the palette and the renderer are not decoded yet, so **no assets are
-published** for this title.
+Crystal Dragon is a 1994 Amiga first-person dungeon crawler. Its levels, its
+picture format and its dungeon view are solved: walls, doors, decorations and
+movement give the same results as the game's own code. Monsters, items and the
+buttons and plates that open things are not. No pictures from this title are
+published here yet.
 
 This page is a curated summary of the raw notes in
 [`docs/crystaldragon/`](https://github.com/Shaid/crawl/blob/main/docs/crystaldragon/amiga/data-structure.md).
 Where the two disagree, the raw notes win.
 
-> **Pitfall: a level is not one 64×64 grid.** The recon model read the map as
+> **Pitfall: a level is not one 64×64 grid.** The first model read the map as
 > one grid whose width sat in a header word at `+0x3136`. That model was wrong.
 > Each level is **several regions** packed back to back, each with its own
 > width and height. The old "header width" was only the last region's `W`,
@@ -31,7 +32,7 @@ Where the two disagree, the raw notes win.
 | Media | WHDLoad install v1.3 (Psygore, 2012); 220 data files flat under `data/`. The original was an AmigaDOS game with no trackloader | same |
 | Protection | Removed by the slave: a disk check, and a level-10 "reset level number" check. The data files are unaffected | same |
 | Main program | `Crystal_Dragon`, 248,836 B, sha1 `b6ee25e070c3fd16cf33e1e6e7666b73db28d92f`. HUNK format, 2 hunks: hunk 0 CODE+DATA (`0xE120` longs), hunk 1 CHIP BSS (`0xD8D` longs). Not crunched | § Executables |
-| Engine lineage | Private engine. `ancient identify` rejects every `S?` file, and the codecs look unique to this game. The renderer is **probably** the slot-table family (Black Crypt / EOB), not confirmed | § Container layer; § First-person view |
+| Engine lineage | Private engine. `ancient identify` rejects every `S?` file, and the codecs look unique to this game. The renderer places pre-drawn pieces from tables, like Black Crypt and Eye of the Beholder | § Container layer; § First-person view |
 
 `ReadMe` and `Solution` (a walkthrough of the starting party and items) are
 plain text and serve as naming oracles.
@@ -47,7 +48,7 @@ arithmetic lives in code, not in a directory.
 
 Level maps follow `id = level × 9 + 0xCC` (`MULU.W #9` / `ADDI.W #$CC` at hunk 0
 `+0x3222`, `+0x3FE4`, `+0xEF8A`). That gives 23 files: `cc`, `d5`, `de` … `192`.
-The 8 ids between each pair never ship (open: `cd-level-ids`). After loading a
+The 8 ids between each pair never ship (why is open). After loading a
 level the game opens the name at absolute `$22EC0` with `MODE_NEWFILE` and
 writes `0xB4AE` bytes, so it keeps a working copy of the level.
 
@@ -60,14 +61,14 @@ Every packed file starts with a 2-byte ASCII tag. `Unpack` at hunk 0 `+0x0004`
 | Family | Files | Header (big-endian) | Role | Status |
 |---|---|---|---|---|
 | `SF` | 31 | `'SF'`, u32 unpacked, u32 packed, payload | General files: screens, level maps | **Decoded**, 31/31 exact (`scripts/cdlib/sf.py`) |
-| `SA` | about 110 | `'SA'`, u16 planes, u16 frameCount, u32 unpacked, u32 packed, frame headers, image codec | `.SCR` graphic sets: walls, floors, doors, monsters | Open (`cd-sa-codec`) |
+| `SA` | about 110 | `'SA'`, u16 planes, u16 frameCount, u32 unpacked, u32 packed, frame headers, image codec | `.SCR` graphic sets: walls, floors, doors, monsters | **Decoded**, 86/86 exact |
 | `SP` | 2 (`09`, `0d`) | `'SP'`, u16 planes, u32 bytesPerPlane (`0x1F40` = 8,000 = 320×200/8), u32 packed | Full-screen pictures, same codec as `SA` | Open |
 | `SC` | 0 shipped | as `SP`, plus `2^planes` palette words | Picture plus palette | No file uses it |
-| `SQ` | 3 (`01`, `06`, `0b`) | `'SQ'`, u32 unpacked, u32 `mode<<24 \| packedLongs`, backward bit-stream, delta-undo mode 1/2/3 | Delta-coded 8-bit data, probably samples or music | Open (`cd-sq-codec`) |
-| Slot tables | 1 raw file at id+1 after most `SA` sets; 92 to 2,576 B | 16-bit words: frame offsets or `-1` per slot, then coordinate-like words | Probably view-slot → frame and x/y tables | Hypothesis (`cd-view-slots`) |
-| Sound effects | 10 (`88`–`91`), 992–4,966 B | u16 id (`0x15`–`0x27`), u16 length, then signed-8-bit-looking data | SFX | Hypothesis (`cd-audio`) |
+| `SQ` | 3 (`01`, `06`, `0b`) | `'SQ'`, u32 unpacked, u32 `mode<<24 \| packedLongs`, backward bit-stream, delta-undo mode 1/2/3 | Delta-coded 8-bit data, probably samples or music | Open |
+| Slot tables | 1 raw file at id+1 after most `SA` sets; 92 to 2,576 B | 16-bit words: frame offsets or `-1` per slot, then coordinate-like words | View slot → frame number, and x/y positions | **Confirmed** |
+| Sound effects | 10 (`88`–`91`), 992–4,966 B | u16 id (`0x15`–`0x27`), u16 length, then signed-8-bit-looking data | SFX | Hypothesis |
 | `12` | 1, 61,858 B | small signed deltas | Music or a sample bank | Hypothesis |
-| Overlays | `0a` (246,008 B), `c0` (212,480 B), `c1` (2,264 B) | single-hunk executables | `0a`/`c0` probably intro, character generator and ending; `c1` hooks CPU vector `$10` (probably the "CDFC" protection) | Hypothesis (`cd-overlays`) |
+| Overlays | `0a` (246,008 B), `c0` (212,480 B), `c1` (2,264 B) | single-hunk executables | `0a`/`c0` probably intro, character generator and ending; `c1` hooks CPU vector `$10` (probably the "CDFC" protection) | Hypothesis |
 
 `SF` decoded sizes: `00`, `02`, `1a` and `c2` are 40,000 B each (320×200×5 raw
 screens, not yet rendered for lack of a palette); `03` is 6,210 B; `0c` 2,678 B;
@@ -87,9 +88,20 @@ order of the level's name table; they are not confirmed.
 | `92`–`be` (even) | 5–6 / 13–17 | 260 B | Monsters or large features |
 | `13`/`14`/`16`/`19`, `2e`, `48`, `6c`–`74`, `84` | 5–6 / 100–180 | 1,196–2,576 B | Monster or animation sets |
 
-The `SA` decoder (`+0x86`…`+0x250`) walks the frame headers, then decodes pixels
-through a jump-table, context-modelled bitplane codec (tables at `+0x360`,
-`+0x498`). The plan is to emulate it under musashi, not hand-port it.
+### The `SA` codec (decoded)
+
+The pixels are packed as an LZ stream read **backwards**, through a 16 KB ring of
+one byte per pixel. Every 16 pixels are then turned into one word per stored
+plane. A frame does not have to store all its planes: its flags say, for each
+screen plane, whether to use a stored plane, an inverted one, all zeros or all
+ones, and a plane may be borrowed from another frame of the same set.
+
+We first ran the game's own unpacker in a 68000 emulator, then wrote our own.
+Both give the same bytes for **86 of 86** files, and every stream is used up to
+the last byte. One flipped byte breaks it, so the check can fail.
+
+A set's name leads to its file by a list in the program: `id = 0x1C + 2 × index`.
+The table that places its frames is the file after it.
 
 ## The `SF` codec (decoded)
 
@@ -121,8 +133,7 @@ Loader: hunk 0 `+0x3206`…`+0x325E` (id → name → read).
 | Offset | Field | Confidence |
 |---|---|---|
 | `0x0000` | 27 × 32-byte graphic-set name slots (`WALL1.SCR`, `FLOOR1.1-3.SCR`, `DOOR1-3.SCR`, `STAIRS1.SCR`, `TELEPORT.SCR`, `PASTEONS.*.SCR`, `LOCKS.SCR` …). Slot order varies per level; `14a` inserts `SPWALL2.SCR`. The exe holds a default copy at hunk 0 `+0x23390` | Rendered |
-| `0x0360` | About 10 bytes of flags | Hypothesis |
-| `0x0B00`–`0x2B00` | 32-byte records, probably objects, doors and events | Hypothesis (`cd-level-objects`) |
+| `0x0360`–`0x2C04`… | Lists of floor, wall, lock and door records, 8 to 32 bytes each | Layout confirmed; some fields open |
 | `0x3000`–`0x313E` | **Region table**: 12-byte records `[off, H, W, y0, x0, id]`, read backward from `0x313E` | **Confirmed** |
 | `0x313E` | Region count minus 1; this is the grid base `0x6E8(A5)` | Confirmed |
 | `0x3140`… | **Map grid**: each region is a `W × H` row-major array of 8-byte cells at `0x313E + off` | **Confirmed** |
@@ -139,7 +150,7 @@ The extra all-zero record that the count word implies is read and skipped.
 
 ### Correction: the single-grid model was wrong
 
-The recon published a "single 64×64 grid, width from header `+0x3136`" model.
+This page first published a "single 64×64 grid, width from header `+0x3136`" model.
 It is wrong, and commit `867d6ce` replaced it.
 
 - **What it got wrong.** `+0x3136` is the *last* region's `H, W`, not a level
@@ -160,46 +171,53 @@ by −1 column per row (its first region is 47 wide), and lag autocorrelation of
 
 ### Cells
 
-Each cell is 8 bytes. Word 0 holds type and flags; words 1–3 are mostly zero
-(per-cell extras). The game takes the type as `word0 & 7` (`+0xC8C8`, `+0xC4FE`):
-**5 = wall**. Bit 7 is a flag that the door and blocked tests read.
+Each cell is 8 bytes. The type is `word0 & 7`:
 
-Counted with the game's own `word0 & 7` over the 83 decoded regions
-(47,602 cells across 23 levels; `scripts/cdlib/level.py`): 23,773 walls
-(type 5), 11,280 type 0, 10,943 floors (type 1), 659 type 2, 506 type 6,
-259 type 3, 165 type 7 and 17 type 4. Type 6 splits about evenly on bit 7
-(249/255 in the recon census), which is what a door with an orientation bit
-looks like.
-
-> **Correction (2026-11-21):** the recon census keyed on `word0 & 0x7F` and
-> counted 40,183 cells over the whole 32 KB grid area, so it reported flag
-> combinations (15, 16, 21, 53 …) as separate types and included bytes outside
-> any region. Under `& 7` those fold into types 0, 5 and 7. Wall cells sometimes carry
-high bits (`0x02D5`, `0x01F5`), probably a `PASTEONS.WALL` decoration index.
-
-## The two walker answers
-
-| Question | Answer | Confidence |
+| Type | Meaning | Can the party enter? |
 |---|---|---|
-| Wall storage | **Type-derived.** A cell is a wall when `word0 & 7 == 5`; type 6 is probably a door, with an orientation bit in bit 7 | The wall test is from the game's code (`+0xC8C8`). The door reading is a census pattern, a hypothesis |
-| Renderer shape | **Probably a slot-table blitter.** Each `.SCR` set holds pre-drawn frames, its companion table maps view slot → frame and screen x/y, and the level's name table picks the live sets. `PASTEONS.*` would overlay decorations on wall, floor and door slots | Hypothesis from layout. The draw loop has not been traced (`cd-view-slots`) |
+| 0 | open floor; may be a spinner, a barrier or a teleport | yes |
+| 1 | wall, with a choice of face for each of the four sides; bit 7 makes it a pillar one can see past | no |
+| 2 | looks like a wall until a bit is set: a hidden passage | yes |
+| 3 | wall with one decoration | no |
+| 4 | floor that only holds items | yes |
+| 5 | exactly `0005` is solid rock; with other bits it points to the real record elsewhere in the file | — |
+| 6 | door. The cell says which of its faces the door stands on | not through a shut door |
+| 7 | stairs or another passage to a level or area | only through its own face |
 
-The repository's walker decision log lists Crystal Dragon among four likely
-slot-table members, at "rendered" confidence
-([addendum](https://github.com/Shaid/crawl/blob/main/docs/walker-map-format-future-decision.md)).
+Counted over the 83 regions after following the pointers: 22,876 rock, 12,114
+floor, 10,943 wall, 679 hidden passage, 549 door, 259 decorated wall, 165
+passage and 17 item floor.
 
-## What is committed
+> **Correction.** This page used to say type 5 was "wall" and type 1 "floor".
+> The game's drawing code shows it is the other way round: type 0 is floor and
+> type 1 is wall. It is a good example of a guess that drew a clean map and was
+> still wrong.
 
-| Commit | Content |
-|---|---|
-| `a73aec8` | Recon: `S?` packer dispatch, `SF` codec, level map grid, `.SCR` slot tables |
-| `59b2d29` | Title registered; data moved |
-| `867d6ce` | `scripts/cdlib/sf.py` + `test_sf.py` (31/31 exact), `scripts/cdlib/level.py` + `test_level.py` (23/23 levels, 83 regions), `scripts/extract_cd_sf.py`, `scripts/render_cd_maps.py` |
+A door is usually **two door cells back to back** that share one record: 384 of
+549 pair up this way. All 165 passages lead to a door cell on their target
+level. With the level number shifted, 159 of them lead nowhere.
 
-`render_cd_maps.py` writes quick-look map renders to
-`build/cache/crystaldragon/maps/`. Level `102` renders as a clean cave system
-and `15c` as nested rectangles; neither has been checked against the game, so
-they are not published.
+## How the dungeon is drawn
+
+| Question | Answer | How sure |
+|---|---|---|
+| Where are the walls? | A cell is a wall, and it chooses a separate picture for each of its four faces | Read from the code and confirmed by running it |
+| How is the view built? | From tables: 12 cells, 3 wide and 4 deep, with the game's own rules for what hides what | **Equal to the game, pixel for pixel**, on 40 views of each of the 23 levels and about 3,800 more |
+
+Two versions of the walls and floors alternate with each step. The palette is 32
+colours at a fixed place in the program. Colours 12–15 are placeholders there,
+and nothing we have seen in the view uses them.
+
+The comparison leaves out floor items, monsters and things in alcoves, darkness,
+and doors while they move. Movement is equal on 120 positions of each level.
+
+A new game starts from file `c4`, facing east, with a door behind the party.
+See [how we check](/method/) for what "equal" means here.
+
+## What is open
+
+How floor plates and buttons work has been read once and not ported. Monsters,
+items, combat, spells and the sound files are still ahead.
 
 ## Raw notes
 

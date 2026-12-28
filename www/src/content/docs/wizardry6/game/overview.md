@@ -3,8 +3,6 @@ title: Game & Platforms
 description: The Wizardry 6 release family and its resource layout.
 ---
 
-# Game & Platforms
-
 Wizardry 6 is represented here as one game with three materially different
 resource environments. The Amiga version is the primary disassembly target;
 the DOS/EGA release confirms the shared lineage and platform substitutions;

@@ -1,13 +1,14 @@
 ---
 title: Abandoned Places
-description: Abandoned Places - A Time for Heroes (ArtGame, Amiga 1992) - the ArtKernal disk directory and backward-LZ packer shared with Abandoned Places 2, the 32×32 level grid, and what is still unread.
+description: Abandoned Places - A Time for Heroes (ArtGame, Amiga 1992) - the ArtKernal disk directory and backward-LZ packer shared with Abandoned Places 2, the 32×32 levels, the complete dungeon view, movement and close combat.
 ---
 
 *Abandoned Places: A Time for Heroes* is a Dungeon Master-style party crawler
 from the Hungarian studio ArtGame, published on the Amiga by Electronic Zoo in
-1992. This project has done a **recon pass** on it (2026-11-21). The container
-and the packer are fully solved and committed. The level grid renders. The art,
-the palettes and the renderer have not been decoded yet. This page also carries
+1992. The container, the packer, the levels and the whole first-person dungeon
+view are solved, and so are walking, doors, switches, stairs and close combat.
+Monsters do not act yet in our version, and the world map outside the dungeons
+is unread. This page also carries
 the **only copy of the ArtGame container and packer spec**. The
 [Abandoned Places 2 page](/abandonedplaces2/) links here rather than repeating it.
 
@@ -32,7 +33,7 @@ Where the two disagree, the raw notes win.
 | Engine | **ArtKernal V1.1**, a trackloader kernel launched from the bootblock with its own file directory. The string "Developed & (C)by Steve Fabian" is at `Disk.1+0x554` |
 | Install | WHDLoad install by Wepl (slave v1.3, 1998; `AbandonedPlaces.slave`, 3,344 B) |
 | Media | Five DIC sector images, `Disk.1`–`Disk.5`, 901,120 B each. Each carries a 4-byte disk tag `AP10`–`AP14` at `+0x400` (5/5) |
-| Unpacked game code | `code` (68,380 B, HUNK, directory section 1) and `module` (120,104 B, HUNK, section 2; probably the dungeon engine) |
+| Unpacked game code | `code` (68,380 B, HUNK, directory section 1) and `module` (120,104 B, HUNK, section 2: the dungeon engine) |
 | Naming oracle | The English and German manuals (PDF), held locally |
 
 ### Disk layout
@@ -137,46 +138,90 @@ section + 1.
 | Family | Members | Evidence | Status |
 |---|---|---|---|
 | Code | `code` (section 1, 68,380 B), `module` (section 2, 120,104 B), plus small cut-scene players: `intro`, `title`, `start`, `main`, `selection`, `gameover`, `theend`, `templeruins`, `vulcan`, `crown`, `*assem` | `000003F3` at +0 | standard (HUNK) |
-| **Dungeon levels** | `dungeon1`/`2`/`3` (section 2, 131,072 B each = 12 × 10,916-B level records + 80 zero bytes), `level_forest1`–`8` (10,916 B each) | See below | grid rendered, rest unknown |
-| Wallset art, per set N = 1–11 | `wallN.M` (12,215 B), `blockN.M` (18,490), `doorN.M` (9,120), `gateN` (10,040), `stairsN` (42,890), `switchN` (6,550), `buttonN` (1,200), `carpetN.M` (5,595), `cupboardN` (14,470), `backgndN` (13,824; 192×144×4 planes?), `moduleN` (21,330; contents unknown, possibly geometry) | Headerless (leading zero rows); every member of a family has the same size | structured, undecoded |
-| Monsters | `monster1`–`38` (22,040 B each, spread over sections 2–4) | Fixed size | structured, undecoded |
+| **Dungeon levels** | `dungeon1`/`2`/`3` (section 2, 131,072 B each = 12 × 10,916-B level records + 80 zero bytes), `level_forest1`–`8` (10,916 B each) | See below | dungeon levels decoded; the forest levels use another engine |
+| Wallset art, per set N = 1–11 | `wallN.M` (12,215 B), `blockN.M` (18,490), `doorN.M` (9,120), `gateN` (10,040), `stairsN` (42,890), `switchN` (6,550), `buttonN` (1,200), `carpetN.M` (5,595), `cupboardN` (14,470), `backgndN` (13,824; 192×144×4 planes?), `moduleN` (21,330; **the walls themselves**, 25 pieces) | Headerless; the piece sizes and positions are tables in the program `module` | **decoded** |
+| Monsters | `monster1`–`38` (22,040 B each, spread over sections 2–4) | 22 frames each, covering the file with no gap | **decoded** |
 | Town / UI | `bpl.city0–12`, `bpl.village0/1`, `bpl.tower0/1`, `bpl.church0–2`, `bpl.graveyard` (25,606 B each); `bpl.council`/`herbal`/`pub`/`smith`/`train`/`jewelry`/`shop`/`temple` (12,006 B each); `bpl.panel`, `bpl.map` (204,806), `bpl.pergamen`, `bob.*`, `spr.*`, `icon0/1`, `sp0`–`sp20` (10,336), `dat.font*` | `bpl.city0` starts `0480 0014 0080 …`, a small header | structured, undecoded |
 | Intro / cut-scene pictures | `ABIC.*` / `abic.*` (77 records, sections 0, 1 and 4). Many are 40,064 B = 64 + 40,000, which would be a palette plus 320×200×5 | `ABIC.CHURCHDATA`, `crowndata` and `STARTDAT` are 64-B palettes stored beside the picture | hypothesis |
 | Text | `ABIC.TXTTITLE` ("A Time for Heroes"), `ABIC.OLDMANTXT*`, `ABIC.STARTTXT*`, `ABIC.DEATHTXT0` | Plain ASCII once unpacked | standard |
 | Music / SFX | `mdat.*` + `smpl.*` pairs (L1–L6, city1–3, outer1/2, part1.x/2.x, Temple, effect, encounter) | `TFMX-SONG ` magic: Chris Hülsbeck's TFMX | standard |
 | Map item | `map` (640 B) | Looks like 8×8 1bpp tiles, possibly automap glyphs | hypothesis |
 
-## Dungeon levels: the grid renders
+## Dungeon levels
 
 Every level is a 10,916-byte record. `dungeon1`–`3` hold 12 each and the 8
 forest levels are one file each, which gives **44 records**.
 
 | Offset | Size | Field | Notes |
 |---|---|---|---|
-| +0 | 2,048 | grid | **32 × 32 big-endian words**, row-major. `0x0001` = solid wall square, `0x0000` = open. Across all 44 records the only other values are `0x4000`, `0x2000` and `0x4001` |
-| +2048 | 2 | wallset id | **Hypothesis.** `dungeon1`/`2` use sets 1, 3, 4 and 7, and that art sits on `Disk.4`. `dungeon3` uses sets 2, 5, 6, 8 and 9, and that art sits on `Disk.5`. Forest levels use 10/11, whose `module10/11`, `block10/11.x` and `backgnd10/11` are on `Disk.3`. The split holds for 36/36 dungeon levels |
-| +2050 | 8,866 | unknown | Probably object, monster and event tables. The second word looks like a start position |
+| +0 | 2,048 | grid | **32 × 32 big-endian words**, row-major. Bit 0 = rock. `0x2000` = a wall that is only drawn: the party can walk through it. `0x4000` = a barrier that stops monsters but not the party |
+| +2048 | 34 | theme | 17 words, one per art family: which backdrop, monsters, walls, doors, carpets, cupboards, stairs, switches and gates to load, and which music |
+| +0x900 | — | ten object lists | See the table below |
 
-The evidence for the grid:
+The evidence for the grid: all 44 records have a fully solid border (124/124
+edge cells each), and at width 32 it draws as coherent corridors and rooms. At
+width 64 each line holds two half-mazes side by side.
 
-- All 44 records have a fully solid border (124/124 edge cells each).
-- At width 32 the grid draws as coherent corridors and rooms.
-- **Pitfall:** at width 64 each line holds two half-mazes side by side. 32 is the
-  right width.
+> **Correction.** This page used to read the word at +2048 as "the wall set".
+> It is the first of 17 words, one per kind of art.
 
-The `0x4000` cells line room edges and pillar rows. They are probably a
-per-square decoration or feature flag, but that is a hypothesis.
-
-## The two walker answers
-
-| Question | Answer | Confidence |
+| List | Record | What it holds |
 |---|---|---|
-| **Wall storage** | **Type-derived**, as in Dungeon Master. A square is solid (`0x0001`) or open, and a wall face exists wherever the neighbouring square is solid. It converts to per-cell faces on import | Grid **rendered** (44/44 solid borders, coherent at width 32). The loader has not been traced |
-| **Renderer shape** | **Probably a slot table**: pre-drawn bitmaps per wallset, per depth and per side (`wallN.1–.4`, `blockN.1–.3`, `doorN.1/.2`, `carpetN.1/.2`, single-file `gateN`/`stairsN`/`switchN`/`buttonN`/`cupboardN`), blitted at fixed positions over a 192×144 `backgndN` backdrop | **Hypothesis, medium-low.** AP1's art files carry no geometry header, so the slot positions must come from code (`module`) or from the 21,330-byte `moduleN` files, and neither has been read. The guess rests on [Abandoned Places 2](/abandonedplaces2/), whose `.def` files carry the slot geometry explicitly |
+| 0, 1 | 10, 14 B | items on the floor, and higher up |
+| 2 | 12 B | spells and missiles in flight |
+| 3 | 12 B | fire, marks on the floor, pits |
+| 4 | 10 B | explosions |
+| 5 | 16 B | carpets, cupboards (with what is in them), pictures |
+| 6 | 10 B | doors, with their state from closed to open |
+| 7 | 64 B | webs, blocks, chests, stairs and teleports, wall decorations |
+| 8 | 32 B | monsters |
+| 9 | 20 B | switches, buttons, keyholes, floor plates |
 
-The cross-project table is in
-[`docs/walker-map-format-future-decision.md`](https://github.com/Shaid/crawl/blob/main/docs/walker-map-format-future-decision.md),
-in "Addendum (2026-11-21, later)".
+## How the dungeon is drawn
+
+| Question | Answer | How sure |
+|---|---|---|
+| **Where are the walls?** | A square is rock or open, as in Dungeon Master. A wall appears wherever the next square is rock | Read from the code and confirmed by running it |
+| **How is the view built?** | From a table of positions: 41 draw entries, far to near, over a backdrop. The view looks 4 rows deep, 18 squares in all | **Equal to the game, pixel for pixel, in 1,302 of 1,302 test views** |
+
+The window is **144 × 96 pixels** at (32,4) on the screen. The backdrop
+(`backgndN`) holds two versions of the ceiling and floor, and the game swaps
+them with every step and turn: that is the flicker that makes walking feel like
+walking. The 25 wall pieces are in `moduleN`. There are no mirrored pieces; left
+and right walls are drawn separately.
+
+All the pieces share one 16-colour palette. It is the last step of a fade table
+inside the program (`module` hunk offset `0xDBE4`).
+
+> **Corrections.** An earlier version of this page guessed a 192 × 144 view and
+> took `wallN.M` for the walls. Both were wrong. `wallN.M` holds decorations
+> that hang on walls.
+
+The comparison works like this: the original drawing routine runs in an emulator
+on real and made-up rooms, our version draws the same rooms, and the two
+pictures must match exactly. The same scenes turned by one facing match in under
+10% of cases, so the test can fail. See [how we check](/method/).
+
+## Rules checked against the game
+
+- **Movement and mechanisms.** Steps, turns, doors, stairs, teleports, wall
+  switches, keyholes and floor plates: 1,249 scripts with 42,752 commands over
+  the 36 dungeon levels left the same state as the original after every command.
+- **Items.** 140 item codes, each with base damage, a random part, an attack
+  bonus, a recovery time, a weight and the classes that may use it.
+- **Characters.** Sixteen carried places, two pools of points, three ability
+  scores, carrying limit and money. Money has weight: 16 coins to a unit.
+- **Close combat.** The attack roll is the item's value, plus a random 0 to 7,
+  plus the hit bonus, and must beat the monster's defence. If a comrade stands in
+  front of the attacker, **the comrade can be hit instead**. Experience is
+  counted per point of damage.
+
+Two slips of the original are kept in our version, because the game's levels
+rely on the program as it is. For example, the "remove" action walks a list in
+steps of 10 bytes although its records are 64 bytes long.
+
+A new game does not begin in a dungeon. It begins on the world map, which
+belongs to the other program (`code`) and has not been traced.
 
 ## How AP1 relates to AP2
 
@@ -191,10 +236,10 @@ substantially rewritten. The full comparison is on the
 
 ## What is not known yet
 
-Five areas are open, and each is a row in the [status page](status/). The
-largest are the level record past the grid (8,866 B per level), the renderer's
-slot table, and the palettes. No AP1 image family has been decoded, so this
-title has **no published assets**.
+The world map and towns, the forest levels' own drawing engine, how monsters
+move and attack, the ten other kinds of attack, spells, and where a new party's
+characters come from. The [status page](status/) lists them. No pictures from
+this title are published here yet.
 
 ## Raw notes
 

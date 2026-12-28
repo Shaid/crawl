@@ -1,42 +1,51 @@
 ---
 title: Status & Open Work
-description: What's solved and what's still open.
+description: What is solved and what is still open for Black Crypt - formats, rules, sound and the browser version.
 ---
-
-# Status & Open Work
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
 <img src="/assets/blackcrypt/amiga/screens/title.png" alt="Black Crypt title screen" width="320" height="200" style="display:block;width:100%;max-width:640px;height:auto;margin:0 auto;image-rendering:pixelated;" />
 <figcaption>Extracted Amiga title screen.</figcaption>
 </figure>
 
-This page mirrors the repo's single status surface, `docs/blackcrypt/TODO.md`.
-Every genuinely open item gets one row here; the full evidence and paths-tried
-tables live in the raw notes.
+Black Crypt is the title we know best. Every file format is read, and the rules
+have been rewritten and compared with the Amiga code. What is left is small.
 
-## Open items
+| Area | What we know | How sure |
+|---|---|---|
+| File formats | All 26 `bcdf*` files; two 16×11 pictures without a known use | Confirmed |
+| Dungeon view | Walls, doors, monsters, items, effects | Equal to the game's code |
+| [Game rules](/blackcrypt/game/rules/) | Fights, all 60 spells, monsters' scripts, items, time | Equal to the game's code, with a few parts only read |
+| Creatures | All 26 kinds named | From the Windows version's table |
+| Sound and music | Effects and MED player | Same register writes |
+| Intro, character creation, menus, ending | Whole screens | Equal to the game's code |
+| Windows version | `clipper.clp` archive decoded | Confirmed |
 
-| ID | Status | Question (one line) |
-|----|--------|---------------------|
-| `automap-trap-tile` | open | Automap tile 14 (a visible trap) is only selected when a type-`0x1E` record has `byte +0x07 == 0` **and** `word +0x0E != 0`, but all 41 trap records ship with `+0x07 = 1` ("inviso"), so the tile is never drawn from on-disk state. Does anything clear `byte +0x07` at runtime (trap detection/disarm)? |
-| `bcdfa-eff-spell-map` | open | 92 of 95 effects are now attributed to spells, but effects **31, 32, 34** have no identified consumer anywhere, and `bcdfs` type-`0x10` sub-kind 2's `word +0x10` (54/56/57) and `byte +0x07` (7/8/9) on 5 map-2 records are read by neither traced consumer. |
-| `door-frame-w0c-meaning` | open | The word `+0x0C` of a Door-frame (`0x11`) record is unmapped. The old "structure-present / occupancy flag" reading was wrong; no consumer of the frame's own `+0x0C` has been traced. |
-| `viewport-kind-handler-bodies` | open | All 14 kind-handler bodies are traced and the `objRec[+4] & 0xF0` switch is fully mapped — but two residuals remain: (a) slot `$C8`'s "special panel" body past the chunk's declared end, (b) `$51A(A5)` has no traced write site. (The old third residual — which container fills slot `$00`, the floor plates/traps — is solved: it's `bcdfa`'s UI panel bank.) |
+The [browser version](/remakes/) runs from the intro to the ending. Nobody has
+walked it from the first level to the last, and it has not been compared with the
+running game.
 
-## Closed (accepted as final)
+## Open questions
 
-| Item | Result |
-|------|--------|
-| `monster-boss-names` | All 6 named epilogue bosses confirmed (Ogre, Dragonlich, Possessor Demon, Ram Demon, Ram Lord, Great Waterlord, Medusa) plus Estoroth Paingiver and Statue. 90/204 sprites named; the remaining 114 are ordinary unnamed monster types — an exhaustive search confirmed **no indexed bestiary table exists** in the game's data. |
-| `blackcrypt-floorplate-placement-wiring` | **Closed — the premise was wrong.** The floor-plate renderer (`+0x21732`) stamps the same descriptor at *every* entry of the fixed 13-near/11-far grid; there is no per-plate sub-position selection to derive. Wired into `buildViewList` via a `FloorPlatePlacement` table (`slots.json`), art from `sprites/ui-panel.json`'s `pressure_plate_{1,2}_{up,down}`. All seven M5 prop classes now render. |
+- Three of the 95 magical effects (31, 32 and 34) have no known user. Do they
+  appear in the game at all?
+- Which effect switches the dungeon to colour ramps 5 to 11? The table holds
+  them, and we have found nothing that uses them.
+- 6 of the 65 locked doors have no lock record. How are they opened?
+- How much does the A500's sound filter change the music?
+
+## Corrections published
+
+- [`bcdfp`](/blackcrypt/files/bcdfp/) does not draw the dungeon, and its character
+  record had wrong names for food and energy.
+- The music is [MED, not OctaMED](/blackcrypt/sound/octamed/).
+- The sound bank of six [monster files](/blackcrypt/files/bcdfb-n/) starts later
+  than we said.
+- 26 of 26 creatures are named. This page used to say that most could not be.
 
 ## Where to read the full evidence
 
-Every row above links to a section of the raw notes:
-
-- `docs/blackcrypt/amiga/data-structure.md` — the Amiga formats.
-- `docs/blackcrypt/dos/data-structure.md` — the Windows VGA formats.
-- `docs/blackcrypt/TODO.md` — the single status surface.
-
-The raw notes carry the full evidence, paths-tried tables, and corrections that
-these pages summarise.
+- [Amiga formats](https://github.com/Shaid/crawl/blob/main/docs/blackcrypt/amiga/data-structure.md)
+- [Game rules](https://github.com/Shaid/crawl/blob/main/docs/blackcrypt/amiga/game-rules.md)
+- [Windows formats](https://github.com/Shaid/crawl/blob/main/docs/blackcrypt/dos/data-structure.md)
+- [Working list](https://github.com/Shaid/crawl/blob/main/docs/blackcrypt/TODO.md)

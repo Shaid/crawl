@@ -3,8 +3,6 @@ title: Sprites
 description: The sprite atlases extracted from the game files.
 ---
 
-# Sprites
-
 The extracted sprite atlases, served from `/assets/blackcrypt/amiga/sprites/`.
 Each atlas is a single PNG plus a JSON manifest describing frame geometry and
 palette. They're rendered in greyscale unless the palette is confirmed.

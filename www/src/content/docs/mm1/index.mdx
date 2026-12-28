@@ -1,15 +1,57 @@
 ---
-title: Might & Magic — The Secret of the Inner Sanctum
-description: Status and extraction overview for the Might & Magic I project.
+title: "Might & Magic: The Secret of the Inner Sanctum"
+description: Might and Magic I (New World Computing, 1986) - 55 map screens whose events are small programs, rules checked against the DOS version, and a decoded NES version.
 ---
 
-# Might & Magic — The Secret of the Inner Sanctum
+The first Might and Magic sends six characters across an open land of 55 map
+screens. We work from the DOS version with EGA graphics and from the NES version
+of the same game.
 
-MM1 is treated as a finished ground-truth integration rather than a fresh
-format rediscovery. The repo contains the DOS/EGA retail corpus, 55 decoded
-maze screens, wall and monster art, starter roster screens, executable tables
-and the 55 map-script overlays.
+> **Where the events are.** Every map screen comes with its own small program
+> file (`.OVR`). A square that does something runs a piece of machine code in
+> that file. So there is no event format to decode here: to know what a square
+> does, one has to read code.
 
-- [Current status](status/)
-- [Raw integration notes](https://github.com/Shaid/crawl/blob/main/docs/mm1/index.md)
-- [DOS/EGA format notes](https://github.com/Shaid/crawl/blob/main/docs/mm1/dosega/data-structure.md)
+## The files
+
+| File | Holds |
+|---|---|
+| `MAZEDATA.DTA` | 55 map screens, 16 × 16 squares each |
+| `WALLPIX.DTA`, `MONPIX.DTA`, `SCREEN*` | walls, monsters, title and frame |
+| `ROSTER.DTA` | 18 characters of 127 bytes |
+| `MM.EXE` | the rules, the monster and item tables |
+| `MM.RSM` | the programmers' symbol list: 579 names, left on the disk |
+| 55 `.OVR` files | the events of each screen |
+
+`MM.RSM` is a gift. It names the game's own routines, so our notes can use the
+names the programmers used.
+
+## The rules
+
+We rewrote the rules and compared every piece with the original routine, run in
+an 8086 emulator. That covers making characters, training, fighting, 94 spells,
+treasure, shops, temples, rest and movement. See
+[Might and Magic I and II compared](/mm1/mm1-vs-mm2/) for how the game's rules
+differ from its sequel's.
+
+## The browser version
+
+We are building a version of the game in the browser that reads the user's own
+files. It is not published. It plays from the main menu through walking, shops
+and battles. The rules, the drawing and the events are our own code, except for a
+few squares that ask the player for a typed answer. For those we run the original
+code by reference, so that we never have to read or store the answers.
+
+## The NES version
+
+The NES cartridge holds the same 55 screens, redrawn. Its pictures, text, monster
+and item tables, mazes and first-person view are decoded. The view was checked by
+running the cartridge's own drawing routine in an emulator. How it stores events
+is not known yet.
+
+## Read on
+
+- [Status and open work](status/)
+- [Might and Magic I and II compared](/mm1/mm1-vs-mm2/)
+- [Game rules, raw notes](https://github.com/Shaid/crawl/blob/main/docs/mm1/dosega/game-rules.md)
+- [DOS format notes](https://github.com/Shaid/crawl/blob/main/docs/mm1/dosega/data-structure.md), [NES format notes](https://github.com/Shaid/crawl/blob/main/docs/mm1/nes/data-structure.md)

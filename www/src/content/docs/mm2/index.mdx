@@ -1,19 +1,55 @@
 ---
-title: Might & Magic II — Gates to Another World
-description: Status and extraction overview for the Might & Magic II project.
+title: "Might & Magic II: Gates to Another World"
+description: Might and Magic II (New World Computing) - the Amiga version's files, its 51-instruction event language, rules checked with about 200,000 test cases, and sound made from one computed wave.
 ---
 
-# Might & Magic II — Gates to Another World
+Might and Magic II took the first game's idea and gave it an engine worth the
+name: events became data, monsters became animations, and the party gained hired
+helpers. We work mainly from the Amiga version, with the DOS version beside it.
 
-MM2 is integrated from a finished ground-truth reverse-engineering project.
-Crawl's TypeScript codecs are original implementations informed by the cited
-format documents, not ports of the reference C/Python code.
+The file formats came from an earlier study, [Vairn's MM2
+project](https://github.com/Vairn/MM2). Our decoders are our own code, written
+from its format notes. The study of the rules is new work.
 
-The retail Amiga corpus now has verified decoders for the `.dat` records, `.32`
-image sheets, `.anm` television animations, maps, events, roster, monsters,
-items, spells, strings and the globe text. The DOS `.4`/`.16` graphics path is
-also integrated and byte-compared against the reference implementation.
+> **Two byte orders in one game.** The Amiga's `.dat` files are little-endian,
+> as on a PC, while its graphics files are big-endian. Reading everything one way gives garbage in half the files.
 
-- [Current status](status/)
-- [Raw integration notes](https://github.com/Shaid/crawl/blob/main/docs/mm2/index.md)
+## Events are a language
+
+In the first game each event was machine code. Here they are scripts in one file,
+`event.dat`, for an interpreter with **51 instructions**: show text, ask a
+question, give an item, start a fight, change the map. The interpreter has been
+rewritten and compared on made-up scripts and on every script in the game.
+
+## Sound from a single wave
+
+The Amiga is famous for sampled sound. This game has none. At the start it
+*computes* one wave of 1 KB, and every sound effect and the title tune are note
+lists played on it.
+
+## The rules
+
+About **200,000 test cases** compare our version of the rules with the original
+routines: fights, all 96 spells, training, shops, rest, doors and the passing of
+time. Some results a player may enjoy:
+
+- A character's bonus comes from one table of 16 steps for every ability.
+- How many hit points a level gives depends on **which town's training hall** is
+  used, and no dice are rolled.
+- A year has 180 days, and a day has 256 ticks.
+
+The [comparison with the first game](/mm1/mm1-vs-mm2/) goes through the
+differences rule by rule.
+
+## The browser version
+
+An unpublished version in the browser reads the user's own files and runs from
+the title screen through towns, dungeons and battles. All of it is our own code.
+It has the original screen, and an optional second one for the mouse.
+
+## Read on
+
+- [Status and open work](status/)
+- [Might and Magic I and II compared](/mm1/mm1-vs-mm2/)
+- [Game rules, raw notes](https://github.com/Shaid/crawl/blob/main/docs/mm2/amiga/game-rules.md)
 - [Amiga format notes](https://github.com/Shaid/crawl/blob/main/docs/mm2/amiga/data-structure.md)

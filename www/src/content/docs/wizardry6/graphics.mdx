@@ -3,7 +3,7 @@ title: Graphics Formats
 description: Wizardry 6 screens, cels, maze art, fonts, portraits and palettes.
 ---
 
-# Graphics Formats
+import Lightbox from '../../../components/Lightbox.astro';
 
 Wizardry 6 has three important graphics families on Amiga: sparse `.PIC` cels,
 fixed `.EGA` full-screen bitplanes and the variable-record `mazedata.ega` art
@@ -20,7 +20,7 @@ next directory offset gives a complete zero-residue length check. The cel is a
 standalone sprite or picture element, not a horizontal band of a larger image.
 
 <figure>
-<img src="/assets/wizardry6/amiga/sprites/monsters.png" alt="Wizardry 6 Amiga monster cel atlas" style="image-rendering:pixelated;width:100%;" />
+<img data-lightbox data-lightbox-label="Wizardry 6 Amiga monster cel atlas" src="/assets/wizardry6/amiga/sprites/monsters.png" alt="Wizardry 6 Amiga monster cel atlas" style="image-rendering:pixelated;width:100%;" />
 <figcaption>Amiga monster cels: 712 rendered frames across the 60 `.PIC` files.</figcaption>
 </figure>
 
@@ -33,7 +33,7 @@ by a 366-entry compose-list sub-table. The game consumes those records to build
 the first-person view from perspective pieces.
 
 <figure>
-<img src="/assets/wizardry6/amiga/maps/mazedata-indexed.png" alt="Wizardry 6 Amiga mazedata art atlas" style="image-rendering:pixelated;width:100%;" />
+<img data-lightbox data-lightbox-label="Wizardry 6 Amiga mazedata art atlas" src="/assets/wizardry6/amiga/maps/mazedata-indexed.png" alt="Wizardry 6 Amiga mazedata art atlas" style="image-rendering:pixelated;width:100%;" />
 <figcaption>The 153-record Amiga maze-art bank, rendered as an indexed atlas.</figcaption>
 </figure>
 
@@ -46,9 +46,9 @@ spell/combat animations. The dungeon view is composed from 1,893 view pieces
 and palette groups selected by region.
 
 <div class="image-grid">
-<figure><img src="/assets/wizardry6/snes/screens/title-backdrop.png" alt="Wizardry 6 SNES title backdrop" /><figcaption>SNES title backdrop.</figcaption></figure>
-<figure><img src="/assets/wizardry6/snes/sprites/portraits.png" alt="Wizardry 6 SNES portrait tiles" /><figcaption>Confirmed portrait bank.</figcaption></figure>
-<figure><img src="/assets/wizardry6/snes/sprites/spell-animations.png" alt="Wizardry 6 SNES spell animation atlas" /><figcaption>Spell and combat animation bank.</figcaption></figure>
+<figure><img data-lightbox data-lightbox-label="Wizardry 6 SNES title backdrop" src="/assets/wizardry6/snes/screens/title-backdrop.png" alt="Wizardry 6 SNES title backdrop" /><figcaption>SNES title backdrop.</figcaption></figure>
+<figure><img data-lightbox data-lightbox-label="Wizardry 6 SNES portrait tiles" src="/assets/wizardry6/snes/sprites/portraits.png" alt="Wizardry 6 SNES portrait tiles" /><figcaption>Confirmed portrait bank.</figcaption></figure>
+<figure><img data-lightbox data-lightbox-label="Wizardry 6 SNES spell animation atlas" src="/assets/wizardry6/snes/sprites/spell-animations.png" alt="Wizardry 6 SNES spell animation atlas" /><figcaption>Spell and combat animation bank.</figcaption></figure>
 </div>
 
 <style>
@@ -59,3 +59,5 @@ figcaption { color:var(--sl-color-gray-3); font-size:.86rem; margin-top:.4rem; }
 .image-grid img { background:#08080b; image-rendering:pixelated; max-height:22rem; object-fit:contain; width:100%; }
 `}
 </style>
+
+<Lightbox />

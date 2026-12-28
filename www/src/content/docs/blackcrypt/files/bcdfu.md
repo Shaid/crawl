@@ -1,15 +1,13 @@
 ---
 title: bcdfu — RLE & Epilogue
-description: The shared RLE decompressor, sound, and endgame player overlay.
+description: The endgame player overlay, with its own copy of the RLE decompressor, sound and music.
 ---
-
-# `bcdfu` — RLE & Epilogue
 
 `bcdfu` (141,388 bytes) is a HUNK overlay that wears several hats:
 
-- It carries the **shared RLE decompressor** (`LAB_0043`) used by `bcdfv`,
-  `bcdfx`, `bcdfy` and `bcdfz`.
-- It holds the **sound** (8SVX samples) and **music** (OctaMED modules).
+- It carries an **RLE decompressor** (`LAB_0043`), which it uses to read `bcdfv`.
+  The dungeon has its own copy of the same routine in `bcdft`.
+- It holds the **sound** (8SVX samples) and **music** (MED modules).
 - Its CODE hunk 0 is a complete standalone program: the **endgame/epilogue
   sequence player** — 10 narrative screens + credits, then `RTS`. It opens
   `bcdfv` for the sequence data.
@@ -18,7 +16,7 @@ description: The shared RLE decompressor, sound, and endgame player overlay.
 
 ## The RLE algorithm (`LAB_0043`)
 
-This is the shared decompression scheme used across the game's RLE files:
+The same scheme is used across the game's RLE files:
 
 ```
 ctrl byte 0x00 = end of stream
@@ -29,8 +27,8 @@ bit0 = 0:  fill — repeat the next byte (byte >> 1) times
 ## Sound & music
 
 `bcdfu` embeds IFF 8SVX chunks (without a containing FORM wrapper) and three
-OctaMED MMD0 tracker modules. See [8SVX samples](/blackcrypt/sound/8svx/) and
-[OctaMED modules](/blackcrypt/sound/octamed/).
+MMD0 tracker modules. See [8SVX samples](/blackcrypt/sound/8svx/) and
+[MED modules](/blackcrypt/sound/octamed/).
 
 ## The epilogue player
 

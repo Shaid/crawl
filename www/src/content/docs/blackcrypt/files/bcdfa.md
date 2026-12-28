@@ -3,8 +3,6 @@ title: bcdfa — The Big Container
 description: The game's largest, messiest file — a mixed container of effects, icons, art, sound and fonts.
 ---
 
-# `bcdfa` — The Big Container
-
 `bcdfa` (197,894 bytes) is the game's **mixed container**. It is *not* a flat
 run of RLE streams — some blocks are RLE-compressed, some are raw. This is the
 single most important thing to know about it: **locate blocks by marker string,
@@ -99,6 +97,8 @@ All four are code-confirmed via their consumer routines in the decompressed
 
 ## The open bits
 
-Most of `bcdfa` is solved. The remaining unclassified ranges (a heterogeneous
-multi-record UI/text bank inside the `0x111E1` chunk) are tracked on the
-[status page](/blackcrypt/status/).
+`bcdfa` is solved except for two small records of 16×11 pixels in the panel bank:
+we can draw them, but do not know what they are for. The multi-record bank inside
+the `0x111E1` chunk, listed here as open for a while, is fully identified (13
+records: the spell book, the 29 key pictures, parts of the automatic map).
+See the [status page](/blackcrypt/status/).

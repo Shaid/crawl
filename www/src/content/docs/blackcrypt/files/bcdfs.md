@@ -3,8 +3,6 @@ title: bcdfs — Map / Dungeon Data
 description: The format of the file holding all 13 dungeon maps.
 ---
 
-# `bcdfs` — Map / Dungeon Data
-
 `bcdfs` (171,005 bytes) holds **all 13 dungeon maps**. Despite being read by a
 routine that looks like a save-file loader, it is **not** a save file — it's the
 game's map data.
@@ -68,7 +66,11 @@ Byte 3: [uniq_lo:8b]
 | unique | 12 | reference number — `0x000` empty, `0x001–0xFFF` = entity follows |
 
 Type byte values observed: `0x0F` floor, `0x1F` wall, `0x2F` darkness, `0x4F`
-spell-failed, `0x8F` water.
+spell-failed, `0x8F` water, and `0x9F` (wall and water together) on 5 squares of
+map 3.
+
+Once a map is in memory, the game uses spare bits of each square for its own
+notes. Bits 20–27, for example, hold the picture for the automatic map.
 
 ## Entity placement
 
@@ -89,7 +91,7 @@ All items share a 9-byte prefix:
 |--------|------|-------|
 | +0 | 2 | `gfxNumber` (also determines hardcoded weapon stats) |
 | +2 | 2 | **tagged** name reference (see below) |
-| +4 | 1 | position on square AND class usage bitmask |
+| +4 | 1 | position on square AND the classes that can use it: `+1` Fighter, `+2` Cleric, `+4` Magic User, `+8` Druid |
 | +5 | 1 | `itemType` (defines the remaining bytes) |
 | +6 | 1 | position in container |
 
@@ -112,7 +114,8 @@ field layout. See the raw notes for the full table.
 Monsters start with a marker byte `0x80` (distinguishing them from items), then
 a graphics/sound ID, hit chance, door-passing, attack/move speeds, attack
 method, HP, carried item, spell-set flags, movement type, XP, attack strength,
-and position on the square. Monsters are assigned to specific map files — a
+and position on the square. How a monster *behaves* is a small script: see
+[game rules](/blackcrypt/game/rules/#monsters-think-in-a-tiny-language). Monsters are assigned to specific map files — a
 monster type can only appear on the map where it was originally placed.
 
 ## Structure bytecode

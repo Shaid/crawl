@@ -1,0 +1,47 @@
+---
+title: The Bard's Tale I to III
+description: The three Bard's Tale games on the Amiga - 201 animated pictures, 16 dungeon levels, 25 levels and 71 maps, and viewers written from the games' own code.
+---
+
+The three Bard's Tale games show a small window with an animated picture, and a
+maze of thin walls behind it. We have the Amiga versions.
+
+| Game | Animated pictures | Maps |
+|---|---|---|
+| Tales of the Unknown | 55 | 16 dungeon levels and the city of Skara Brae |
+| II: The Destiny Knight | 61 | 25 dungeon levels and the cities |
+| III: Thief of Fate | 85 | 71 |
+
+## The animated pictures
+
+Each picture bank begins with a list of offsets and no count. The count is still
+there: the first offset divided by 4. The first two games pack their pictures
+with a Huffman code, the third with LZHUF, a compressor of the time that was
+common on PCs. All 201 pictures decode, and a second decoder written from scratch
+gives the same bytes.
+
+## Walking
+
+The viewers draw the mazes and the city in first person, following each game's own
+drawing routine. We have not compared them with the running games.
+
+## Open questions
+
+- What do the special squares do?
+- What is in the other picture files, and how is the music stored?
+- How is the wilderness of the second game drawn?
+
+There is no browser version with rules for these games.
+
+## Credits
+
+The picture format was first worked out by Kroah, whose
+[Bard's Tale pages](http://bringerp.free.fr/RE/BardsTale/) and picture viewer our
+decoder follows.
+
+## Raw notes
+
+- [Picture format](https://github.com/Shaid/crawl/blob/main/docs/bardstale-picture-format.md)
+- [Part I](https://github.com/Shaid/crawl/blob/main/docs/bardstale1/amiga/data-structure.md),
+  [part II](https://github.com/Shaid/crawl/blob/main/docs/bardstale2/amiga/data-structure.md),
+  [part III](https://github.com/Shaid/crawl/blob/main/docs/bardstale3/amiga/data-structure.md)

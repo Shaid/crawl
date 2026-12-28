@@ -3,8 +3,6 @@ title: Disk Layout
 description: Which files ship on which floppy disk.
 ---
 
-# Disk Layout
-
 The game shipped on three 880 KB floppy disks. The layout is a hard constraint
 that corroborates how the tilesets are selected: the disk a level's tileset
 lives on always matches the level's own disk.

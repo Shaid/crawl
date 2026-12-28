@@ -1,16 +1,34 @@
 ---
-title: Eye of the Beholder III — Assault on Myth Drannor
-description: Status and extraction overview for Eye of the Beholder III.
+title: "Eye of the Beholder III: Assault on Myth Drannor"
+description: Eye of the Beholder III (SSI, 1993) - built on AESOP, a script machine that runs almost the whole game, now rewritten and checked against INTERP.EXE.
 ---
 
-# Eye of the Beholder III — Assault on Myth Drannor
+SSI made the third game without Westwood and with a new engine, **AESOP**. Almost
+everything the player sees is a script: the menu, the dungeon view, the items, the
+monsters. The DOS program is mostly an interpreter for those scripts.
 
-EOB3 is built on the AESOP/16 runtime rather than the simpler native code paths
-used by the earlier EOB investigations. Its resource containers, bitmap
-palettes and many graphics are decoded, while the first-person dungeon view has
-been identified as a real tile/depth compositor whose dispatch lives in
-interpreted bytecode.
+That turns the work around. For the first two games we rewrote hundreds of
+routines. Here we rewrote **one machine**, and the game's own scripts run on it.
 
-- [Current status](status/)
-- [Raw open-work ledger](https://github.com/Shaid/crawl/blob/main/docs/eotb3/TODO.md)
+## The machine
+
+- Scripts are objects that send each other messages.
+- Our interpreter gives the same results as `INTERP.EXE` on 726 made-up programs.
+  Two odd habits had to be kept: a message that nobody answers gives −1, and a
+  negative number is divided as if it were a very large positive one.
+- [Dungeon Hack](/dungeonhack/) runs on the same machine.
+
+The author of AESOP released its source to the public. We used it and the
+community's DAESOP tools to check names and formats; the interpreter is our own.
+
+## The browser version
+
+An unpublished version in the browser plays the user's own copy: the menu, the
+party maker, walking, fights, camp and saving. All 14 levels load. No level has
+been played through from end to end.
+
+## Read on
+
+- [Status and open work](status/)
+- [Eye of the Beholder](/eotb/) and [II](/eotb2/)
 - [Format notes](https://github.com/Shaid/crawl/blob/main/docs/eotb3/dosvga/data-structure.md)

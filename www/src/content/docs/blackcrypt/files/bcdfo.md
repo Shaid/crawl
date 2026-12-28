@@ -3,8 +3,6 @@ title: bcdfo — Portraits & UI
 description: The character portraits and UI elements bank.
 ---
 
-# `bcdfo` — Portraits & UI
-
 `bcdfo` (63,010 bytes) holds the **character portraits** and the **UI
 elements** for the game's screens. It's fully accounted for — **0 remainder**.
 

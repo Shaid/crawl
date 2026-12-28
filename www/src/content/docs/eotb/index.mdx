@@ -1,15 +1,46 @@
 ---
 title: Eye of the Beholder
-description: Status and extraction overview for Eye of the Beholder I.
+description: Eye of the Beholder (Westwood / SSI, 1991) - the DOS and Amiga files, a view built from 8x8 tiles, a 26-instruction script language and rules checked against EOB.EXE.
 ---
 
-# Eye of the Beholder
+Eye of the Beholder put Dungeon Master's idea into the Dungeons & Dragons rules,
+and its layout of portraits, hands and view became a model for years. We study
+the DOS version's program, and the files of both the DOS and Amiga versions.
 
-EOB1 is a two-platform Kyra-family investigation. Amiga and DOS/VGA resources,
-palettes, wall tiles, decorations, levels and event data are substantially
-decoded, and a bespoke per-tile compositor now powers the Amiga first-person
-walker.
+## How a wall is made
 
-- [Current status](status/)
-- [Raw open-work ledger](https://github.com/Shaid/crawl/blob/main/docs/eotb/TODO.md)
+Black Crypt stores each wall as one picture. Westwood stored it as a **mosaic**:
+
+1. `.VCN` holds hundreds of small tiles, 8 × 8 pixels each.
+2. `.VMP` says which tile goes where, for each kind of wall at each distance.
+3. `.MAZ` says which kind of wall stands on each side of each square.
+
+Turn a piece over and it serves as the other side of the corridor. It is a
+compact scheme, and one mistake in it garbles everything.
+
+> **Pitfall.** A DOS wall set has two colour tables of 16 entries: bytes 2–17
+> colour the floor and ceiling, bytes 18–33 the walls. With one table for both,
+> the picture looks nearly right.
+
+## Rules from the program
+
+The rules are the DOS program's own, not the rule book's. Our version was
+compared with `EOB.EXE` run in an emulator: dice, movement, doors, thrown
+weapons, monsters' turns, close combat, spells, camp and level gains. The game's
+clock is the PC's own timer, 18.2 ticks a second.
+
+Even random numbers have a personality: the first game divides by `0x7FFF` where
+the second divides by `0x8000`. The routines look the same and give different
+dice.
+
+## The browser version
+
+An unpublished version in the browser reads the user's own files: making a party,
+exploring, fighting, camping, sound and saving.
+
+## Read on
+
+- [Status and open work](status/)
+- [Eye of the Beholder II](/eotb2/) and [III](/eotb3/)
+- [Game rules, raw notes](https://github.com/Shaid/crawl/blob/main/docs/eotb/dosvga/game-rules.md)
 - [Amiga format notes](https://github.com/Shaid/crawl/blob/main/docs/eotb/amiga/data-structure.md)

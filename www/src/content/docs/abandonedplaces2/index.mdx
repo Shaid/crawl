@@ -1,6 +1,6 @@
 ---
 title: Abandoned Places 2
-description: Abandoned Places 2 (ICE, Amiga 1993) - ArtGame-lineage crawler whose tilesets describe their own geometry; 1,962/1,962 records decoded to 149 atlases, a 32×32 × 8-byte level grid, and palettes that are still a hypothesis.
+description: Abandoned Places 2 (ICE, Amiga 1993) - ArtGame-lineage crawler whose tilesets describe their own geometry; 1,962/1,962 records decoded to 149 atlases, 28 levels of 8-byte cells, half-bright colours by plane swapping, and a dungeon view that matches the game pixel for pixel.
 ---
 
 *Abandoned Places 2* is the 1993 sequel to
@@ -8,10 +8,9 @@ description: Abandoned Places 2 (ICE, Amiga 1993) - ArtGame-lineage crawler whos
 English and German. It uses the same ArtGame kernel directory and packer as the
 first game, but it rewrote the engine and moved the renderer's piece geometry
 into data. Every piece of wall, gate, stairs and monster art ships with a
-`.def` file that gives its size and position in its view slot. This project has
-done a recon pass and an export pass on it (2026-11-21). The container,
-packer and tileset geometry are solved. The tilesets are exported as atlases,
-with palettes that are a stated hypothesis.
+`.def` file that gives its size and position in its view slot. The levels, the
+dungeon view, the colours, movement, mechanisms, monsters and close combat are
+solved and checked against the game's own code. Spells and shooting are not.
 
 This page is a curated summary of the raw notes in
 [`docs/abandonedplaces2/`](https://github.com/Shaid/crawl/tree/main/docs/abandonedplaces2).
@@ -22,10 +21,10 @@ Where the two disagree, the raw notes win.
 > ([packer section](/abandonedplaces/#the-artgame-packer-shared-with-ap2-confirmed)).
 > This page covers only what AP2 does differently.
 
-> **Pitfall: the colours below are not confirmed.** The plane layout of every
-> image is confirmed. Which palette each image uses is a hypothesis, and for
-> monsters it is probably wrong (see [Palettes](#palettes-a-hypothesis)).
-> Judge the shapes, not the colours.
+> **The colours in the pictures below are wrong.** They were made before the
+> game's colour trick was understood. The shapes are right. The real walls are
+> grey stone with no lime speckle, and the skeleton's bones are one tan ramp.
+> [Colours](#colours-solved) explains the trick. The pictures will be replaced.
 
 ## Identification
 
@@ -69,16 +68,16 @@ to 617 is repeated names: 12 files (`chtin.bpl`, `sp_00`–`sp_07.ani` and the
 | Family | Members | Evidence | Status |
 |---|---|---|---|
 | Code | `main` (104,416), `boot`, `language`, `menu`, `chargen`, `intro`, `gameover`, `theend` | HUNK | standard |
-| **Dungeon levels** | `dng_00`–`dng_27.dat` (28 levels, 8.5–15 KB each, in `ap2.000`) | See below | grid rendered |
+| **Dungeon levels** | `dng_00`–`dng_27.dat` (28 levels, 8.5–15 KB each, in `ap2.000`) | See below | **decoded**, see below |
 | **Tileset triplets** per set NN | `wl_` walls, `onwl_` on-wall decorations, `fl_` floor/ceiling, `strd_`/`stru_` stairs down/up, `gt_` gates, `pit_`, `swg_`/`swp_`/`sww_` (switches?), `obj_`, `mon_`. Each is `.bpl` + `.def` + `.ofs`, plus `set_NN.clr`. Sets 00–07 are on `ap2.002`/`.003`; sets 50–53 and 99 are on `ap2.001` (`_99` = empty placeholder) | See below | **geometry confirmed, exported** |
-| Palettes | `set_NN.clr`, `menu.clr`, `display.clr`, `pic_NN.clr`: 64 B = 32 Amiga `0RGB` words | `set_50.clr` = `0000 06AC 05C5 …` | standard 12-bit; image pairing is a hypothesis |
+| Palettes | `set_NN.clr`, `menu.clr`, `display.clr`, `pic_NN.clr`: 64 B = 32 Amiga `0RGB` words | `set_50.clr` = `0000 06AC 05C5 …` | standard 12-bit; which picture uses which is solved for the dungeon (below) |
 | Pictures | `pic_00`–`07.bpl` (19,440 B), `chtin.bpl`, `gendispl.bpl` (40,000 = 320×200×5), `banki_0x.bpl` + `.cfs`, `bankg_00`, `bankt_00` | Sizes; `.cfs` holds 48–336 B, possibly colour or frame tables | hypothesis |
 | Animations | `sp_00`–`07.ani` (37,260 B each) | Fixed size | undecoded |
-| Items | `item.dat` (40,960), `itemdesc.dat` (38,912), `items.bpl`/`.def`/`.ofs` | | `items` exported; tables undecoded |
+| Items | `item.dat` (40,960), `itemdesc.dat` (38,912), `items.bpl`/`.def`/`.ofs` | | `items` exported; the fields that weight, use and hand fights need are known |
 | Text | `Game_0x.txt`, `Play_0x.txt`, `Gen_0x.txt`, `menu_0x.txt` (x = language 0/1/2) | Plain ASCII with `\l` line codes | standard |
 | Fonts | `chrset0/1.bpl` + `.def`, `chrset1.fnt` | | `chrset0/1` exported |
 | Music / SFX | `mod.ab2v2`, `mod.GameOver2`, `mod.win` (ProTracker `M.K.`); `mdat.effects` + `smpl.effects` (TFMX), `tfmx.dat` | Magic | standard |
-| Misc tables | `rnd.dat` (512), `mirror.dat` (256; a bit-reverse table for mirrored blits?), `dseffect.dat`, `button.dat` | | hypothesis |
+| Misc tables | `rnd.dat` (512, the random numbers), `mirror.dat` (256, reverses the bits of a byte for mirrored pictures), `button.dat` (the programs of mechanisms and monsters), `dseffect.dat` | | the first three confirmed |
 
 ## Tileset triplets: self-describing geometry
 
@@ -131,6 +130,11 @@ pixels per family.
 > unmasked ones are `0x0302` (floor), `0x0402` (`plheads`, `menu`, two `dispadd`
 > records) and `0x0000` (`chrset1`).
 
+> **Correction (2026-12-25).** `icons` is not 168 icons of 3 planes and a mask.
+> The game reads it as **210 icons of 128 bytes**, 16×16 with 4 planes. Both
+> readings use up the file exactly (26,880 bytes), which is why the size check
+> did not notice. The exported icon atlas still has the old cut.
+
 ### Exported atlases
 
 `npx tsx tools/abandonedplaces2/amiga/export-tilesets.ts` writes **149 atlases
@@ -144,79 +148,119 @@ per-triplet check: 1,962 checked, 1,962 ok.
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
 <img src="/assets/abandonedplaces2/amiga/sprites/wl_00.png" alt="Abandoned Places 2 wall set 00 atlas: front faces at three depths and mirrored side faces" width="538" height="135" style="display:block;width:100%;max-width:538px;height:auto;margin:0 auto;image-rendering:pixelated;" />
-<figcaption><code>wl_00</code>: 15 wall records. Front faces 140, 74 and 46 px wide by depth, then the side faces in mirrored pairs. Shapes confirmed; colours are <code>set_00.clr</code> indices 0–15, a <b>hypothesis</b>. The lime speckle is probably a depth or torch ramp in indices 12–15 that the game rewrites at run time.</figcaption>
+<figcaption><code>wl_00</code>: 15 wall records. Front faces 140, 74 and 46 px wide by depth, then the side faces in mirrored pairs. Shapes confirmed; the lime speckle is an error of this older picture: values 8–15 should show as the half-bright copies of colours 0–7.</figcaption>
 </figure>
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
 <img src="/assets/abandonedplaces2/amiga/sprites/fl_00.png" alt="Abandoned Places 2 floor and ceiling images for set 00" width="385" height="135" style="display:block;width:100%;max-width:385px;height:auto;margin:0 auto;image-rendering:pixelated;" />
-<figcaption><code>fl_00</code>: the 2 full-view 192×135 floor/ceiling images, unmasked 4-plane (flags <code>0x0302</code>). Palette <code>set_00</code>, a <b>hypothesis</b>; the same lime ramp appears.</figcaption>
+<figcaption><code>fl_00</code>: the 2 full-view 192×135 floor/ceiling images, unmasked 4-plane (flags <code>0x0302</code>). Older picture with the wrong colours, as above.</figcaption>
 </figure>
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
 <img src="/assets/abandonedplaces2/amiga/sprites/gt_03.png" alt="Abandoned Places 2 gate set 03 atlas: door frames and closed doors at three depths" width="364" height="121" style="display:block;width:100%;max-width:364px;height:auto;margin:0 auto;image-rendering:pixelated;" />
-<figcaption><code>gt_03</code>: 7 gate records, door frames and closed leaves at three depths. Palette <code>set_03.clr</code>, a <b>hypothesis</b>.</figcaption>
+<figcaption><code>gt_03</code>: 7 gate records, door frames and closed leaves at three depths. Older picture, colours not right.</figcaption>
 </figure>
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
 <img src="/assets/abandonedplaces2/amiga/sprites/strd_03.png" alt="Abandoned Places 2 stairs-down set 03 atlas at three depths" width="262" height="115" style="display:block;width:100%;max-width:262px;height:auto;margin:0 auto;image-rendering:pixelated;" />
-<figcaption><code>strd_03</code>: stairs down, the 3 non-empty records of 9, at three depths. Palette <code>set_03.clr</code>, a <b>hypothesis</b>.</figcaption>
+<figcaption><code>strd_03</code>: stairs down, the 3 non-empty records of 9, at three depths. Older picture, colours not right.</figcaption>
 </figure>
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
 <img src="/assets/abandonedplaces2/amiga/sprites/mon_10.png" alt="Abandoned Places 2 monster 10 atlas: an armoured figure in a blue robe, front, side and back views at several depths" width="495" height="116" style="display:block;width:100%;max-width:495px;height:auto;margin:0 auto;image-rendering:pixelated;" />
-<figcaption><code>mon_10</code>: 14 records, 5 colour planes plus mask. Monsters are not tied to a set, so this one is drawn with the <b>unconfirmed fallback</b> <code>set_00</code> for indices 0–15 and <code>display.clr[16..31]</code> above them (sidecar <code>paletteBasis</code>: <code>fallback-set_00-unconfirmed+display.clr[16..31]</code>).</figcaption>
+<figcaption><code>mon_10</code>: 14 records, 5 colour planes plus mask. Older picture, colours not right: values 16–31 should be the half-bright copies of 0–15.</figcaption>
 </figure>
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
 <img src="/assets/abandonedplaces2/amiga/sprites/mon_00.png" alt="Abandoned Places 2 monster 00 atlas: a skeleton at several depths and facings" width="487" height="115" style="display:block;width:100%;max-width:487px;height:auto;margin:0 auto;image-rendering:pixelated;" />
-<figcaption><code>mon_00</code>, the skeleton: shown as the evidence <b>against</b> the current palette rule. Its bones come out orange and blue under <code>set_00</code> + <code>display.clr[16..31]</code>, which the notes call probably wrong. Open as <code>ap2-image-palettes</code>.</figcaption>
+<figcaption><code>mon_00</code>, the skeleton. The orange and blue bones are what gave the old colour rule away. With the right rule they are one tan ramp and its darker half.</figcaption>
 </figure>
 
-## Palettes: a hypothesis
+## Colours: solved
 
-The `.clr` files are 32 Amiga `0RGB` words. The exporter's pairing rule:
+The screen has **six bitplanes in Extra Half-Brite mode**: 32 colours plus a
+half-bright copy of each. Colours 0–15 come from the level's `set_NN.clr`, and
+16–31 from `display.clr`.
 
-- Dungeon-set families (4 planes) use indices 0–15 of their own `set_NN.clr`.
-- The upper half of each `set_NN` is black except indices 16–18, so 5-plane
-  images take indices 16–31 from `display.clr`, the shared UI half.
-- `mon_NN` and `obj_NN` are not tied to a set (`mon` goes up to 17, then 50–53).
-  They use `set_NN` when NN is below 8, and `set_00` otherwise.
+The wall art has only four planes and the monsters five, so how do they reach
+the half-bright colours? The game **swaps two of the plane pointers** before it
+draws. For walls, floors, pits, gates and stairs, the fourth plane of the
+picture lands in the sixth plane of the screen. For monsters, chests, fire and
+wall decorations, the fifth plane does.
 
-**This is a hypothesis, and the monster half of it is probably wrong.** The
-skeleton above is the evidence. Indices 12–15 of the set palettes form a
-lime-to-teal ramp, which gives the walls their lime speckle. That ramp is
-probably rewritten per depth or per torch level at run time, as Black Crypt
-does with its accent ramp (`COLOR26`–`31`). The fix needs either the colour
-code in `main` or in-game screenshots (below).
+| Picture value | On screen |
+|---|---|
+| Walls and the like, 8–15 | colours 0–7 at half brightness |
+| Monsters and the like, 16–31 | colours 0–15 at half brightness |
 
-## Dungeon levels: the grid renders
+So one palette of 16 gives stone in light and in shadow, and no colour is spent
+on the shadow. This is read from the set-up code in `main` and gives coherent
+pictures. It has not been compared with a screen shot of the running game.
 
-`dng_NN.dat`, 28 levels:
+> **Correction.** This page used to pair 5-plane pictures with colours 16–31 of
+> `display.clr` and to suspect a torch ramp in colours 12–15. No code rewrites
+> single colours in the dungeon, so there is no such ramp.
 
-| Offset | Size | Field | Notes |
-|---|---|---|---|
-| +0 | 2 | width | `0x20` in 28/28 |
-| +2 | 2 | height | `0x20` in 28/28 |
-| +4 | 40 | 10 × `u32` block offsets | `offs[0] = 0x2C` and `offs[1] − offs[0] = W·H·8` in 28/28; `offs[9] = file size − 2` in 28/28 |
-| +0x2C | 8,192 | cell grid | 32 × 32 cells × **8 bytes**, row-major. **Byte 5 bit 0 = solid wall square.** Bytes 0–4 and the `0x40`/`0x80` bits of byte 5 carry per-cell features (doors, decorations, objects?); not decoded |
-| `offs[1]`… | varies | 8 more blocks | Probably object, monster and event lists. The `offs[3]` and `offs[6]` blocks are 2-byte `FFFF` terminators |
+## Dungeon levels
 
-`dng_00` renders as a coherent 32×32 maze with a solid border. 11 of the 28
-levels have a fully solid border. The other 17 (11–15 and 24–27 among them)
-have open edges, which would fit outdoor or edge-connected areas. That reading
-is a hypothesis.
+`dng_NN.dat`, 28 levels of 32 × 32 cells, **8 bytes a cell**, row by row. The
+header gives the size and ten block offsets, and holds in 28 of 28 files.
 
-## The two walker answers
+The cell bytes are mostly single flags. A selection:
 
-| Question | Answer | Confidence |
+| Byte.bit | Meaning |
+|---|---|
+| 5.0 | wall |
+| 5.1 | a wall that is only drawn; the party can walk through it |
+| 5.7 | a monster stands here |
+| 5.6 | a switch, lever or plate belongs to this cell |
+| 4.2 / 4.3 | hole in the ceiling / pit in the floor |
+| 4.4, 4.5 | stairs |
+| 4.6 | gate |
+| 3.1 | chest |
+| 3.3 | decoration on a wall |
+| 3.4–3.7 | the floor pushes the party north, east, south or west |
+| 0.0 / 0.1 | fire / water |
+
+The blocks after the grid hold the monsters (1,420 of them over the 28 levels,
+each on a cell with its flag set), wall mechanisms, gates, wall decorations,
+pits, stairs and chests. Two of the ten blocks are empty in every level.
+
+**Mechanisms are small programs.** `button.dat` holds steps of 8 bytes, an
+operation and three operands. The shipped programs use 31 different
+operations. The same file holds the programs that drive the monsters.
+
+## How the dungeon is drawn
+
+| Question | Answer | How sure |
 |---|---|---|
-| **Wall storage** | **Type-derived**: a cell is solid (byte 5 bit 0) or open, and a face is a wall where the neighbour is solid. The same family as AP1, with a cell 4× larger (8 B vs 2 B) that carries more per-cell state. Converts to per-cell faces on import | Grid **rendered** (28/28 header invariants, coherent maze). The loader in `main` has not been traced |
-| **Renderer shape** | **Slot table**: pre-drawn bitmaps per view position, cookie-cut with their own mask. The view is 192×135. Walls come as near/mid/far front faces plus left/right side faces in mirrored pairs | Piece geometry **confirmed** (1,962/1,962). The **destination table** (where each slot frame lands in the view) is not found yet; it should be in `main` |
+| **Where are the walls?** | A cell is solid or open, and a wall appears where the next cell is solid | Read from the code and confirmed by running it |
+| **How is the view built?** | Slot tables in `main`: 4 rows deep, 5 cells wide, 192 × 135 pixels | **Equal to the game, pixel for pixel, in 1,037 test views over all 28 levels** |
 
-The cross-project table is in
-[`docs/walker-map-format-future-decision.md`](https://github.com/Shaid/crawl/blob/main/docs/walker-map-format-future-decision.md),
-in "Addendum (2026-11-21, later)". Its AP2 row still cites the recon's
-1,476/1,520 figure; the corrected count is 1,962/1,962.
+A few details that a viewer has to get right:
+
+- The floor and ceiling picture alternates with every step, and so do some wall
+  faces, which are drawn flipped on every other square.
+- A wall decoration is a complete wall picture. It **replaces** the wall face.
+- Water, chests, fire and items set one extra plane to ones while they are
+  drawn. Without that they come out in the wrong colours.
+
+With the party turned by one facing, more than 90% of the test views differ, so
+the comparison can fail. See [how we check](/method/).
+
+## Rules checked against the game
+
+| Part | Test |
+|---|---|
+| Movement, stairs, push squares | Every cell of all 28 levels |
+| Gates, plates, switches, levers, pits | 966 scripts, 28,538 commands, same state after each |
+| Making a party | 100 points shared over the abilities, 33 class and race templates; 4,840 steps equal |
+| Carried weight, bonuses, level and hit points | 1,400 made-up records |
+| Monsters: moving, looking, attacking, dying | 44,800 frames over the 28 levels |
+| The party's blows by hand | 336 cases, 1,471 hits |
+| Play screen, character sheet | Pixel for pixel, except the frame round the leader |
+
+Only monsters within 7 squares of the party move.
 
 ## How AP2 differs from AP1
 

@@ -3,11 +3,12 @@ title: Item Gallery
 ---
 
 import SpriteGallery from '../../../../components/SpriteGallery.astro';
-
-# Item Gallery
+import Lightbox from '../../../../components/Lightbox.astro';
 
 The complete **180-icon** inventory bank from `bcdfa`. Names come from the
 resolved `gfxNumber` and item-name linkage; unnamed icon slots remain numbered.
 These are 24×24, 6bpp icons with no mask plane.
 
 <SpriteGallery manifest="items" names="items" label="item" />
+
+<Lightbox />

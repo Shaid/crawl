@@ -22,7 +22,8 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
 This site is a curated, human-readable companion to the raw reverse-engineering
 notes in the repo's `docs/blackcrypt/`. It documents how the game stores its
 graphics, maps, sound, music and code — the `bcdf*` file formats, the Amiga's
-EHB display mode, the palette system, and how the Windows port differs.
+EHB display mode, the palette system, the [rules](/blackcrypt/game/rules/), and
+how the Windows port differs.
 
 Everything here is derived from byte-level analysis of the original game files,
 cross-checked against emulator savestates and the DOS port. Where a format is
@@ -65,6 +66,7 @@ fully solved, this site says so and links to the evidence.
 The raw, exhaustive notes live in the repository:
 
 - `docs/blackcrypt/amiga/data-structure.md` — the Amiga formats (the primary source)
+- `docs/blackcrypt/amiga/game-rules.md` — the rules, with routine addresses
 - `docs/blackcrypt/dos/data-structure.md` — the Windows VGA formats
 - `docs/blackcrypt/TODO.md` — the single status surface for open work
 

@@ -3,8 +3,6 @@ title: Blitter & Minterms
 description: The Amiga blitter operations the game uses to draw sprites.
 ---
 
-# Blitter & Minterms
-
 The Amiga's blitter combines up to three source channels (A, B, C) into a
 destination (D) using a **minterm** — an 8-bit boolean function. Black Crypt
 uses a small set of them, and knowing them tells you how the data is laid out.
@@ -14,9 +12,15 @@ uses a small set of them, and knowing them tells you how the data is laid out.
 | Minterm | Meaning | Used for |
 |---------|---------|----------|
 | `$0FCA` | `D = (A AND B) OR (NOT A AND C)` | **mask + colour** sprite blit |
-| `$09F0` | `D = C` | straight screen-to-screen copy |
-| `$03CA` | `D = B` | opaque source-to-screen copy (no mask) |
-| `$00F0` | `D = C` | full word fill/copy |
+| `$09F0` | `D = A` | straight copy |
+| `$03CA` | as `$0FCA`, with a fixed word as the mask | copy of a rectangle with straight edges |
+| `$00F0` | `D = A` with the channel itself switched off | fill with a fixed word |
+
+The last two digits are the logic function. The digit before them says which
+channels are switched on.
+
+> **Correction.** This table used to give `D = C` for `$F0`. In the hardware's
+> numbering `$F0` passes channel **A** through, and `$AA` would pass C.
 
 ## The mask + colour blit (`$0FCA`)
 
@@ -48,7 +52,7 @@ The blitter's size register packs height and width:
 BLTSIZE = (height << 6) | width_in_words
 ```
 
-So `$0603` = height 24, width 3 words (24 pixels). `$0211` = height 8, width 17
+So `$0603` = height 24, width 3 words (48 pixels). `$0211` = height 8, width 17
 words (272 pixels).
 
 ## Register & LVO conventions

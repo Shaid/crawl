@@ -3,8 +3,6 @@ title: clipper.clp — Resource Archive
 description: The Windows version's consolidated resource archive format.
 ---
 
-# `clipper.clp` — Resource Archive
-
 `clipper.clp` (1,151,267 bytes) is the Windows version's resource archive. It
 uses a simple **directory + raw data** layout:
 

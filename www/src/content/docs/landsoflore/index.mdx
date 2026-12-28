@@ -1,15 +1,43 @@
 ---
-title: Lands of Lore — The Throne of Chaos
-description: Status and extraction overview for Lands of Lore.
+title: "Lands of Lore: The Throne of Chaos"
+description: Lands of Lore (Westwood, 1993) - 29 levels of tile-built walls with smooth shading, two script systems, and rules checked against the DOS program.
 ---
 
-# Lands of Lore — The Throne of Chaos
+After leaving the Beholder series, Westwood made its own dungeon game: 256
+colours, painted people who speak, and rules without dice tables. We study the
+DOS version.
 
-Lands of Lore uses Westwood/Kyra resource conventions but has its own 3-D
-dungeon pipeline and palette rules. The repository has a real-art first-person
-renderer, decoded level files, Kyra containers, EMC2 disassembly and a
-confirmed embedded level palette mechanism.
+## An old idea with better light
 
-- [Current status](status/)
-- [Raw open-work ledger](https://github.com/Shaid/crawl/blob/main/docs/landsoflore/TODO.md)
+The walls are still a [mosaic of 8 × 8 tiles](/eotb/#how-a-wall-is-made), as in
+Eye of the Beholder. New are the **shade tables**: every colour has darker
+versions, so things in the distance sink into the dark. Special tables make some
+monsters see-through.
+
+We compared the finished picture, pixel for pixel, with what the program draws:
+over 11,000 views from the game's levels.
+
+## Two kinds of script
+
+- **Level scripts** decide what a square, a button or an item does.
+- **Timed scripts** (`.TIM`) run the scenes: a person appears, moves and talks
+  while a clock runs.
+
+Even a weapon is a script. When a character strikes, the weapon's own script
+rolls the damage.
+
+> **A lesson from this title.** For a while all our wall decorations were
+> slightly wrong, although every comparison passed. Our file reader started two
+> bytes too early, and we had fed *both* sides of the test from that reader. A
+> test cannot find a fault that both sides share.
+
+## The browser version
+
+An unpublished version in the browser reads the user's own files, with sound and
+speech. A test program has played it from a new game to level 7, with help.
+
+## Read on
+
+- [Status and open work](status/)
+- [Game rules, raw notes](https://github.com/Shaid/crawl/blob/main/docs/landsoflore/dosvga/game-rules.md)
 - [Format notes](https://github.com/Shaid/crawl/blob/main/docs/landsoflore/dosvga/data-structure.md)

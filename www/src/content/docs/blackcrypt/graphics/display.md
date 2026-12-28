@@ -3,8 +3,6 @@ title: Display & Bitplanes
 description: The Amiga's EHB display mode and how planar bitmaps are stored.
 ---
 
-# Display & Bitplanes
-
 Black Crypt runs in the Amiga's **EHB (Extra Half-Brite)** display mode. This
 is the single most important thing to understand before decoding any of the
 game's graphics.

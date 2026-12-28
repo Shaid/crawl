@@ -10,10 +10,10 @@ picture**, and the map is a list of locations that each store their own exits.
 
 This page summarises the raw notes in
 [`docs/zombi/`](https://github.com/Shaid/crawl/blob/main/docs/zombi/). If this
-page and those notes disagree, the notes are right. The research is one recon
-pass plus one extraction commit, both dated 2026-11-21. The map, the picture
-format, the sounds and the location-to-picture table are solved. The object
-layer is not.
+page and those notes disagree, the notes are right. The map, the picture format,
+the sounds, the objects lying in the rooms and the way the party moves are
+solved. The fights, the characters' needs and the use of items have only been
+read in outline.
 
 > **Before you write a decoder:** the `.seq` art is **Atari ST Cyber Paint**
 > data, shipped to the Amiga unconverted. Its compressed frames are stored
@@ -45,10 +45,10 @@ layer is not.
 | File(s) | Size (B) | Family | Role | Status |
 |---|---|---|---|---|
 | `plan` | 336 | map | 6 floors × 7 rows × 8 columns of location ids | **confirmed** structure |
-| `i-lieux` | 4,500 | map | 90 × 50-byte location records | exits **confirmed**, other fields hypothesis |
+| `i-lieux` | 4,500 | map | 90 × 50-byte location records | exits, zombie count, light class and item grid known (below) |
 | `LIEUX.SEQ` | 334,400 | Cyber Paint SEQ | 82 frames of 160×80: location pictures, 2 binocular masks, 2 horde shots | **decoded**, 82/82 |
 | `objet.seq` | 18,022 | SEQ | 67 object sprites (3×5 to 46×46) | decoded, 67/67 |
-| `i-objets` | 264 | table | 66 × 4-byte object records | hypothesis |
+| `i-objets` | 264 | table | 66 × 4-byte object records: width and height in 16-pixel squares, running offset | **confirmed**, 66/66 fit their picture |
 | `z.seq`, `skins.seq` | 19,932 / 19,198 | SEQ | 22 + 22 zombie / "skins" figures, 23–76 px | decoded, 22/22 each |
 | `tetes.seq` | 6,448 | SEQ | 11 heads, about 32×31 (party portraits?) | decoded, 11/11 |
 | `SCREEN.SEQ`, `PRESENT.SEQ` | 7,314 / 16,874 | SEQ | 320×200 main UI frame, 320×195 title | decoded |
@@ -60,7 +60,7 @@ layer is not.
 | `francais.txt`, `keymap` | 869 / 854 | text | credits and UI strings; `#0xNN = \|a \|b` keyboard table | plain |
 | `system-configuration` | 232 | Amiga prefs | the standard AmigaOS file | ignored |
 
-## The two walker answers
+## The map and the view
 
 ### Wall storage: per-cell (confidence: structural)
 
@@ -75,8 +75,11 @@ The map is split into two files:
   views.
 
 Exit values: `00` open (120 faces), `14` open, door-like (42), `0A` blocked
-(151), `FE` map edge facing outdoors (27). Four one-off values remain: `F0` ×2
-on ids 36/39, `FA` on id 46 and `1E` on id 59.
+(151), `FE` map edge facing outdoors (27): whoever takes one walks out into the
+horde and is lost. Three rare values appear on four faces. `F0` turned out to be an
+ordinary wall, and `FA` and `1E` are special cases written into the game's
+move routine. (An earlier version of this page put the two `F0` faces on the
+wrong locations.)
 
 Bytes 0, 1, 2, 3 lead to the plan cells (row+1, col), (row, col+1),
 (row−1, col) and (row, col−1). The evidence:
@@ -90,12 +93,17 @@ Bytes 0, 1, 2, 3 lead to the plan cells (row+1, col), (row, col+1),
 - Two adjacent cells are often separated by `0A` (34 walled faces between neighbours), so adjacency
   in `plan` does not mean you can pass. The exit byte decides.
 
-So every location stores all four of its own faces, plus up and down. This
-converts straight into the `@seer-project/dungeon` per-cell model. Up/down
-exits are a new requirement for that schema, which Hired Guns shares
-([walker map-format decision, addendum 2026-11-21](https://github.com/Shaid/crawl/blob/main/docs/walker-map-format-future-decision.md)).
-Which compass names apply is **not yet known**. If `plan` rows count upward,
-the order is N, E, S, W. If they count downward, it is S, E, N, W.
+So every location stores all four of its own faces, plus up and down.
+
+The rows count **down** the screen: the top arrow on the game's screen leads to
+the row above (byte 2). Byte 5 is up and byte 4 is down. The game itself never
+prints a compass name; our viewer calls the top arrow north.
+
+The whole move routine (`zombi` code `+0x6254`) has been rewritten in
+TypeScript and compared with the original, run in a 68000 emulator: 2,664
+made-up cases and 1,032 cases on the real map, with no difference. By its rules
+85 of the 86 locations can be reached from the start. The last one is sealed by
+what looks like a mistake in the game.
 
 ### Renderer: one pre-drawn picture per location (confidence: confirmed from code)
 
@@ -115,9 +123,22 @@ The executable chooses the picture like this:
 The result covers 90 ids using 77 distinct frames
 (exported as `public/assets/zombi/amiga/data/location-pictures.json`, `frames[id−1]`).
 24 car-park cells share 12 pictures. This has not yet been checked against live
-play. A Zombi walker is therefore a picture viewer with compass exits, not a
-frustum renderer. Objects and zombies are presumably blitted over the picture
-(open: `zombi-objects`).
+play. A viewer for Zombi is therefore a picture viewer with exits, not a 3D
+renderer.
+
+### What is drawn over the picture
+
+Bytes 10–49 of a location are one **grid of 4 rows × 10 columns**, 16 pixels a
+square. A value is an item number, `00` is an empty square and `FF` is no
+square. The game draws each item once, at its first square, with an offset that
+comes from the picture itself. Our version of these two routines (`+0x36F4` and
+`+0x2AD6`) gives the same draw calls as the original on 200 made-up grids and
+on all 89 used records of the real file.
+
+Byte 6 is the number of **zombies** in the location. When it is not zero, a
+figure from `z.seq` shuffles across the picture, followed by one from
+`skins.seq`. Byte 7 is the **light**: always lit, lit from 06 to 21 hours, or
+lit only with power. These two were read from the code and not run.
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
 <img src="/assets/zombi/amiga/sprites/lieux.png" alt="All 82 LIEUX.SEQ frames in a 6-column atlas" width="965" height="1133" style="display:block;width:100%;max-width:965px;height:auto;margin:0 auto;image-rendering:pixelated;" />
@@ -128,6 +149,22 @@ frustum renderer. Objects and zombies are presumably blitted over the picture
 <img src="/assets/zombi/amiga/screens/screen.png" alt="Zombi main UI frame, decoded from SCREEN.SEQ" width="320" height="200" style="display:block;width:100%;max-width:640px;height:auto;margin:0 auto;image-rendering:pixelated;" />
 <figcaption><code>SCREEN.SEQ</code>, 320×200: the main UI frame. The location picture fills the window with the arrows.</figcaption>
 </figure>
+
+## Rules read so far
+
+These come from reading the disassembly. They have not been compared with the
+running routines, so treat them as a careful reading, not a proof.
+
+- **Zombies move once per game hour**, half the locations at a time. Each one
+  picks one of six directions and goes through if the exit is open and fewer
+  than five are already there.
+- **An hourly round** also handles the party's upkeep and the arrival of new
+  zombies.
+- **Four characters** each have a 58-byte record: state, position, carried items
+  (the first one is in hand) and several numbers that fall with time, wounds and
+  hunger. The meaning of those numbers is still a guess.
+- **A fight** runs on a timer of 21 ticks. Each zombie blow takes a random
+  0 to 4 from two of those numbers.
 
 ## Headline findings
 
@@ -177,7 +214,7 @@ PCM. The exporter writes all 21 as WAVs.
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
 <img src="/assets/zombi/amiga/sprites/objet.png" alt="67 object sprites from objet.seq" width="1013" height="79" style="display:block;width:100%;max-width:1013px;height:auto;margin:0 auto;image-rendering:pixelated;" />
-<figcaption><code>objet.seq</code>: 67 object sprites, 3×5 to 46×46. 14 of them are stored raw. <code>i-objets</code> has 66 records, and the off-by-one is open.</figcaption>
+<figcaption><code>objet.seq</code>: 67 object sprites, 3×5 to 46×46. 14 of them are stored raw. <code>i-objets</code> has 66 records: the last picture has none.</figcaption>
 </figure>
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">

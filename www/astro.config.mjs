@@ -9,10 +9,10 @@ export default defineConfig({
 	site: "https://crawl.shaid.net",
 	integrations: [
 		starlight({
-			title: 'Crawl — Game Data Formats',
+			title: "Crawl",
 			favicon: '/favicon.png',
 			description:
-				'A curated status and data-format guide to a family of reverse-engineered classic dungeon crawlers.',
+				'A field guide to how classic dungeon crawlers work: their files, maps, pictures and rules.',
 			customCss: ['./src/styles/fonts.css'],
 			social: [
 				{ icon: 'github', label: 'GitHub', href: 'https://github.com/Shaid/crawl' },

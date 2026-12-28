@@ -1,39 +1,35 @@
 ---
 title: "Perihelion — Status & Open Work"
-description: What is solved and what is open for Perihelion (Amiga) — recon only; naming and overhead maps confirmed, dungeon grid, slot table and palettes open.
+description: What is solved and what is open for Perihelion (Amiga) — files, five dungeons, view, palette and movement done; events, battles and characters open.
 ---
 
-Recon only: no extractor is committed and no assets are published. Source:
-[`docs/perihelion/TODO.md`](https://github.com/Shaid/crawl/blob/main/docs/perihelion/TODO.md).
+The five dungeons can be walked in our viewer, and all pictures and most sounds
+are decoded. The story events and the battles are open. The working list is in
+the [repository](https://github.com/Shaid/crawl/blob/main/docs/perihelion/TODO.md).
 
-| Area | Status | Evidence |
+| Area | What we know | How sure |
 |---|---|---|
-| File naming (`Table.Dat`) | **Confirmed.** 99 records; 96 map 1:1 to the 96 files, 0 orphans | data-structure.md § File naming scheme |
-| Packing | **Confirmed** depacked by the installer (14/15 MODs close exactly); 1 self-packed picture remains | same |
-| MOD / 8SVX / ANIM / ILBM | Standard formats, not yet extracted | `peri-audio` |
-| Overhead maps + tilesets | **Confirmed** (structural): 16/16 maps fit 6/6 tilesets; seam continuity 0.59–0.65 vs 0.35 null | § Overhead maps |
-| Portraits and location pictures | Geometry rendered (28 × 112×150×5, 6 × 240×130×5); not extracted | `peri-pictures` |
-| Wall atlases | Rendered (4 × 352×364×5) | § Wall atlases |
-| Palettes | Open; not searched | `peri-palette` |
-| Dungeon grid | Candidate span only (main program `+0x72D80`–`+0x73DC0`) | `peri-dungeon-grid` |
-| First-person slot table | Not found | `peri-view-slots` |
+| File naming (`Table.Dat`) | 99 records; 96 match the 96 files | Confirmed |
+| Dungeon maps | Five maps inside the main program | Confirmed |
+| Steps, doors, ladders | About 4,000 made-up cases and every real square | Equal to the game's code |
+| Dungeon view | All pieces and their places | Read from the code, not compared |
+| Palette | One table of 32 colours | Read from the code |
+| Portraits, location pictures, battle maps | 32, 6 and 16 | Confirmed from the code |
+| Event lists | Eleven lists, sizes certain | What the events do is not read |
+| Music and sound | 20 music modules, 13 sounds, 16 effects | Confirmed |
+| Battles, characters, conversations | Main routines located | Not ported |
 
 ## Open questions
 
-- `peri-scaffold`: Does a `Table.Dat` parser label all 96 files by disk, track and type? (The data move and game registration are done.)
-- `peri-audio`: Do the 15 MODs (with `map.wind` split at 8,758), 13 8SVX and the IFF ANIM/ILBM banks extract cleanly through the standard packages?
-- `peri-palette`: Where are the tile, wall and picture palettes — `$0RGB` tables in the main program, or the two 112×150 CMAPs at `+0x32A9A`/`+0x33AFE` for the portraits?
-- `peri-overhead-maps`: Can the 16 overhead maps and 6 tilesets be promoted from structural probe to a committed extractor, in colour once a palette exists?
-- `peri-pictures`: Do the 28 portraits (112×150×5) and 6 location pictures (240×130×5) extract row-interleaved as rendered?
-- `peri-dungeon-grid`: Does the main-program span `+0x72D80`–`+0x73DC0` hold the dungeon grids, how does the preceding record table give each map's width, and is wall storage type-derived?
-- `peri-view-slots`: Where is the piece-rectangle/slot table that blits the 352×364 wall atlases into the first-person view?
-- `peri-selfpacked`: Which `Boot.Exe` routine depacks `005810FA00005344` (40,000 unpacked / 21,315 packed)?
-- `peri-misc-banks`: What are the `0277022E…` SFX bank, the `map.wind` tail, `01461308…`, `00770EA4…`, `022917F6…`, `00020000…` and `01640A96…`?
+- Which events open which locked doors?
+- What are the rules of the battles, and what do the 600-byte records of
+  characters and monsters hold?
+- How does the travel screen between places work?
+- How is the one self-packed picture unpacked?
+- What are the dungeons called in the game?
 
-## Checking in-game
+## What a player could check
 
-`peri-ingame-check` is **blocked on user screenshots**: one overhead town and
-one dungeon view (the Watchtower Colony start) would confirm the palette and the
-slot placement.
-
-Full evidence: [repository TODO](https://github.com/Shaid/crawl/blob/main/docs/perihelion/TODO.md).
+1. In any dungeon, take one step forward: do the floor and the bricks flip?
+2. At the start of the inner city, facing south, a street should run away
+   between building fronts; facing west, one front should fill the view.

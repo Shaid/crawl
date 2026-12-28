@@ -1,37 +1,315 @@
 [
 	{
-		"label": "Wizardry 6",
+		"label": "Crawl",
 		"items": [
-			{ "label": "Home", "slug": "wizardry6" },
-			{ "label": "Status & Open Work", "slug": "wizardry6/status" },
-			{ "label": "Game & Platforms", "slug": "wizardry6/game/overview" },
-			{ "label": "Graphics Formats", "slug": "wizardry6/graphics" },
-			{ "label": "Dungeon & Walker", "slug": "wizardry6/dungeon" },
-			{ "label": "Data Tables", "slug": "wizardry6/data" },
-			{ "label": "Extracted Assets", "slug": "wizardry6/assets" }
+			{
+				"label": "All Games — Status",
+				"slug": "status"
+			},
+			{
+				"label": "How We Check",
+				"slug": "method"
+			},
+			{
+				"label": "Browser Versions",
+				"slug": "remakes"
+			}
 		]
 	},
 	{
-		"label": "Project Status",
+		"label": "Wizardry 6",
+		"collapsed": true,
 		"items": [
-			{ "label": "All Games", "slug": "status" },
-			{ "label": "Wizardry 6", "slug": "wizardry6/status" },
-			{ "label": "Might & Magic II", "slug": "mm2/status" },
-			{ "label": "Might & Magic I", "slug": "mm1/status" },
-			{ "label": "Might & Magic III", "slug": "mm3/status" },
-			{ "label": "Eye of the Beholder", "slug": "eotb/status" },
-			{ "label": "Eye of the Beholder II", "slug": "eotb2/status" },
-			{ "label": "Eye of the Beholder III", "slug": "eotb3/status" },
-			{ "label": "Dungeon Hack", "slug": "dungeonhack/status" },
-			{ "label": "Lands of Lore", "slug": "landsoflore/status" },
-			{ "label": "Zombi", "slug": "zombi/status" },
-			{ "label": "Abandoned Places", "slug": "abandonedplaces/status" },
-			{ "label": "Abandoned Places 2", "slug": "abandonedplaces2/status" },
-			{ "label": "Crystal Dragon", "slug": "crystaldragon/status" },
-			{ "label": "Evil's Doom", "slug": "evilsdoom/status" },
-			{ "label": "Hired Guns", "slug": "hiredguns/status" },
-			{ "label": "Liberation: Captive II", "slug": "liberation/status" },
-			{ "label": "Perihelion", "slug": "perihelion/status" }
+			{
+				"label": "Home",
+				"slug": "wizardry6"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "wizardry6/status"
+			},
+			{
+				"label": "Game & Platforms",
+				"slug": "wizardry6/game/overview"
+			},
+			{
+				"label": "Graphics Formats",
+				"slug": "wizardry6/graphics"
+			},
+			{
+				"label": "Dungeon & Walker",
+				"slug": "wizardry6/dungeon"
+			},
+			{
+				"label": "Data Tables",
+				"slug": "wizardry6/data"
+			},
+			{
+				"label": "Extracted Assets",
+				"slug": "wizardry6/assets"
+			}
+		]
+	},
+	{
+		"label": "Might & Magic I",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "mm1"
+			},
+			{
+				"label": "I and II Compared",
+				"slug": "mm1/mm1-vs-mm2"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "mm1/status"
+			}
+		]
+	},
+	{
+		"label": "Might & Magic II",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "mm2"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "mm2/status"
+			}
+		]
+	},
+	{
+		"label": "Might & Magic III",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "mm3"
+			},
+			{
+				"label": "Drawing Faster on the Amiga",
+				"slug": "mm3/drawing-faster"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "mm3/status"
+			}
+		]
+	},
+	{
+		"label": "Eye of the Beholder",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "eotb"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "eotb/status"
+			}
+		]
+	},
+	{
+		"label": "Eye of the Beholder II",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "eotb2"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "eotb2/status"
+			}
+		]
+	},
+	{
+		"label": "Eye of the Beholder III",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "eotb3"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "eotb3/status"
+			}
+		]
+	},
+	{
+		"label": "Dungeon Hack",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "dungeonhack"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "dungeonhack/status"
+			}
+		]
+	},
+	{
+		"label": "Lands of Lore",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "landsoflore"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "landsoflore/status"
+			}
+		]
+	},
+	{
+		"label": "Game Families",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Ishar & Crystals of Arborea",
+				"slug": "ishar"
+			},
+			{
+				"label": "SSI Gold Box Games",
+				"slug": "goldbox"
+			},
+			{
+				"label": "Dungeon Master Family",
+				"slug": "dungeonmaster"
+			},
+			{
+				"label": "Theron's Quest",
+				"slug": "theronsquest"
+			},
+			{
+				"label": "The Bard's Tale I–III",
+				"slug": "bardstale"
+			},
+			{
+				"label": "Elvira I–II & Waxworks",
+				"slug": "horrorsoft"
+			}
+		]
+	},
+	{
+		"label": "Abandoned Places",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "abandonedplaces"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "abandonedplaces/status"
+			}
+		]
+	},
+	{
+		"label": "Abandoned Places 2",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "abandonedplaces2"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "abandonedplaces2/status"
+			}
+		]
+	},
+	{
+		"label": "Crystal Dragon",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "crystaldragon"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "crystaldragon/status"
+			}
+		]
+	},
+	{
+		"label": "Evil's Doom",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "evilsdoom"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "evilsdoom/status"
+			}
+		]
+	},
+	{
+		"label": "Hired Guns",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "hiredguns"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "hiredguns/status"
+			}
+		]
+	},
+	{
+		"label": "Liberation: Captive II",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "liberation"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "liberation/status"
+			}
+		]
+	},
+	{
+		"label": "Perihelion",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "perihelion"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "perihelion/status"
+			}
+		]
+	},
+	{
+		"label": "Zombi",
+		"collapsed": true,
+		"items": [
+			{
+				"label": "Overview",
+				"slug": "zombi"
+			},
+			{
+				"label": "Status & Open Work",
+				"slug": "zombi/status"
+			}
 		]
 	}
 ]

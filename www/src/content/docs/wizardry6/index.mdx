@@ -25,8 +25,8 @@ hero:
 	style="display:block;width:100%;max-width:640px;margin:0 auto 1.5rem;image-rendering:pixelated;border-radius:0.35rem;"
 />
 
-**Wizardry 6: Bane of the Cosmic Forge** is the second full documentation
-section in Crawl, alongside Black Crypt. It follows the data across three
+**Wizardry 6: Bane of the Cosmic Forge** has the second large section on this
+site, next to [Black Crypt](/blackcrypt/). It follows the data across three
 different releases rather than treating one platform as the universal oracle:
 the Amiga port, the DOS/EGA build and the Super Nintendo version.
 
@@ -44,11 +44,14 @@ disassembly, with confidence called out as **confirmed**, **rendered** or
 - Amiga `.PIC` cels, `.EGA` screens, `mazedata.ega`, fonts, portraits, headers,
   messages and the major database sections have confirmed readers and render
   or tile with zero-deviation structural checks.
-- The Amiga dungeon view is now a real cell-driven renderer: 14 levels decode,
-  per-cell wall evaluation is traced, and the shared walker has real corridor,
-  door, side-wall and ceiling/floor assets.
+- The Amiga dungeon view equals the game's own drawing in 4,949 of 4,949 test
+  cases, over 14 levels.
+- The Amiga **rules** are rewritten and compared with the game's code: making
+  characters, fights, spells, items, talking and trading, chests, traps, rest and
+  level gains. See [status](/wizardry6/status/).
 - The SNES opening sequence, palettes, dungeon-art libraries, maze records,
-  creature bank, spell animations and dungeon-view composer are extracted.
+  creature bank, spell animations and dungeon-view composer are extracted. Its
+  mazes are the Amiga's, square for square.
 - The DOS/EGA side inherits and independently confirms most of the Amiga
   resource formats, while its endian conversion and overlay architecture are
   documented separately.
@@ -70,6 +73,7 @@ These pages are a curated companion to the repository notes. The authoritative
 documents are:
 
 - `docs/wizardry6/amiga/data-structure.md`
+- `docs/wizardry6/amiga/game-rules.md`
 - `docs/wizardry6/dosega/data-structure.md`
 - `docs/wizardry6/snes/data-structure.md`
 - `docs/wizardry6/TODO.md`

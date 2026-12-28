@@ -10,6 +10,7 @@
 		"label": "The Game",
 		"items": [
 			{ "label": "Overview", "slug": "blackcrypt/game/overview" },
+			{ "label": "Game Rules", "slug": "blackcrypt/game/rules" },
 			{ "label": "File Inventory", "slug": "blackcrypt/game/file-inventory" },
 			{ "label": "Disk Layout", "slug": "blackcrypt/game/disk-layout" }
 		]
@@ -35,14 +36,14 @@
 			{ "label": "bcdfo — Portraits & UI", "slug": "blackcrypt/files/bcdfo" },
 			{ "label": "bcdfq — Intro & Music", "slug": "blackcrypt/files/bcdfq" },
 			{ "label": "bcdfu — RLE & Epilogue", "slug": "blackcrypt/files/bcdfu" },
-			{ "label": "bcdfp — Game Logic", "slug": "blackcrypt/files/bcdfp" }
+			{ "label": "bcdfp — Creation & Start-up", "slug": "blackcrypt/files/bcdfp" }
 		]
 	},
 	{
 		"label": "Sound & Music",
 		"items": [
 			{ "label": "8SVX Samples", "slug": "blackcrypt/sound/8svx" },
-			{ "label": "OctaMED Modules", "slug": "blackcrypt/sound/octamed" }
+			{ "label": "MED Modules", "slug": "blackcrypt/sound/octamed" }
 		]
 	},
 	{

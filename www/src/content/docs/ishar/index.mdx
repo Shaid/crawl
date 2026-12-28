@@ -1,0 +1,76 @@
+---
+title: Ishar and Crystals of Arborea
+description: The four Silmarils role-playing games on the Amiga - one file container, sprites from 339 files, and a small script machine that runs the whole game.
+---
+
+The French studio Silmarils made four role-playing games in a row on one engine:
+
+| Game | Year | Files | Pictures decoded |
+|---|---|---|---|
+| Crystals of Arborea | 1990 | 42 | 931 |
+| Ishar: Legend of the Fortress | 1992 | 98 | 1,608 |
+| Ishar 2: Messengers of Doom | 1993 | 137 | 2,244 |
+| Ishar 3: The Seven Gates of Infinity | 1994 | 136 | 2,744 |
+
+We study the Amiga versions.
+
+## The whole game is a script
+
+The engine is known as **ALIS**. The program on the disk (`T.X`) is not the game;
+it is an interpreter. The game, its menus, its people and even its first-person
+view are scripts for a machine with about 230 instructions.
+
+So to bring Ishar to a new computer one does not rewrite Ishar. One rewrites the
+machine. We did that from the user's own `T.X`, and checked it in three ways:
+
+| Check | Result |
+|---|---|
+| Single instructions against the original interpreter | 229 of 230 instructions, 4,196 cases, no difference |
+| Every bitmap of the game, drawn by both | 8,040 of 8,040 equal |
+| Whole passes through the intro, a talk, the character sheet, the map and a fight | same memory and same drawing calls |
+
+The sound driver was checked the same way: 25 scenes with 8,361 calls.
+
+> **Order matters.** The engine finds a map square by *row, then column*. Our first
+> viewers had the two swapped, in two places at once. That gave landscapes that
+> looked right with the left and right sides exchanged.
+
+Two small drawing mistakes of the original are kept on purpose, because the
+pictures depend on them.
+
+## The file container
+
+All `.DO` and `.CO` files share one packed format with a one-byte class: `0xA1`
+for the three Ishar games, `0x81` for Crystals of Arborea, and `0x01` for files
+that are stored as they are.
+
+## Where each game stands
+
+- **Ishar** runs in our unpublished [browser version](/remakes/), on its own
+  scripts, with sound and saving. Not tried yet: entering a building, resting,
+  recruiting someone and winning a fight. The speed is a guess, based on an
+  Amiga 1200.
+- **Ishar 2 and 3** use almost the same machine. 6 and 27 more instructions are
+  needed.
+- **Crystals of Arborea** has an older one, with 29 differences.
+- All four have a **viewer** that draws the land in first person.
+
+## Credits
+
+The container and the picture format were first documented by the open-source
+projects [alis](https://github.com/maestun/alis) and
+[silm-depack](https://github.com/maestun/silm-depack), and our picture extractor
+and viewers build on that work. The script machine described above was written
+separately, from the game's own program.
+
+## Open questions
+
+- Does our Ishar run at the right speed?
+- What happens in the parts nobody has played in it yet?
+- How do the older Crystals of Arborea scripts differ in detail?
+
+## Raw notes
+
+- [Container](https://github.com/Shaid/crawl/blob/main/docs/ishar-container-format.md) and [pictures](https://github.com/Shaid/crawl/blob/main/docs/ishar-sprite-format.md)
+- [Browser version, plan and checks](https://github.com/Shaid/crawl/blob/main/docs/ishar/remake-plan.md)
+- [Working list](https://github.com/Shaid/crawl/blob/main/docs/ishar/TODO.md)

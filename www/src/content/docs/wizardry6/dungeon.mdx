@@ -3,7 +3,7 @@ title: Dungeon & Walker
 description: The confirmed Wizardry 6 maze data and first-person view composers.
 ---
 
-# Dungeon & Walker
+import Lightbox from '../../../components/Lightbox.astro';
 
 The dungeon work is where the Amiga and SNES investigations converge most
 usefully: both contain real level geometry and a real view composer, but the
@@ -26,15 +26,30 @@ The current exporter and walker reproduce the confirmed part of that path:
 4. Composite the real Amiga art into a 320×200 corridor frame.
 
 <div class="view-grid">
-<figure><img src="/assets/wizardry6/amiga/maps/through-dungeon-16-10-f0.png" alt="Wizardry 6 Amiga through-dungeon render" /><figcaption>Cell-driven render from a real level pose.</figcaption></figure>
-<figure><img src="/assets/wizardry6/amiga/maps/through-dungeon-30-4-f0.png" alt="Wizardry 6 Amiga dungeon door render" /><figcaption>Another real pose, including a different level's art.</figcaption></figure>
-<figure><img src="/assets/wizardry6/amiga/maps/maze-level07.png" alt="Wizardry 6 Amiga level 7 top-down map" /><figcaption>Exported level geometry, level 7.</figcaption></figure>
+<figure><img data-lightbox data-lightbox-label="Wizardry 6 Amiga through-dungeon render" src="/assets/wizardry6/amiga/maps/through-dungeon-16-10-f0.png" alt="Wizardry 6 Amiga through-dungeon render" /><figcaption>Cell-driven render from a real level pose.</figcaption></figure>
+<figure><img data-lightbox data-lightbox-label="Wizardry 6 Amiga dungeon door render" src="/assets/wizardry6/amiga/maps/through-dungeon-30-4-f0.png" alt="Wizardry 6 Amiga dungeon door render" /><figcaption>Another real pose, including a different level's art.</figcaption></figure>
+<figure><img data-lightbox data-lightbox-label="Wizardry 6 Amiga level 7 top-down map" src="/assets/wizardry6/amiga/maps/maze-level07.png" alt="Wizardry 6 Amiga level 7 top-down map" /><figcaption>Exported level geometry, level 7.</figcaption></figure>
 </div>
 
-The remaining gap is not “find the dungeon format” anymore. It is the runtime
-entity/prop layer: deferred records can refer to `.PIC` cel tokens for monsters,
-NPCs and decorations, and the shared walker still has Black Crypt-shaped
-assumptions that need to become game-neutral.
+The view is complete: our drawing equals the game's own routine in **4,949 of
+4,949** test cases, with doors, torches and changes to the map included. Chests,
+people and monsters are drawn over it as in the game.
+
+### What a wall can be
+
+| Value | Meaning |
+|---|---|
+| 0 | open |
+| 1 | doorway |
+| 2 | solid wall |
+| 3 | closed door |
+
+A door is always *drawn* closed. When the party walks through, the game plays a
+short opening, moves the party, and draws the next view.
+
+Besides walls, a square can have a "feature": 1 is stairs up, 2 stairs down. And
+25 kinds of hidden objects can wait on a square, among them pits, spinners,
+changing walls and fountains. All 25 are understood.
 
 ## SNES: tilemap, CHR and compose libraries
 
@@ -45,7 +60,7 @@ first-person viewport with a carved portal, torches, masonry and a perspective
 floor.
 
 <figure>
-<img src="/assets/wizardry6/snes/screens/dungeon-view-sample.png" alt="Wizardry 6 SNES first-person dungeon view sample" style="image-rendering:pixelated;image-rendering:crisp-edges;max-width:28rem;width:100%;" />
+<img data-lightbox data-lightbox-label="Wizardry 6 SNES first-person dungeon view sample" src="/assets/wizardry6/snes/screens/dungeon-view-sample.png" alt="Wizardry 6 SNES first-person dungeon view sample" style="image-rendering:pixelated;image-rendering:crisp-edges;max-width:28rem;width:100%;" />
 <figcaption>SNES dungeon-view sample: a confirmed compose-piece render with the real region palette.</figcaption>
 </figure>
 
@@ -62,3 +77,5 @@ figure { margin:1.25rem 0; }
 figcaption { color:var(--sl-color-gray-3); font-size:.86rem; margin-top:.4rem; }
 `}
 </style>
+
+<Lightbox />

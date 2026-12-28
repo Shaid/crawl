@@ -1,49 +1,58 @@
 ---
 title: All Games — Status
-description: The current reverse-engineering status of every curated game project in Crawl.
+description: Where every game on this site stands - what is known, what is open, and which titles have only a viewer.
 ---
 
-# All Games — Status
+This is the whole project on one page. "Known" means decoded or compared with the
+original program; each game's own page says which. [How we check](/method/)
+explains the words. The [browser versions](/remakes/) have their own table.
 
-This is the project-level status board. Black Crypt is the current documentation
-watermark; Wizardry 6 is the second full section. The remaining projects have
-honest status-first pages and will gain deeper format guides as their research
-stabilises.
+## Rules studied
 
-| Game | Platforms in the repo | Current status | Next boundary |
-|------|------------------------|----------------|---------------|
-| [Black Crypt](../blackcrypt/) | Amiga, DOS/VGA | **Reference** | A handful of narrow format questions and the DOS restoration injection remain. |
-| [Wizardry 6](../wizardry6/) | Amiga, DOS/EGA, SNES | **Active** | Finish the last walker entity/overlay semantics and unresolved record fields. |
-| [Might & Magic II](../mm2/) | Amiga, DOS/EGA | **Active** | Resolve remaining opaque fields and sequence-selection semantics. |
-| [Might & Magic I](../mm1/) | DOS/EGA, NES | **Extracted** | Improve live visual capture and resolve the `MM.RSM` address encoding. |
-| [Might & Magic III](../mm3/) | Amiga, DOS/VGA | **Active** | Browser verification and the remaining outdoor-view promotion. |
-| [Eye of the Beholder](../eotb/) | Amiga, DOS/VGA | **Active** | Finish palette/item pipelines and Amiga wall/decoration mapping. |
-| [Eye of the Beholder II](../eotb2/) | Amiga reference material, DOS/VGA | **Extracted** | DOS pipeline wiring and the deferred Amiga pass. |
-| [Eye of the Beholder III](../eotb3/) | DOS/Windows | **Research** | Decompile the AESOP dungeon-view handlers that gate a walker. |
-| [Dungeon Hack](../dungeonhack/) | DOS/Windows | **Research** | Resolve palette assignment, sound/music payloads and generated-maze scope. |
-| [Lands of Lore](../landsoflore/) | DOS/VGA | **Active** | Recolour SHP monsters and finish extraction breadth/VCN semantics. |
-| [Zombi](../zombi/) | Amiga | **Extracted** | Compass orientation of the `i-lieux` exits; object and zombie placement over the pictures. |
-| [Abandoned Places 2](../abandonedplaces2/) | Amiga | **Extracted** | 149 tileset atlases out (1,962/1,962 records); palettes, cell bytes and slot destinations open. |
-| [Abandoned Places](../abandonedplaces/) | Amiga | **Research** | Container and packer solved (454/454); level record, slot table and palettes open. |
-| [Crystal Dragon](../crystaldragon/) | Amiga | **Research** | `SF` codec and level region table solved; image codec, palette and renderer open. |
-| [Evil's Doom](../evilsdoom/) | Amiga AGA | **Research** | Decode the save-state grid framing and the view-slot table. |
-| [Hired Guns](../hiredguns/) | Amiga (+ CD32 dev archive) | **Research** | Decode the voxel cell fields and z direction; crack the `.gfx` packer. |
-| [Liberation: Captive II](../liberation/) | CD32 | **Research** | Run the map generators statically and decode the three grid planes. |
-| [Perihelion](../perihelion/) | Amiga | **Research** | Find the palette, the dungeon grid in the main program and the wall-atlas slot table. |
+The files are decoded, and rules or the script machine have been compared with the
+original program, for at least a good part of the game.
 
-## Status vocabulary
+| Game | Versions | Known | Main open points |
+|---|---|---|---|
+| [Black Crypt](/blackcrypt/) | Amiga, Windows | Everything but a few details | Three effects without a user; a play-through |
+| [Wizardry 6](/wizardry6/) | Amiga, DOS, SNES | Amiga rules and screens; files of all three | SNES wall flags; finishing the game |
+| [Might & Magic I](/mm1/) | DOS, NES | Rules, events, screens, sound | NES events; exact speed |
+| [Might & Magic II](/mm2/) | Amiga, DOS, SNES | Rules, scripts, screens, sound | Animation choice; SNES events |
+| [Might & Magic III](/mm3/) | Amiga, DOS, SNES | Rules, views, windows, sound | A play-through without help; tests on a real Amiga |
+| [Eye of the Beholder](/eotb/) | DOS, Amiga | DOS rules, scripts, sound; files of both | Playing past level 7 |
+| [Eye of the Beholder II](/eotb2/) | DOS, Amiga | DOS rules, scripts, sound | One unbroken game |
+| [Eye of the Beholder III](/eotb3/) | DOS | Script machine, party maker, 14 levels load | Later levels in play; a third of the resource file |
+| [Lands of Lore](/landsoflore/) | DOS | View, scripts, fights, magic, sound | Playing past level 7 |
+| [Ishar & Crystals of Arborea](/ishar/) | Amiga | Containers, pictures, Ishar's machine | Speed; Ishar 2 and 3 on the same machine |
+| [SSI Gold Box games](/goldbox/) | Amiga | Files of nine games; Gateway's rules | Four palettes; fights in Treasures |
+| [Abandoned Places 2](/abandonedplaces2/) | Amiga | View, movement, monsters, hand fights | Spells, shooting, using items |
+| [Theron's Quest](/theronsquest/) | PC Engine CD | View, movement, switches, objects | Champions, creatures, fights |
 
-- **Reference** — the deepest curated docs and extraction evidence in the site.
-- **Active** — core formats and/or a viewer are working, with bounded follow-on
-  research still in progress.
-- **Extracted** — the important shipped data is decoded and browsable; the next
-  work is coverage, visual verification or a narrow unresolved format question.
-- **Research** — substantial real evidence exists, but a major engine or
-  palette question still blocks the next layer.
+## Viewer
 
-The bottom eight rows are the Amiga-family crawlers first explored on
-2026-11-21: each has had one reconnaissance pass, and Zombi, both Abandoned
-Places games and Crystal Dragon have had a first extractor. The repository
-also has an uncurated backlog — Ishar and the SSI collection. Those are
-intentionally not represented as active projects until they have their own
-status surfaces.
+Maps and pictures are decoded, and one can walk through the dungeons in a viewer.
+In the first seven of these, movement, and mostly the view as well, also match the
+game's own code.
+
+| Game | Versions | Known | Main open points |
+|---|---|---|---|
+| [Abandoned Places](/abandonedplaces/) | Amiga | View, movement, close combat | Monsters, spells, the world map |
+| [Hired Guns](/hiredguns/) | Amiga | Maps, view, steps, falling | Weapons, statistics, lifts |
+| [Liberation: Captive II](/liberation/) | Amiga CD32 | City, interiors, walls, movement | People, missions, fights |
+| [Perihelion](/perihelion/) | Amiga | Files, dungeons, view, steps | Events, battles |
+| [Crystal Dragon](/crystaldragon/) | Amiga | Pictures, levels, view, steps | Plates and buttons, monsters, items |
+| [Evil's Doom](/evilsdoom/) | Amiga AGA | Levels, view, forward step | Objects, monsters, fights |
+| [Zombi](/zombi/) | Amiga | Map, art, sounds, objects, movement | Fights, characters, using items |
+| [Dungeon Master family](/dungeonmaster/) | Amiga | Maps and pictures | Ornaments, objects, creatures |
+| [The Bard's Tale I–III](/bardstale/) | Amiga | Pictures, mazes | Special squares, music |
+| [Elvira I–II & Waxworks](/horrorsoft/) | Amiga | Packer, pictures, rooms, mazes | Some palettes, sound |
+| [Dungeon Hack](/dungeonhack/) | DOS | Files, script machine, generated mazes | Doors, monsters, 97 palettes |
+
+## What nobody has checked
+
+- No browser version has been compared with the original game running beside it.
+- Hardly any sound has been judged by ear against a real machine.
+- For most games the exact speed is unknown.
+
+People who own the original games and machines could settle many of these. Several
+status pages have a list called "What a player could check".

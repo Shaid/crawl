@@ -3,8 +3,6 @@ title: Cross-Platform Comparison
 description: How the Amiga and Windows versions differ.
 ---
 
-# Cross-Platform Comparison
-
 ## Rendering differences
 
 | Property | Amiga | Windows VGA |

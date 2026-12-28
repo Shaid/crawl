@@ -1,49 +1,51 @@
 ---
 title: Status & Open Work
-description: What is solved and what remains open in the Wizardry 6 reverse-engineering project.
+description: What is solved and what remains open in Wizardry 6 - Amiga formats and rules, DOS and SNES files, and the browser version.
 ---
-
-# Status & Open Work
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
 <img src="/assets/wizardry6/amiga/screens/titlepag.png" alt="Wizardry 6 title screen" width="320" height="200" style="display:block;width:100%;max-width:640px;height:auto;margin:0 auto;image-rendering:pixelated;" />
 <figcaption>Extracted Amiga title screen for <em>Bane of the Cosmic Forge</em>.</figcaption>
 </figure>
 
-Wizardry 6 is a substantial, multi-platform extraction rather than a finished
-reimplementation. The table below is the website-sized summary of
-`docs/wizardry6/TODO.md`; the raw TODO and platform data-structure documents
-carry the full evidence and session history.
+The Amiga version is studied down to its rules and screens. The DOS and SNES
+versions are studied as files. Nothing here has been compared with the running
+game, only routine by routine: see [how we check](/method/).
 
-## Current boundary
+| Area | What we know | How sure |
+|---|---|---|
+| Amiga files | Pictures, mazes, text, databases, sounds | Confirmed; some bytes of the character and monster records unexplained |
+| Dungeon view | 14 levels | Equal to the game's code in 4,949 cases |
+| Making characters, equipment, level gains | Whole screens | Equal to the game's code |
+| Fights | Order menu, attacks, spells, items, the drawing of a round | Equal to the game's code, step by step |
+| Things on the map | All 25 kinds, chests and traps | Equal to the game's code |
+| People | Talking, trading, stealing, their scripts | Equal to the game's code, tested with made-up words only |
+| Sound | Player and records | Equal to the game's code; nobody has judged it by ear |
+| DOS/EGA | Shared files, overlays, graphics | Confirmed; rules not studied |
+| SNES | Opening, art, mazes, view, monsters | Extracted; some wall flags and stairs open |
 
-| Area | Current state |
-|------|---------------|
-| Amiga resource formats | Most major formats confirmed and rendered: `.PIC`, `.EGA`, `mazedata.ega`, fonts, portraits, headers, messages and core databases. |
-| Amiga dungeon view | Real 14-level maps and a cell-driven first-person renderer are exported; deferred `.PIC` cel tokens and several overlay semantics remain. |
-| DOS/EGA | Shared resources, endian conversion, overlays, platform graphics and the resident loader are substantially documented. |
-| SNES graphics/data | Opening sequence, palettes, tile banks, creature sprites, spell animations, maze data and the dungeon composer are extracted; a few runtime semantics remain. |
-| Audio | Amiga sound files are catalogued; SNES SPC upload, module directory and BRR banks are structurally identified. |
+## Things we learned
 
-## Open items
+- **Monsters never lose heart.** We looked for morale, fleeing monsters and
+  surprise in the whole program and found none.
+- A chest can appear after a fight, and the code for it works. But no monster in
+  the shipped data names one, so it never happens.
+- Levels gained are chosen screen by screen by the player, after the loot has
+  been shared out.
 
-| ID | Status | Question |
-|----|--------|----------|
-| `maze-plane-semantics` | open | What do most of the 16 Amiga/SNES wall feature codes mean beyond the now-confirmed open, doorway, solid-wall and closed-door values? |
-| `dungeon-walker-cell-render-dispatch` | open | How are deferred kind-1/kind-2 queue records resolved from `.PIC` cel tokens to actual frames in the Amiga walker? |
-| `dungeon-walker-m6-wiring` | open | Can the remaining Black Crypt-specific entity/prop assumptions be removed from the shared walker package and replaced with Wizardry 6's own schema? |
-| `walker-flag-overlays` | open | Wire the per-level skip-ceiling, skip-floor, alternate-floor and fog/view-blocker flags into the Amiga walker. |
-| `monster-stat-block` | open | Resolve the remaining monster-stat bytes and the unconfirmed hit-location distribution tables. |
-| `pcfile-character-fields` | open | Finish naming the large unresolved spans of the Amiga `PCFILE.DBS` character record. |
-| `snes-maze-wall-source` | open | Resolve the remaining SNES feature-byte flags and runtime wall-content semantics that are not needed for the current static render. |
-| `snes-creature-frame-semantics` | open | Name the five SNES creature-record type values and finish promoting composed colour poses into the extractor output. |
+## The browser version
 
-## Confidence rule
+The unpublished [browser version](/remakes/) uses the game's own screens from the
+party menu to the ending, and can show the SNES version's walls and monsters
+instead. A test program that plays like a person has reached five levels. That a
+party can finish the game with our rules is not shown.
 
-Rendered art is useful evidence but is not automatically format proof. A result
-is promoted to confirmed when it is backed by the game's own reader, a complete
-file-size/record invariant, an independent platform oracle, or a decisive
-render whose inputs are independently understood.
+## Open questions
 
-See the [repository TODO](https://github.com/Shaid/crawl/blob/main/docs/wizardry6/TODO.md)
-for the current row-level evidence.
+- What do the last flags in the SNES maze mean, and where are its stairs?
+- What are the remaining bytes of the character and monster records for?
+- Is the speed right? Some pauses are guesses.
+- Does the SNES or DOS version play by other rules?
+
+The [working list](https://github.com/Shaid/crawl/blob/main/docs/wizardry6/TODO.md) and the
+[game rules](https://github.com/Shaid/crawl/blob/main/docs/wizardry6/amiga/game-rules.md) are in the repository.

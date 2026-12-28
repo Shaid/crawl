@@ -1,128 +1,164 @@
 ---
-title: Crawl — Game Data Formats
-description: A status board and curated guide to reverse-engineered classic dungeon crawlers.
+title: Crawl — How Classic Dungeon Crawlers Work
+description: A field guide to the files, maps, pictures and rules of classic first-person role-playing games, taken apart byte by byte and checked against the original programs.
 template: splash
 hero:
   image:
     html: <img src="/hero-title.png" alt="Black Crypt title screen, the reference project for Crawl" width="320" height="200" style="width:100%;max-width:640px;height:auto;image-rendering:pixelated;border-radius:0.35rem;" />
-  tagline: Byte-level research into the files, graphics, maps and engines of classic first-person RPGs.
+  tagline: How classic first-person role-playing games store their dungeons, draw their walls and roll their dice.
   actions:
-    - text: See all project status
+    - text: See where each game stands
       link: /status/
       icon: right-arrow
-    - text: Read Black Crypt
+    - text: Read about Black Crypt
       link: /blackcrypt/
-      icon: external
+      icon: open-book
+    - text: How we check
+      link: /method/
+      icon: approve-check
+      variant: minimal
 ---
 
 import GameCardGrid from '../../components/GameCardGrid.astro';
 
-**Crawl** is a reverse-engineering workspace for classic dungeon crawlers and
-adjacent RPGs. The site turns the repository's byte-level research into a
-readable map of what is solved, what is extracted, and what still needs an
-oracle or an implementation pass.
+**Crawl** takes old dungeon crawlers apart to find out how they work. We read
+their files and their programs, write our own version of each part, and compare
+it with the original. These pages tell what we found, in plain words, and say how
+sure we are.
+
+A few places to start:
+
+- [Why Might and Magic III was slow on the Amiga](/mm3/drawing-faster/), and what
+  helps.
+- [Might and Magic I and II compared](/mm1/mm1-vs-mm2/): two games that look like
+  twins and are not.
+- [Black Crypt's rules](/blackcrypt/game/rules/), as the program has them.
+- [Liberation](/liberation/): a city that is on no disk.
+- [How a wall is made](/eotb/#how-a-wall-is-made) in Eye of the Beholder.
 
 <GameCardGrid
 	games={[
 		{
-			id: 'blackcrypt', title: 'Black Crypt', status: 'reference', statusLabel: 'Reference',
-			tagline: '1992, Raven Software / Electronic Arts — the watermark: Amiga formats, maps, sound, DOS comparison, full galleries and a playable dungeon view.',
-			hero: { src: '/hero-title.png', width: 320, height: 200, alt: 'Black Crypt title screen' }, href: '/blackcrypt/'
+			id: 'blackcrypt', title: "Black Crypt", status: 'reference', statusLabel: 'Reference',
+			tagline: "1992, Raven Software. The best-known title here: every file, the rules, sound, and galleries of its art.",
+			hero: { src: '/hero-title.png', width: 320, height: 200, alt: "Black Crypt title screen" }, href: '/blackcrypt/'
 		},
 		{
-			id: 'wizardry6', title: 'Wizardry 6', status: 'active', statusLabel: 'Active',
-			tagline: 'Bane of the Cosmic Forge — Amiga, DOS/EGA and SNES data are in one project, with the Amiga dungeon view now largely decoded.', href: '/wizardry6/'
+			id: 'wizardry6', title: "Wizardry 6", status: 'active', statusLabel: 'Rules',
+			tagline: "Bane of the Cosmic Forge. Three versions side by side, with rules and screens checked against the Amiga program.",
+			hero: { src: '/assets/wizardry6/amiga/screens/titlepag.png', width: 320, height: 200, alt: "Wizardry 6 title screen" }, href: '/wizardry6/'
 		},
 		{
-			id: 'mm2', title: 'Might & Magic II', status: 'active', statusLabel: 'Active',
-			tagline: 'Gates to Another World — retail Amiga and DOS graphics/data codecs integrated from a finished ground-truth RE.', href: '/mm2/'
+			id: 'mm1', title: "Might & Magic I", status: 'active', statusLabel: 'Rules',
+			tagline: "The Secret of the Inner Sanctum. 55 map screens whose events are small programs, nearly all rewritten.",
+			hero: { src: '/assets/mm1/dosega/screens/title-0.png', width: 320, height: 200, alt: "Might & Magic I title screen" }, href: '/mm1/'
 		},
 		{
-			id: 'mm1', title: 'Might & Magic I', status: 'extracted', statusLabel: 'Extracted',
-			tagline: 'The Secret of the Inner Sanctum — 55 maps, wall sets, monster portraits, tables and overlay behaviour decoded.', href: '/mm1/'
+			id: 'mm2', title: "Might & Magic II", status: 'active', statusLabel: 'Rules',
+			tagline: "Gates to Another World. All 96 spells, an event language, and sound made from one computed wave.",
+			hero: { src: '/assets/mm2/amiga/textures/intro.png', width: 320, height: 200, alt: "Might & Magic II title screen" }, href: '/mm2/'
 		},
 		{
-			id: 'mm3', title: 'Might & Magic III', status: 'active', statusLabel: 'Active',
-			tagline: 'Isles of Terra — Amiga and DOS containers, sprites, screens and maze records are decoded; viewer polish remains.', href: '/mm3/'
+			id: 'mm3', title: "Might & Magic III", status: 'active', statusLabel: 'Rules',
+			tagline: "Isles of Terra. The rules, and why the Amiga version was so slow: two patched versions draw two to three times faster.",
+			hero: { src: '/assets/mm3/amiga/screens/intro.cc_e1.png', width: 320, height: 200, alt: "Might & Magic III title screen" }, href: '/mm3/'
 		},
 		{
-			id: 'eotb', title: 'Eye of the Beholder', status: 'active', statusLabel: 'Active',
-			tagline: 'EOB1 — Amiga and DOS formats are substantially mapped, with the first-person renderer wired into the shared viewer.', href: '/eotb/'
+			id: 'eotb', title: "Eye of the Beholder", status: 'active', statusLabel: 'Rules',
+			tagline: "Walls made from 8×8 tiles, a script language with 26 instructions, and rules taken from the program, not the rule book.",
+			hero: { src: '/assets/eotb/dosvga/screens/title-v.png', width: 320, height: 200, alt: "Eye of the Beholder title screen" }, href: '/eotb/'
 		},
 		{
-			id: 'eotb2', title: 'Eye of the Beholder II', status: 'extracted', statusLabel: 'Extracted',
-			tagline: 'The Legend of Darkmoon — DOS/VGA formats and a working walker are in place; the Amiga side is deliberately unstarted.', href: '/eotb2/'
+			id: 'eotb2', title: "Eye of the Beholder II", status: 'active', statusLabel: 'Rules',
+			tagline: "The Legend of Darkmoon. The first engine, made larger, with different dice.",
+			hero: { src: '/assets/eotb2/dosvga/screens/intro.png', width: 320, height: 200, alt: "Eye of the Beholder II title screen" }, href: '/eotb2/'
 		},
 		{
-			id: 'eotb3', title: 'Eye of the Beholder III', status: 'research', statusLabel: 'Research',
-			tagline: 'Assault on Myth Drannor — the AESOP dungeon-view mechanism is identified, but its bytecode dispatch still blocks a walker.', href: '/eotb3/'
+			id: 'eotb3', title: "Eye of the Beholder III", status: 'active', statusLabel: 'Rules',
+			tagline: "Assault on Myth Drannor. Nearly the whole game is a script; its machine now runs in our code.",
+			hero: { src: '/assets/eotb3/dosvga/screens/chargen.png', width: 320, height: 200, alt: "Eye of the Beholder III title screen" }, href: '/eotb3/'
 		},
 		{
-			id: 'dungeonhack', title: 'Dungeon Hack', status: 'research', statusLabel: 'Research',
-			tagline: '1993, DreamForge / SSI — shared AESOP containers and bitmap formats are confirmed against the interpreter; palette and music work remains.', href: '/dungeonhack/'
+			id: 'landsoflore', title: "Lands of Lore", status: 'active', statusLabel: 'Rules',
+			tagline: "The Throne of Chaos. 29 levels, scenes on a clock, and weapons that are scripts.",
+			hero: { src: '/assets/landsoflore/dosvga/screens/title.png', width: 320, height: 200, alt: "Lands of Lore title screen" }, href: '/landsoflore/'
 		},
 		{
-			id: 'landsoflore', title: 'Lands of Lore', status: 'active', statusLabel: 'Active',
-			tagline: 'The Throne of Chaos — Kyra resources, level data, EMC2 scripts and a real-art first-person renderer are underway.', href: '/landsoflore/'
+			id: 'ishar', title: "Ishar & Crystals of Arborea", status: 'active', statusLabel: 'Rules',
+			tagline: "Four Silmarils games on one script machine. The first Ishar runs on our own copy of it.", href: '/ishar/'
 		},
 		{
-			id: 'zombi', title: 'Zombi', status: 'extracted', statusLabel: 'Extracted',
-			tagline: '1990, Ubi Soft — a shopping-mall map stored per location and drawn as one Atari ST Cyber Paint picture per location; art, sounds and the picture map are extracted.',
-			hero: { src: '/assets/zombi/amiga/screens/present.png', width: 320, height: 195, alt: 'Zombi title screen' }, href: '/zombi/'
+			id: 'goldbox', title: "SSI Gold Box games", status: 'active', statusLabel: 'Rules',
+			tagline: "Nine games, three containers and one script language with a different table for each game. Gateway to the Savage Frontier is studied in depth.", href: '/goldbox/'
 		},
 		{
-			id: 'abandonedplaces2', title: 'Abandoned Places 2', status: 'extracted', statusLabel: 'Extracted',
-			tagline: '1993, ICE — self-describing tilesets exported as 149 atlases; the 32×32 level grid renders, palettes are still a hypothesis.', href: '/abandonedplaces2/'
+			id: 'abandonedplaces2', title: "Abandoned Places 2", status: 'active', statusLabel: 'Rules',
+			tagline: "1993, ICE. Pictures that describe themselves, and half-bright colours by swapped bitplanes.", href: '/abandonedplaces2/'
 		},
 		{
-			id: 'abandonedplaces', title: 'Abandoned Places', status: 'research', statusLabel: 'Research',
-			tagline: 'A Time for Heroes, 1992, ArtGame — the ArtKernal container and backward-LZ packer are solved (427/427); the 32×32 levels render.', href: '/abandonedplaces/'
+			id: 'theronsquest', title: "Theron's Quest", status: 'active', statusLabel: 'Rules',
+			tagline: "Dungeon Master on a console CD: seven dungeons that are seven separate programs.", href: '/theronsquest/'
 		},
 		{
-			id: 'crystaldragon', title: 'Crystal Dragon', status: 'research', statusLabel: 'Research',
-			tagline: 'Amiga — the SF codec decodes 31/31 files exactly and every level resolves into a table of 83 packed regions.', href: '/crystaldragon/'
+			id: 'abandonedplaces', title: "Abandoned Places", status: 'extracted', statusLabel: 'Viewer',
+			tagline: "A Time for Heroes, 1992. The dungeons match the game pixel for pixel; the world above is unread.", href: '/abandonedplaces/'
 		},
 		{
-			id: 'evilsdoom', title: 'Evil\'s Doom', status: 'research', statusLabel: 'Research',
-			tagline: '1996 AGA crawler — RNC-packed data unpacks 236/236; its 30×30 maps live inside save-state blocks.', href: '/evilsdoom/'
+			id: 'hiredguns', title: "Hired Guns", status: 'extracted', statusLabel: 'Viewer',
+			tagline: "1993, DMA Design. Maps that are cubes of blocks, seen from 67 positions at once.", href: '/hiredguns/'
 		},
 		{
-			id: 'hiredguns', title: 'Hired Guns', status: 'research', statusLabel: 'Research',
-			tagline: '1993, DMA Design — each of 41 maps is a 20×23×23 voxel cube, confirmed by the developer\'s own map header.', href: '/hiredguns/'
+			id: 'liberation', title: "Liberation: Captive II", status: 'extracted', statusLabel: 'Viewer',
+			tagline: "1994, Mindscape. A city that is on no disk: three programs build it from two numbers.", href: '/liberation/'
 		},
 		{
-			id: 'liberation', title: 'Liberation: Captive II', status: 'research', statusLabel: 'Research',
-			tagline: '1994, Mindscape, CD32 — the world is generated from a seed, not stored; drawn with bitmap wall banks plus vector objects.', href: '/liberation/'
+			id: 'perihelion', title: "Perihelion", status: 'extracted', statusLabel: 'Viewer',
+			tagline: "1993, Morbid Visions. Five dungeons hidden in the main program, and maps made for battles.", href: '/perihelion/'
 		},
 		{
-			id: 'perihelion', title: 'Perihelion', status: 'research', statusLabel: 'Research',
-			tagline: '1993, Morbid Visions / Psygnosis — Table.Dat file naming solved (96/96) and 16 overhead maps confirmed; the dungeon grid is not yet located.', href: '/perihelion/'
+			id: 'crystaldragon', title: "Crystal Dragon", status: 'extracted', statusLabel: 'Viewer',
+			tagline: "1994. Levels packed from several regions, and a picture packer that reads backwards.", href: '/crystaldragon/'
+		},
+		{
+			id: 'evilsdoom', title: "Evil's Doom", status: 'extracted', statusLabel: 'Viewer',
+			tagline: "1996. 36 dungeon levels that exist only inside saved games.", href: '/evilsdoom/'
+		},
+		{
+			id: 'zombi', title: "Zombi", status: 'extracted', statusLabel: 'Viewer',
+			tagline: "1990, Ubi Soft. A shopping mall in which every place is one painted picture.",
+			hero: { src: '/assets/zombi/amiga/screens/present.png', width: 320, height: 195, alt: "Zombi title screen" }, href: '/zombi/'
+		},
+		{
+			id: 'dungeonmaster', title: "Dungeon Master family", status: 'extracted', statusLabel: 'Viewer',
+			tagline: "Dungeon Master, Chaos Strikes Back and Dungeon Master II: the games that began it all.", href: '/dungeonmaster/'
+		},
+		{
+			id: 'bardstale', title: "The Bard's Tale I–III", status: 'extracted', statusLabel: 'Viewer',
+			tagline: "201 animated pictures, and mazes with thin walls.", href: '/bardstale/'
+		},
+		{
+			id: 'horrorsoft', title: "Elvira I–II & Waxworks", status: 'extracted', statusLabel: 'Viewer',
+			tagline: "Three horror games on one engine, with files that unpack from the end to the start.", href: '/horrorsoft/'
+		},
+		{
+			id: 'dungeonhack', title: "Dungeon Hack", status: 'extracted', statusLabel: 'Viewer',
+			tagline: "1993, DreamForge. A new random dungeon for every game, on the engine of Eye of the Beholder III.",
+			hero: { src: '/assets/dungeonhack/dosvga/screens/hack-Main_Screen.png', width: 320, height: 200, alt: "Dungeon Hack title screen" }, href: '/dungeonhack/'
 		}
 	]}
 />
 
-## How to read the status
+## What the labels mean
 
-The labels are intentionally uneven. **Reference** means the project has the
-deepest curated documentation and is the standard this site is working toward.
-**Active** means the extraction and/or viewer pipeline is substantial but has
-known follow-on work. **Extracted** means the important shipped data is decoded
-and browsable, while the remaining work is mostly coverage or verification.
-**Research** means the format work is real and useful, but a major engine or
-palette question still gates the next layer.
+- **Reference**: the title we know best, with the most pages.
+- **Rules**: the files are decoded, and rules or the script machine have been
+  rewritten and compared with the original, for at least a good part of the game.
+  Each of these has an unpublished [browser version](/remakes/).
+- **Viewer**: maps and pictures are decoded, and one can walk through the dungeons
+  in a viewer of ours. In some of them the view and the movement also match the
+  game's own code.
 
-The [all-games status board](/status/) is the compact snapshot. Each card then
-opens that game's page, with its own open-work list and links back to the raw
-`docs/<game>/` notes in the repository. Black Crypt retains the full format and
-asset guide; the other sections will grow toward that watermark as their
-extractors and renderers mature.
-
-## The wider corpus
-
-The repository also contains an uncurated backlog: the Ishar trilogy and an SSI
-Gold Box collection. They are intentionally not presented as active
-reverse-engineering projects until they have the same kind of status surface as
-the projects above. The eight Amiga-family crawlers that sat in
-`data/_unexplored_/` were registered on 2026-11-21 and now have their own
-pages; Dungeon Master: Theron's Quest (PC Engine CD) is the one title still
-waiting there.
+The [status page](/status/) has all games in one table. Each game's page links to
+the full notes in the
+[repository](https://github.com/Shaid/crawl/tree/main/docs). Where a page here and
+those notes disagree, the notes are right.

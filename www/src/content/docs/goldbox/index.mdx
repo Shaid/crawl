@@ -1,0 +1,88 @@
+---
+title: SSI Gold Box games
+description: Nine Gold Box role-playing games on the Amiga - three container formats, one script language with a different table for each game, and the rules of Gateway to the Savage Frontier.
+---
+
+SSI's Gold Box series put the Dungeons & Dragons rules on home computers. We have
+the Amiga versions of nine games:
+
+| Game | Container | State |
+|---|---|---|
+| Pool of Radiance | `.dax`, its own packer | Viewer |
+| Curse of the Azure Bonds | GLIB | Viewer |
+| Secret of the Silver Blades | GLIB | Viewer |
+| Pools of Darkness | GLIB | Viewer |
+| Champions of Krynn | DOS-style `.dax` | Viewer |
+| Death Knights of Krynn | DOS-style `.dax` | Viewer |
+| The Dark Queen of Krynn | GLIB | Viewer |
+| **Gateway to the Savage Frontier** | GLIB | Rules studied; [browser version](/remakes/) |
+| **Treasures of the Savage Frontier** | GLIB | First steps of a browser version |
+
+The viewers walk through the 16 × 16 maps, but draw only the wall straight ahead.
+For the first four games the palettes are still open.
+
+## Same name, different files
+
+The games use the same file names for the same things (`GEO` maps, `ECL`
+scripts, `WALLDEF` walls), so one expects one format. There are **three**. Even
+where the container is the same, the pieces inside may be packed in one of two
+more ways. An early survey of ours looked only at the outer layer and wrote
+"nothing is compressed". That was wrong.
+
+## One script language, many tables
+
+Every map has a script in a language called **ECL**. The instructions look alike
+in all games, but how many values follow an instruction *differs from game to
+game*. With the wrong table one reads nonsense a few steps later. We take the
+table from each game's own program. With it, every script can be followed to its
+end without meeting an unknown instruction.
+
+## Gateway to the Savage Frontier
+
+This is the game we know best. The rules were rewritten and compared with the
+Amiga program piece by piece ([how we check](/method/)):
+
+- scripts, the 3D view, walking, doors and the clock;
+- making characters, training, camp, spells of levels 1 to 3, items and their
+  powers;
+- fights in dungeons and in the wilderness, including how the computer chooses
+  its moves;
+- shops, temple, companions and sound.
+
+In the browser version some pages have a layout of our own. The look, the speed
+and the course of the dice have not been compared with the running game.
+
+Two oddities of the original:
+
+- **A door that never lets go.** When the first character is weak and bashes a
+  wizard-locked door, the program loops for ever.
+- **A fight without a blow ends by itself.** After 15 rounds in which nobody
+  strikes, it is over.
+
+## Treasures of the Savage Frontier
+
+It looks like Gateway's twin. 179 of 282 routines have the same shape, yet only a
+few of Gateway's test sets pass on it unchanged. Walking, the scripts and the
+user's saved party work. Fights do not exist yet, and without them a party cannot
+leave the starting area.
+
+## Credits
+
+Community tools showed the way into these formats:
+[Gold Box Explorer and coab](https://github.com/simeonpilgrim) by Simeon Pilgrim
+and others, and the Pool of Radiance notes on the
+[Amiga developers' wiki](http://amiga-dev.wikidot.com/).
+
+## Open questions
+
+- What are the right palettes for Pool of Radiance, Curse, Secret and Pools of
+  Darkness?
+- How should walls to the left and right be drawn in the viewers?
+- Which rules of Gateway hold in Treasures, routine by routine?
+
+## Raw notes
+
+- [GLIB container](https://github.com/Shaid/crawl/blob/main/docs/goldbox-glib-format.md)
+- [Survey of the five later games](https://github.com/Shaid/crawl/blob/main/docs/goldbox-remake-survey.md)
+- [Gateway: formats and rules](https://github.com/Shaid/crawl/blob/main/docs/gatewaytothesavagefrontier/amiga/data-structure.md)
+- [Treasures: formats](https://github.com/Shaid/crawl/blob/main/docs/treasureofthesavagefrontier/amiga/data-structure.md)

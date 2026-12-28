@@ -3,8 +3,6 @@ title: DOS Version — Overview
 description: The Windows VGA port and its data files.
 ---
 
-# The Windows VGA Port
-
 Black Crypt was ported to Windows by Rick Johnson starting October 21, 1995,
 using DirectX 3.0 (GameSDK). The Windows version uses DirectDraw for graphics
 and DirectSound for audio.

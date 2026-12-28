@@ -3,8 +3,6 @@ title: File Inventory
 description: The 26 bcdf* files and what each one holds.
 ---
 
-# File Inventory
-
 The game's data is spread across 26 files named `bcdfa`–`bcdfz`. Here's what
 each one is. Loader column shows which code opens the file; the tilesets and
 monster stores are opened by name from the *decompressed* `bcdft` image (see
@@ -16,12 +14,12 @@ monster stores are opened by name from the *decompressed* `bcdft` image (see
 | `bcdfa` | 197,894 B | **Mixed container** | Spell effects, item icons, paperdoll art, floor sprites, sound, fonts, UI panels |
 | `bcdfb`–`bcdfn` | 48–72 KB | RLE monster sprites | Per-dungeon-level monster graphics + wall decorations + sound |
 | `bcdfo` | 63,010 B | Portraits + UI | 36 character portraits + UI elements + fonts |
-| `bcdfp` | 23,960 B | HUNK overlay | All 3D rendering, blitter routines, game logic, item/class tables |
+| `bcdfp` | 23,960 B | HUNK overlay | Character creation, map loading, starting equipment, interface drawing |
 | `bcdfq` | 87,220 B | HUNK overlay + data | Intro screens + music engine; holds 3 palettes |
 | `bcdfr` | 138,560 B | Full-screen images | 4 screens: Raven logo, Title, Logo banner, Plot |
 | `bcdfs` | 171,005 B | Map data | All 13 dungeon maps (not a save file) |
-| `bcdft` | 85,684 B | HUNK overlay (7 hunks) | LZ77-compressed **game code + data** — item names, strings, tables |
-| `bcdfu` | 141,388 B | HUNK overlay | Endgame/epilogue player; shared RLE decompressor; sound; 5 palettes |
+| `bcdft` | 85,684 B | HUNK overlay (7 hunks) | LZ77-compressed **game code + data** — the dungeon itself: 3D view, rules, item names, strings, tables |
+| `bcdfu` | 141,388 B | HUNK overlay | Endgame/epilogue player with its own RLE decompressor; sound; music; 5 palettes |
 | `bcdfv` | 191,917 B | Ending sequence data | 16-block container: screens, font, narrated panels, credits |
 | `bcdfw` | 457 B | Workbench icon | A `DiskObject` drawer icon, installer-only, never opened by the game |
 | `bcdfx` | 144,169 B | RLE tileset | Dungeon tileset — levels 1–4 & 12–13 |

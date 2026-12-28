@@ -3,8 +3,6 @@ title: Screens
 description: The full-screen images extracted from the game.
 ---
 
-# Screens
-
 The full-screen images pulled out of the game files. All are served from
 `/assets/blackcrypt/amiga/screens/`.
 

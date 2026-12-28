@@ -1,14 +1,52 @@
 ---
-title: Might & Magic III — Isles of Terra
-description: Status and extraction overview for the Might & Magic III project.
+title: "Might & Magic III: Isles of Terra"
+description: Might and Magic III (New World Computing, 1991) - Amiga and DOS archives, one set of monsters, rules checked with about 143,000 cases, and why the Amiga version drew so slowly.
 ---
 
-# Might & Magic III — Isles of Terra
+The third game changed everything on the screen: large painted monsters that
+approach from a distance, and a mouse-driven frame around the view. We study the
+Amiga version and use the DOS version as a second witness.
 
-MM3 spans the Amiga `.cc` archives and the DOS `MM3.CC` archive. Both container
-codecs, filename hashes, sprite records, screens, palettes and maze records are
-decoded; the shared viewer integration is already wired for both platforms.
+## Two versions, one set of data
 
-- [Current status](status/)
-- [Raw pipeline notes](https://github.com/Shaid/crawl/blob/main/docs/mm3/plan.md)
-- [Open-work ledger](https://github.com/Shaid/crawl/blob/main/docs/mm3/TODO.md)
+| | Amiga | DOS |
+|---|---|---|
+| Archive | several `.cc` files, 553 entries | one `MM3.CC`, 558 entries |
+| Colours | 32 | 256 |
+| Monster tables | inside the program | separate files, **with the same contents** |
+| Sound | `.mx` note files | its own formats |
+
+Most file names match, but **frame numbers do not**. For a monster, Amiga frame
+*k* is DOS frame *2k*. The DOS version has more steps of
+animation in between.
+
+> **Names are hidden.** The archives do not hold file names, only a two-byte
+> hash of each. A name is found by guessing it and checking the hash, or by
+> reading it in the program.
+
+## The rules
+
+Our version of the rules has been compared with the Amiga program's routines on
+about **143,000 cases**: making characters, fights, all 77 spells, the item
+generator, shops, rest, traps and doors. One correction taught us something. We
+once wrote that doors cannot be bashed, because no text about it exists in the
+program. The routine is there. A missing word proves nothing.
+
+## Why was it so slow?
+
+Many Amiga owners remember the wait after each step. We measured it, found the
+causes, and made two faster versions of the user's own program. That story has
+its own page: [Making the Amiga version draw faster](drawing-faster/).
+
+## The browser version
+
+An unpublished version in the browser reads the user's own files. It covers the
+title, towns, dungeons, the outdoors, battles and the ending, and can show either
+the Amiga's or the DOS version's pictures.
+
+## Read on
+
+- [Status and open work](status/)
+- [Making the Amiga version draw faster](drawing-faster/)
+- [Game rules, raw notes](https://github.com/Shaid/crawl/blob/main/docs/mm3/amiga/game-rules.md)
+- [Amiga format notes](https://github.com/Shaid/crawl/blob/main/docs/mm3/amiga/data-structure.md)

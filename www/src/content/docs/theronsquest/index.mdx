@@ -1,0 +1,57 @@
+---
+title: "Dungeon Master: Theron's Quest"
+description: Theron's Quest (PC Engine CD) - seven dungeons that are seven separate programs, Dungeon Master's data as structures in memory, and a renderer equal to the game's in 10,925 of 10,944 views.
+---
+
+Theron's Quest is the console version of Dungeon Master, for the PC Engine with
+its CD drive. Instead of one deep dungeon it has seven short ones. We study the
+American disc.
+
+> **There is no dungeon file.** The other Dungeon Master versions ship a
+> `DUNGEON.DAT`. Here each of the seven dungeons is a complete program of 256 KB
+> with its maps, pictures and code inside. The data is Dungeon Master's, but laid
+> out as the program wants it in memory, and little-endian.
+
+## What is on the disc
+
+19 tracks: music and data. Seven dungeon programs hold **34 maps** with 2,375
+objects. Every dungeon begins with a small map of 5 × 7 squares.
+
+The disc also holds things nobody was meant to see: pictures labelled *Sorcerian*,
+which is another game, and text from the developers' tools.
+
+## What works
+
+We ran the game's own code on an emulator of the console's processor and compared:
+
+| Part | Equal to the program |
+|---|---|
+| First-person view, every open square in four directions | 10,925 of 10,944 |
+| The same with creatures in place | 1,707 of 1,710 |
+| Wall switches | 190 of 190 |
+| Door buttons | 45 of 45 |
+| Special floor squares | 1,264 of 1,264 |
+| Runs of up to 40 random actions | 10,352 of 10,358 |
+
+In the last four rows the creatures were held still, and things in flight were
+left out. See [how we check](/method/).
+
+In our unpublished [browser version](/remakes/) one can explore the seven
+dungeons, open doors, press switches and carry things in one hand.
+
+## What is missing
+
+Champions, moving creatures, fights and sound. Our timing of 166 ms a turn is a
+guess.
+
+## Open questions
+
+- Where do the 19 views that differ come from? They are known, but not explained.
+- What do the remaining fields of an object mean?
+- Does this version calculate like the Amiga one, or only look like it?
+
+## Raw notes
+
+- [Formats](https://github.com/Shaid/crawl/blob/main/docs/theronsquest/pcecd/data-structure.md)
+- [Plan](https://github.com/Shaid/crawl/blob/main/docs/theronsquest/plan.md), [working list](https://github.com/Shaid/crawl/blob/main/docs/theronsquest/TODO.md)
+- [Dungeon Master on the Amiga](/dungeonmaster/)

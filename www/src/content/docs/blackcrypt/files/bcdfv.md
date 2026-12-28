@@ -3,8 +3,6 @@ title: bcdfv — Ending Sequence
 description: The endgame/epilogue sequence data container.
 ---
 
-# `bcdfv` — Ending Sequence
-
 `bcdfv` (191,917 bytes) is the **endgame/epilogue sequence data** for `bcdfu`.
 It's a container of **16 sequentially-read blocks**, every size byte-exact.
 

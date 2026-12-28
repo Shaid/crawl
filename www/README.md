@@ -1,9 +1,9 @@
 # Crawl documentation site
 
 This Astro/Starlight site is the curated public face of the Crawl reverse-
-engineering repository. The home page presents all ten documented game
-projects; Black Crypt and Wizardry 6 have the two full format guides, while the
-other projects currently expose calibrated status pages.
+engineering repository. The home page presents every game in the repository.
+Black Crypt and Wizardry 6 have the two large sections; every other title (or
+family of titles) has an overview, and most have a status page.
 
 ## Development
 
@@ -24,11 +24,16 @@ small deployment fallback.
 ## Content layout
 
 - `src/content/docs/index.mdx` — project landing page and game cards.
-- `src/content/docs/status/` — all-games status board.
+- `src/content/docs/status/` — all-games status board, written by hand.
+- `src/content/docs/method.md` — how claims are checked, and the words for it.
+- `src/content/docs/remakes.md` — state of the unpublished browser versions.
 - `src/content/docs/blackcrypt/` — full Black Crypt guide and galleries.
 - `src/content/docs/wizardry6/` — full Wizardry 6 guide, assets and open work.
-- `src/content/docs/<game>/` — status-first pages for the other curated games.
-- `src/content/docs/_sidebar.json` — global status/Wizardry 6 navigation.
+- `src/content/docs/<game>/` — overview and status pages of the other games.
+  `ishar`, `goldbox`, `dungeonmaster`, `bardstale` and `horrorsoft` each cover a
+  family of titles on one page.
+- `src/content/docs/_sidebar.json` — site-wide pages (first entry) and
+  every game except Black Crypt.
 - `src/content/docs/blackcrypt/_sidebar.json` — Black Crypt's detailed nav.
 
 The raw `docs/<game>/` notes are the source of truth when a concise site page

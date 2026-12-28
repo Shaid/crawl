@@ -1,21 +1,19 @@
 ---
 title: "Liberation: Captive II"
-description: "Liberation: Captive II (Mindscape, CD32 1994) — a world generated from a (world, zone) seed rather than stored, drawn with bitmap wall banks plus vector 3D objects."
+description: "Liberation: Captive II (Mindscape, CD32 1994) — a city generated from a seed rather than stored, with walls from picture banks, objects from polygons, and movement on several height levels."
 ---
 
 Liberation: Captive II (Mindscape, 1994; Tony Crowther and Ross Goodley, "The
 Byte Engineers") ships **no map files**. Three small generator executables
 rebuild the world on demand from a seed. The first-person view mixes two
-techniques: pre-drawn bitmap wall pieces and vector polygon objects. Both
-answers are new shapes for this corpus.
+techniques: pre-drawn bitmap wall pieces and vector polygon objects.
 
 This page summarises the raw notes in
 [`docs/liberation/`](https://github.com/Shaid/crawl/blob/main/docs/liberation/).
-If this page and those notes disagree, the notes are right. **The research is
-thin: one recon pass (2026-11-21, commit `ddd5759`), no extractor, no
-published assets.** Everything below is hypothesis unless it is marked
-confirmed. Confirmed means either a structural invariant across a whole file
-family or a reading of the game's own code.
+If this page and those notes disagree, the notes are right. The city, the
+buildings, the walls in both and the party's movement are solved and give the
+same results as the game's code. People, droids, missions and fights are open.
+No pictures from this title are published here yet.
 
 > **Before you go looking for the map:** there is none on disk. The city is a
 > pure function of two small integers, `world * 16 + zone`, fed to a 16-bit
@@ -50,66 +48,68 @@ family or a reading of the game's own code.
 `mod.ingame` is referenced by the game but is not on disk. It may be CD audio,
 or it may have been cut.
 
-## The two walker answers
+## A world made from two numbers
 
-### Wall storage: unknown, because the map is generated (confidence: generator mechanism from code; grid shape hypothesis)
+- Three generator programs build the world: `CityGen` the streets, `BuildingGen`
+  the inside of a building, `PlotGen` the missions.
+- The city's seed is `world × 16 + zone`. The random numbers come from
+  `s = s × 0x05E5 + 0x0029`, kept to 16 bits. The same seed always gives the
+  same city, byte for byte.
+- Zones 0 to 8 exist. A new game starts in zone 8 of world 0.
+- `CityGen` also needs what `PlotGen` made first, so the missions shape the
+  streets.
 
-How the world gets built:
+We run the user's own generators in a 68000-family emulator, offline, to get the
+maps. Rewriting the three generators ourselves is still open.
 
-- `captiveII +0x22B90` `LoadSeg`s `:CityGen` (falling back to
-  `:backup/CityGen`) and calls its entry (`jsr 6(a6)`) with **A0 =
-  A5+0x1D7A**. PlotGen is called the same way at `+0x22C46`, with a
-  parameter block stamped `'MM'`. **Confirmed** from disassembly.
-- The PRNG is a 16-bit LCG, `s = s·0x05E5 + 0x0029 (mod 2^16)`. It appears in
-  CityGen `LAB_01AC`, BuildingGen `LAB_0060`, PlotGen, and at 6 or more sites
-  in `captiveII`. CityGen's seed (`LAB_0014`) is **`world·16 + zone`**.
-  **Confirmed.**
-- `world` is word 0 & `$3FFF` of the game record at `A5+0x626C`, unpacked at
-  `captiveII +0x12E6`. `zone` is byte 2 & `$0F`. The same `world` value seeds
-  the main executable's own LCG at 5 sites (`+0x69EE`, `+0x9FD8`, `+0x9FFA`,
-  `+0xDFDA`, `+0xE752`).
-- CityGen clears its output buffer `(12,A0)` as `$3000` bytes, which is
-  **three 4,096-byte planes**. Coordinates are masked `ANDI #$3F` / `ASL #6`
-  throughout, so the strong hypothesis is a **64×64 grid per zone with 3 byte
-  planes**. That fits the manual's three levels per zone: underworld, street
-  and roof tops. CityGen skips regeneration when `(2,A0) == (1072,A0)`, which
-  acts as a cache.
-- BuildingGen reads the city cell at `(12,A0)+(32,A0)`. The plane 1 high
-  nibble + 2 gives the floor count. The plane 2 byte is an index into a 4-byte
-  building table at `(16,A0)`. BuildingGen writes the interior **into the same
-  buffer**, with a variable row width, and puts facing at `(34,A0)` (0–3:
-  `EORI #2` turns around). Hypothesis, from one read of the entry code.
+**What comes out** is one grid of 64 × 64 cells a zone, with three bytes a cell:
+the kind of cell, and two bytes of detail. For a building these are its height in
+floors and its number.
 
-So the grid is a byte-plane cell grid built by code. Whether walls are stored
-per cell, on shared edges or derived from cell type is **not yet known**
-(`lib-gen-grid-format`). Dungeon Hack has the same problem
-([walker map-format decision, addendum 2026-11-21](https://github.com/Shaid/crawl/blob/main/docs/walker-map-format-future-decision.md)):
-its importer has to run the generator, or replay a recorded instance, because
-there is no file to read. Here the generators are 11–23 KB, self-contained
-68020 blobs with a documented in-register parameter block. Running them under
-the project's existing 68k emulator harness is a cheap, exact oracle
-(`lib-gen-harness`).
+> **Correction.** This page used to suspect that the three 4 KB planes were the
+> three height levels (underworld, street, roof tops). They are three properties
+> of the *same* cells. The height levels are worked out from them: four small
+> tables say what a cell looks like at each height.
 
-### Renderer: bitmap wall pieces plus vector 3D objects (confidence: wall-bank loader confirmed; overall mix hypothesis)
+### Inside buildings
 
-- **Bitmap wall pieces.** Each `WallNN.VGM` holds pre-perspective wall pieces:
-  trapezoidal side walls, floor and ceiling wedges, and front faces at several
-  depths, each piece with its own mask. The loader (`captiveII +0x250D6`)
-  builds the name `:WALLnn.VGM` from the wall-set byte `0x2C92(A5)`, splits the
-  file into 4 banks and builds a sprite table per bank (`+0x251DE`).
-  **Confirmed.** This points to a slot-table renderer like Black Crypt's. The
-  slot table itself has not been found (`lib-vgm-slot-table`).
-- **Vector objects.** Everything else is drawn as polygons by
-  `tridee.library`/`vector.library`: bank, bar, shop, furniture, city
-  buildings in 4 architectural styles (`0`–`3`), droids, monsters, people and
-  police. The manual's "Vector Preferences → Reduce fill — a special textured
-  fill is used on many 3D objects" matches the `VFTX` chunk.
-- Open: does the **outdoor city** use only vector buildings, or VGM pieces as
-  well (`lib-city-view-mix`)? `0CityVectors.x3g` holds 33 objects, which reads
-  like building façades. The current hypothesis is VGM slots plus vector props
-  for interiors, and vector buildings plus ground for the city.
+`BuildingGen` writes the rooms into the same buffer, with the building's own
+width, height and number of floors. We exported 1,030 interiors from the nine
+zones of world 0. Two entrances never finish generating in our emulator; the
+cause is unknown.
 
-## Headline findings
+## How the view is drawn
+
+The view is 192 × 100 pixels in 64 colours.
+
+- **Walls** come from the `WallNN.VGM` picture banks through a table of
+  positions, over a painted backdrop. That holds for streets **and** interiors.
+  (We used to think the city was all polygons. It is not.)
+- **Objects** are polygons, drawn by the game's own `tridee.library` and
+  `vector.library`: doors, lifts, furniture, signs, people and droids.
+
+| Part | Check against the game's code |
+|---|---|
+| Streets, walls only | 3,300 views over 10 zones, byte for byte |
+| Interiors, walls only | 7,920 views in 66 buildings, byte for byte |
+| Interiors with objects | 1,200 views in 6 types of building |
+| Party movement in the city | 47,932 commands, no difference |
+| Party movement indoors | 63,360 commands, no difference |
+
+For the objects we let the game's libraries draw each one offline and lay the
+pictures over the walls. That proves the layering. It does not prove our model
+of the Amiga's blitter, which has not been compared with a real machine. See
+[how we check](/method/).
+
+### Walking on several levels
+
+Layer 0 is the underworld, 1 the street, and the layers above are the upper
+floors and roofs. Stairs can only be entered from their foot. At the edge of a
+drop the game warns twice, and the third step goes over. A party without a floor
+falls one layer a tick. On a ledge a die roll by the leading droid decides
+whether they hold on.
+
+## The wall banks and object files
 
 **`AmSp`: confirmed structurally on 72/72 files.**
 
@@ -148,10 +148,8 @@ is a guess from their names.
   levels" that can't be documented.
 - **Segment-relative offsets.** `captiveII +0x…` addresses are CODE-body
   relative. Add `0x2C` to get the file offset.
-- **The wall palette is missing.** The 16 colours for the 4-plane wall art are
-  not in the `.VGM` files (`lib-vgm-palette`). Greyscale renders show coherent
-  stone and panel textures with heavy ordered dither. Colours published before
-  the palette is found would be guesses.
+- **The wall palette is not in the `.VGM` files.** It is in the main program: a
+  base palette of 64 colours, plus one of 18 small ones for each wall set.
 - **Bank "offsets" are sizes.** The spec lists the loader's split as "4 banks
   at +0, +0xA226, +0xEC0A, +0x70BA". Those hex values are the bank *sizes*
   (41,510 / 60,426 / 28,858), not file offsets. The real bank starts are given

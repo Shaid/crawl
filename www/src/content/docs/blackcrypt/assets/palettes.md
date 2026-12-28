@@ -3,8 +3,6 @@ title: Palettes
 description: The extracted palette files from the game.
 ---
 
-# Palettes
-
 The extracted palettes, served from `/assets/blackcrypt/amiga/palettes/`. Each
 is a JSON file describing the 12-bit → RGB colour table.
 

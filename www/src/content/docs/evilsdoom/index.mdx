@@ -1,14 +1,13 @@
 ---
 title: Evil's Doom
-description: Recon overview of Evil's Doom (Amiga AGA, 1996) — RNC1/CrM2 packing, 236 files in 20 families, 30×30 type-derived dungeon grids that live in the save-state block, and a mirrored view-slot blit table.
+description: Evil's Doom (Amiga AGA, 1996) — RNC1/CrM2 packing, 236 files in 20 families, 36 levels of 30×30 cells kept inside saved games, and a dungeon view that matches the game.
 ---
 
-Evil's Doom is a 1996 Croatian Amiga AGA dungeon crawler. This project has done
-**first-contact reconnaissance only** (2026-11-21). The packing layer and three
-plain IFF pictures are confirmed. The dungeon grid has been rendered from save
-files. Everything else on this page is a structural hypothesis that nobody has
-yet traced through the game's code. No extractor is committed, and no assets are
-published.
+Evil's Doom is a 1996 Croatian Amiga AGA dungeon crawler. Its dungeons are
+solved as far as looking and walking go: 36 levels in five dungeons, with walls,
+doors, decorations, stairs and monsters drawn exactly as the game draws them.
+Items on the floor, the monsters' behaviour, fights and the overland part are
+still open. No pictures from this title are published here yet.
 
 This page summarises
 [`docs/evilsdoom/amigaaga/data-structure.md`](https://github.com/Shaid/crawl/blob/main/docs/evilsdoom/amigaaga/data-structure.md).
@@ -58,19 +57,19 @@ unpacked **all 236 files with zero failures**, producing 14.8 MB.
 | `PRG/{BEL,CLL,IOW,MIN,MYT}.dat` | 5 | One program module per dungeon: code, strings, view tables | `DCLL` header + 10 BE longs (entry offsets), code from `+0x744`, A6-relative globals | structured-unknown |
 | `PRG/OUT.DAT` | 1 | Overland/town module | magic `12345678` | structured-unknown |
 | `PRG/*.chip`, `GO.chip` | 7 | Chip-RAM half of each module | `0C01 FFFE 01FC 0000 0106 …` = copper `WAIT`/`MOVE` | structured-unknown |
-| `SAVE/<slot>/.{BEL,CLL,IOW,MIN,MYT}` | 5 × 18 slots | **Dungeon map state** (memory dump) | see [the grid](#the-dungeon-grid) | grid rendered |
+| `SAVE/<slot>/.{BEL,CLL,IOW,MIN,MYT}` | 5 × 18 slots | **Dungeon map state** (memory dump) | see [the grid](#the-dungeon-grid) | **decoded** |
 | `SAVE/<slot>/{CHAR,DATA,FACE}` | 3 × 18 | Party records (10,060 B), game state (4,208 B), portraits (10,240 B) | sizes only | structured-unknown |
 | `SAVE/Dir` | 1 | 16 × 44-byte slot names (704 B exactly; names start at every 44-byte boundary), against 18 `SAVE/<slot>/` directories (`-jsa/beginning`, `-ufo.belcoon2` …). An earlier reading of 22 × 32 B also totals 704 B but puts names mid-record | ASCII | trivial |
-| `WAL/<dungeon>.DT0` / `.DT1` | 5 + 5 | Wall art banks, **the same size in every dungeon** (63,072 / 26,910 B) | no header, raw planar | structured-unknown |
-| `DOR/*` | 6 | Door art, each exactly 24,536 B | no header, raw planar | structured-unknown |
-| `EVE/<dng>.<n>`, `<dng>.MAIN` | 10 | Wall-decoration ("event") banks per level: 14-byte blit descriptors, then pixels | see [the view](#the-first-person-view) | structured-unknown |
-| `MON/*` | 24 | Monster sprite banks | word `$8003`/`$8004`, then counts/offsets | structured-unknown |
+| `WAL/<dungeon>.DT0` / `.DT1` | 5 + 5 | Wall art banks, **the same size in every dungeon** (63,072 / 26,910 B) | no header, 3 planes a piece | **decoded** |
+| `DOR/*` | 6 | Door art, each exactly 24,536 B | no header, planar | **decoded** |
+| `EVE/<dng>.<n>`, `<dng>.MAIN` | 10 | Wall-decoration ("event") banks per level: 14-byte blit descriptors, then pixels | see [the view](#the-first-person-view) | **decoded** |
+| `MON/*` | 24 | Monster sprite banks | planes in byte 1, positions, frames, then planes and mask | **decoded** |
 | `PIC/*` | 36 | Location, shop and NPC pictures (256 colours) | headerless IFF chunks: `CMAP` (768) + `BODY`, **no `FORM`, no `BMHD`** | variant |
 | `INT/*.bin`, `X/FAILED.BIN`, `THEEND/ENDPIC.BIN` | 15 | Intro and end screens; most unpack to 286,720 B | raw | structured-unknown |
 | `THEEND/ANIMACIJA1-3` | 3 | End animations | `FORM ANIM` / `ILBM` | standard |
 | `MUZ/P60.*` | 31 | Music: The Player 6.0A (P60A) modules **with no signature** | packed header words | variant (solved in a sibling project) |
 | `DMD/SAMPLES.*.CHIPMOD` | 3 | Sample banks with a replay stub (`6002 …` BRA) | code + PCM | structured-unknown |
-| `DUNDAT/*` | 9 | Full-panel art inside the dungeon: stairs, scroll, rope, `.NOTE` pages (12,604 / 37,812 / 50,416 B) | raw planar | structured-unknown |
+| `DUNDAT/*` | 9 | Full-panel art inside the dungeon: stairs, scroll, rope, `.NOTE` pages (12,604 / 37,812 / 50,416 B) | raw planar | stairs **decoded**, the rest not |
 | `OMD/*` | 12 | Overland data: `TXT.DAT` (offset table + text), `MapPointer.DAT`, faces, icons, `PCH.DAT` | offset tables | structured-unknown |
 | `CT/CT01-46` | 44 | Small text/script records (1–5 KB unpacked) | not probed | structured-unknown |
 | `Runecasting`, `Secret`, `Spells` | 3 | Manual pages | **`FORM ILBM`** 640×400×3, 640×200×8, 640×512×3 | **confirmed** |
@@ -82,38 +81,36 @@ about 14 UI files in `DMD/*.DAT`/`*.CRM` (icons, fonts, inventory pages, the
 
 ## The dungeon grid
 
-**Where it is (from code).** The offsets below are in `PRG/BEL.dat`, which has
-no hunk header, so file offsets equal module offsets.
+**Where it is.** The `.BEL` file of a saved game is a copy of a block of memory
+(15,128 bytes for this dungeon). The program module copies it in when the party
+enters the dungeon and back out when it leaves. A new game loads the ready-made
+saved game in **slot Y**, so that is where the untouched dungeons are.
 
-- `+0xF0D4`: `LEA $455C(A6),A0` / `MOVE.L #'.BEL',(A3)` / `MOVE.L #$3B18,D0` /
-  `BSR` write. The `.BEL` file is the **15,128-byte (`$3B18`) block at
-  `A6+$455C`**.
-- `+0x1308`: `MOVEA.L 8(A6),A0` / `ADDA.L #$EB38,A0`, then a copy of `$3B18`
-  bytes to `A6+$455C`. On module entry, the state is copied in from a
-  cross-module buffer (`8(A6)`). The exit path at `+0x1326` copies it back.
-- `SAGA:SAVE/` (`+0xEEA2`) and `SAGA:SAVE/DIR` (`+0xF3F0`) are the save paths.
+**How many levels.**
 
-Pristine copies are enough to decode the grid without knowing how a new game is
-seeded. Slots that never entered a dungeon carry byte-identical state: **12 of
-18** slots for `.BEL`, 12 for `.IOW`, 11 for `.MIN` and 10 for `.MYT`.
+| Dungeon | State block | Levels |
+|---|---|---|
+| BEL | 15,128 B | 7 |
+| CLL | 21,248 B | 10 |
+| IOW | 8,460 B | 4 |
+| MIN | 19,440 B | 9 |
+| MYT | 14,460 B | 6 |
 
-**Its shape (rendered).**
+Each level has a grid of **30 × 30 cells, one byte a cell**, and four lists: wall
+faces, doors, more faces, and monsters. One list of stairs and other passages
+serves the whole dungeon.
 
-- **30 × 30 cells, 1 byte per cell, row-major.** Wall-bit autocorrelation
-  peaks at lags 30, 60 and 120. Every grid has a solid border on all four sides.
-- **Bit 7 = solid block.** Solid cells are `0x80` in BEL, CLL and IOW, and
-  `0xAE` in MIN and MYT, where `0x20` fills unused rock. So the low 7 bits of a
-  solid cell are a type, texture or decoration code, not padding.
-- Open cells are mostly `0x00`, with sparse `0x02`, `0x04`, `0x08` and `0x40`.
-  Solid cells also carry `0x10`, `0x20` and `0x40` (`0x90`/`0xA0`/`0xC0`), which
-  may mark a decorated face or a secret wall. Neither meaning is confirmed.
-- Each file holds more than one grid, and each grid is preceded by a
-  variable-length list of word records, terminated by `FFFF FFFF` and zero
-  padded. A bordered-grid scan finds **at least 6 grids in BEL, 10 in CLL, 4 in
-  IOW, 9 in MIN and 5 in MYT**. BEL also has an unbordered grid at `+0xAE4`.
+| Bits of a cell | Meaning |
+|---|---|
+| 7 | solid |
+| 7 and 6 | a wall that is only drawn; one can walk through it |
+| 3, on an open cell | door: blocked unless its record says it is open |
+| 2 | stairs or another passage |
+| 1 | something stands here (a monster) and blocks the way |
+| 4, 5 | a decorated face |
 
-Rows 0–9 of the first grid in pristine `.BEL` (`SAVE/B/.BEL+0x418`), with `#` =
-`0x80`, `+` = another bit-7 value, `o` = a non-zero open cell, `.` = `0x00`:
+Rows 0–9 of the first level of `BEL`, with `#` = `0x80`, `+` = another solid
+value, `o` = an open cell with a flag, `.` = empty:
 
 ```
 ##############################
@@ -128,49 +125,46 @@ Rows 0–9 of the first grid in pristine `.BEL` (`SAVE/B/.BEL+0x418`), with `#` 
 #+.o.o....+......####.....#..#
 ```
 
-### Walker answer 1: wall storage is type-derived
+The 288 door records lie on 288 door cells, one each. The rule for stepping
+forward was compared with each module's own test on every cell of every level,
+with doors shut and open: 32,688 cases, no difference. The rules for stepping
+back and sideways were read and look the same.
 
-A face is a wall because the neighbouring cell is solid, which is the Dungeon
-Master model, and each cell carries extra type bits.
+**Passages** come in types: up, down, teleport, a drop that hurts, a square that
+turns the party round, one that leaves it facing a random way, and scripted ones
+that are not decoded. All 80 stairs have a partner that leads back.
 
-- **Rendered:** the grid shape and the bit-7-solid reading. Borders and
-  corridors are clean in all 5 dungeons.
-- **Hypothesis:** whether the open-cell codes `0x02`/`0x04`/`0x08` add thin
-  per-cell faces, such as doors, on top.
-
-The grid converts to the repository's per-cell model by the existing
-type-derived rule. This is the "Evil's Doom" row of the
-[walker map-format decision](https://github.com/Shaid/crawl/blob/main/docs/walker-map-format-future-decision.md),
-in the addendum dated 2026-11-21 (later).
+> **Correction.** This page used to take the least-changed saved slot (B) for
+> the start of the game. The program loads slot Y. The two differ in one dungeon
+> only, by 15 cells.
 
 ## The first-person view
 
-### Walker answer 2: the renderer is a slot table
+The view is 368 × 274 pixels in 16 colours. It shows three squares ahead. Pre-drawn pieces are placed from
+tables, as in Black Crypt.
 
-The view looks like Black Crypt's: pre-drawn pieces blitted into fixed view
-slots. It does not look like a mosaic or a picture per location.
-**Confidence: strong hypothesis, not rendered.** Three pieces of evidence
-support it.
+- **Walls.** A table of 25 entries gives each piece's place in the file, its
+  position and size. It is identical in all five modules. The pieces use 3
+  planes, so walls are drawn in colours 0–7.
+- **Every step flips the art.** After each step or turn the game swaps to a
+  mirrored copy of the wall pictures. That gives the feeling of moving.
+- **Doors** are cut off row by row from the top while they open, in nine steps.
+- **Decorations** come from the `EVE` files, with the same kind of 14-byte
+  record.
+- **Monsters** can stand in one of four quarters of a square or fill it. They
+  have four views and one close-up.
 
-1. **The file sizes are fixed.** `WAL/*.DT0` (63,072 B), `.DT1` (26,910 B) and
-   `DOR/*` (24,536 B) are the same size in every dungeon. That fits one fixed
-   set of pieces at fixed geometry, re-skinned per dungeon.
-2. **A mirrored slot table checks itself.** A scan looked for 7-word blit
-   records `(src, src2, x, y, words, h, flags)` that satisfy
-   `src2 − src = 3 · words · 2 · h`. It found a table at **`BEL.dat+0x16834`**:
-   `(0, 3348, x64, y38, 3w, 186)`, `(4464, 5820, x112, y70, 2w, 113)`,
-   `(6272, 7232, x134/28/240, y84, 2w, 80)` and more. A mirror block at
-   `+0x168D4` has x = 256/224/218/112/325. Together these are the near, mid
-   and far side walls, left, centre and right. A second cluster at `+0x16AEE`
-   (x 128/0/272, y 172/56) may be floor/ceiling or a UI strip.
-3. **The decoration banks use the same record.** `EVE/BEL.0` opens with the
-   same 14-byte record at file offset 6: `(9064, 10804, x144, y88, 80×58)`,
-   `(11384, 12464, x144, y98, 80×36)`, `(12824, 14720, x56, y81, 64×79)` …. The
-   entries at x = 0/320 are off-screen halves.
+**Check:** the walls, doors, decorations and stair pictures of all 36 levels, 24
+views a level, are equal pixel for pixel to what each dungeon module draws.
+Monsters were checked in every level that has a monster file. Changing or
+removing the records changes the result, so the test can fail. See
+[how we check](/method/).
 
-Two things are still open. `src2 − src` is three planes' worth of bytes, so
-either `src`→`src2` spans 3 planes or `src2` is a mask that follows a colour
-block. The AGA plane depth (8 or 5) is not pinned either.
+The palette is one table of 16 colours, the same in all five modules.
+
+What is not drawn yet: items on the floor and objects. We also do not know when
+the game puts a monster on its cell. In the state a new game loads, that flag is
+set in only some levels, so our viewer shows no monsters in the others.
 
 ## Other findings
 

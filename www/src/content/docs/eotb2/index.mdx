@@ -1,15 +1,40 @@
 ---
-title: Eye of the Beholder II — The Legend of Darkmoon
-description: Status and extraction overview for Eye of the Beholder II.
+title: "Eye of the Beholder II: The Legend of Darkmoon"
+description: Eye of the Beholder II (Westwood / SSI, 1991) - 16 levels, the first game's engine with a larger script language, and rules checked against the DOS program.
 ---
 
-# Eye of the Beholder II — The Legend of Darkmoon
+The sequel runs on the first game's engine, made larger. The walls are the same
+mosaic of small tiles ([how it works](/eotb/#how-a-wall-is-made)). What grew is
+the story: people to talk to, pictures in conversations, and scripts that do much
+more.
 
-The DOS/VGA release is the active target for EOB2. Its `.DCR`, `.DEC`, `.EGA`,
-`ITEM`, `TEXT`, level and wall formats are confirmed against the real corpus,
-and a working DOS first-person walker is integrated. The Amiga directory is
-reference material only at present.
+## Same engine, not the same rules
 
-- [Current status](status/)
-- [Raw open-work ledger](https://github.com/Shaid/crawl/blob/main/docs/eotb2/TODO.md)
-- [DOS/VGA format notes](https://github.com/Shaid/crawl/blob/main/docs/eotb2/dosvga/data-structure.md)
+It is tempting to reuse the first game's rules. That fails in small ways that are
+hard to see. Five of the first game's test sets do hold for this program, but only
+after its own addresses and its own way of rolling dice are put in.
+
+| | First game | Second game |
+|---|---|---|
+| Dice | divided by `0x7FFF` | divided by `0x8000` |
+| Levels | 12 | 16 |
+| Making characters | one set of rules | a different set |
+| Sound driver | absolute jumps | relative jumps, 250 programs |
+
+One quirk of the original is worth knowing. When a monster rolls to hit, the
+routine is given the number of the *attack* where the number of the *character*
+belongs. A monster's first attack is therefore always tried against the first
+character's armour.
+
+## The browser version
+
+An unpublished version in the browser reads the user's own files, including the
+party in their saved game. The rules, spells, camp, scenes and sound are in. No
+one has yet played it from start to end.
+
+## Read on
+
+- [Status and open work](status/)
+- [Eye of the Beholder](/eotb/) and [III](/eotb3/)
+- [Game rules, raw notes](https://github.com/Shaid/crawl/blob/main/docs/eotb2/dosvga/game-rules.md)
+- [DOS format notes](https://github.com/Shaid/crawl/blob/main/docs/eotb2/dosvga/data-structure.md)

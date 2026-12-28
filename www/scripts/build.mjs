@@ -214,15 +214,24 @@ if (existsSync(join(screenDir, 'title.png')) && existsSync(join(screenDir, 'logo
 
 // --- 2. Generate sidebar ----------------------------------------------------
 
+// The site-wide pages come first, then Black Crypt as one group, then every other game.
+const [general, ...games] = JSON.parse(readFileSync(PROJECT_MANIFEST, 'utf8'));
+const [blackcryptHome, ...blackcryptGroups] = JSON.parse(readFileSync(BLACKCRYPT_MANIFEST, 'utf8'));
 const manifest = [
-	...JSON.parse(readFileSync(BLACKCRYPT_MANIFEST, 'utf8')),
-	...JSON.parse(readFileSync(PROJECT_MANIFEST, 'utf8')),
+	general,
+	{
+		label: blackcryptHome.label,
+		collapsed: true,
+		items: [...blackcryptHome.items, ...blackcryptGroups.map((group) => ({ ...group, collapsed: true }))],
+	},
+	...games,
 ];
 
 const toSidebar = (entry) => {
 	if (entry.items) {
 		return {
 			label: entry.label,
+			collapsed: entry.collapsed ?? false,
 			items: entry.items.map(toSidebar),
 		};
 	}

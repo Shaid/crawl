@@ -1,30 +1,37 @@
 ---
-title: Status & Open Work
-description: What is solved and what remains open in the Might & Magic I project.
+title: "Might & Magic I — Status & Open Work"
+description: "What is solved and what remains open for Might and Magic I: maps, art, scripts and rules of the DOS version, and the NES version."
 ---
-
-# Status & Open Work
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
 <img src="/assets/mm1/dosega/screens/title-0.png" alt="Might & Magic title screen" width="320" height="200" style="display:block;width:100%;max-width:640px;height:auto;margin:0 auto;image-rendering:pixelated;" />
 <figcaption>Extracted DOS/EGA title sequence, screen 0.</figcaption>
 </figure>
 
-| Area | Status |
-|------|--------|
-| `MAZEDATA.DTA` | 55/55 screens decode byte-exact against the independent reference and disk file. |
-| `WALLPIX.DTA` / `MONPIX.DTA` | 18 wall sets / 216 frustum slices and 76 monster portraits decode with zero remainder. |
-| Roster and title screens | 18 starter characters and 10 title screens are extracted. |
-| Items and monsters | 255 item and 195 monster entries match the ScummVM transcription. |
-| `.OVR` overlays | Containers, selection fields, text, data headers and map-script behaviour are decoded through the clean-room engine oracle. |
+The DOS version's files are decoded, and its rules have been rewritten in TypeScript and compared with the game's own code piece by piece. Nothing in it has been compared with the running game.
 
-## Open work
+| Area | What we know | How sure |
+|---|---|---|
+| Maps | 55 screens of 16 × 16 squares | Confirmed |
+| Wall and monster pictures | EGA art, screens and font | Confirmed |
+| Symbol file `MM.RSM` | 579 names of routines and data | Solved |
+| Rules | Random numbers, making characters, training, fights, 94 spells, treasure, shops, rest | Equal to the game's code |
+| Events on the map | 816 marked squares in 55 overlays, 628 handlers | 603 of 604 graded handlers give the same result as the original |
+| Screen drawing and sound | EGA drawing routines; PC speaker player | Equal to the game's code; the exact speed is a guess |
+| NES version | Pictures, text, monsters, items, mazes, first-person view | Decoded; its events are open |
 
-| Question | Current boundary |
-|----------|------------------|
-| `MM.RSM` address encoding | Symbol names and records are known; the 4-byte segment/offset encoding is answered by neither reference. |
-| Live visual capture | A DOSBox screenshot pass would provide a stronger visual oracle than the structural checks. |
-| Raw `.OVR` opcode disassembly | Behaviour is solved through ScummVM; the original 8086 code segments remain undisassembled. |
+## Open questions
 
-See the [repository TODO](https://github.com/Shaid/crawl/blob/main/docs/mm1/TODO.md)
-for the full evidence trail.
+- How fast did the game's pauses and sounds run on a real PC or XT?
+- What do the tables for mapping conditions in the NES version's events mean?
+- Can the whole game be finished with our rules? No one has tried yet.
+
+## Corrections published
+
+- This page used to say the address encoding in `MM.RSM` was unsolved. It is
+  solved.
+- It also said the map scripts had not been disassembled. They have been, and
+  rewritten.
+
+"Equal to the game's code" has a fixed meaning here: see [how we check](/method/).
+The working list is in the [repository](https://github.com/Shaid/crawl/blob/main/docs/mm1/TODO.md).

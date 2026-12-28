@@ -1,0 +1,50 @@
+---
+title: Elvira, Elvira II and Waxworks
+description: The three Horrorsoft games on the Amiga - 628 packed files that unpack backwards, rooms as painted pictures, and two games with real mazes.
+---
+
+Horrorsoft, later known as Adventure Soft, made three horror role-playing games
+on one engine. Players of *Simon the Sorcerer* know its descendant.
+
+| Game | Year | What the world is made of |
+|---|---|---|
+| Elvira: Mistress of the Dark | 1990 | 374 rooms with 1,195 room pictures |
+| Elvira II: The Jaws of Cerberus | 1991 | rooms with 549 pictures, and two mazes on a grid |
+| Waxworks | 1992 | rooms and mazes; 156 zones of pictures, the largest set |
+
+## A packer that runs backwards
+
+All three games pack their pictures the same way: an LZ scheme that is read from
+the **end of the file to the start**. The last four bytes give the length. All
+628 files decode, and in every one the reader stops exactly at the first byte
+with no bit left over. Files that are not packed fail the same test.
+
+We first took Elvira II's files for another format, because their first bytes
+look different. In a stream that is read backwards, the first bytes say nothing.
+
+## Rooms, not corridors
+
+Elvira is not a dungeon of squares. Each place is a painted picture and the game
+knows which picture lies in which direction, as in [Zombi](/zombi/). Our viewers
+walk through the rooms of the first two games and the mazes of the second and
+third.
+
+## Open questions
+
+- Which palette belongs to some of the pictures?
+- Under what conditions are certain room pictures shown?
+- How are the music and the sounds stored?
+
+There is no browser version with rules for these games.
+
+## Credits
+
+The packer, picture and room formats were read with the help of the source code
+of [ScummVM](https://www.scummvm.org/), whose AGOS engine plays these games.
+
+## Raw notes
+
+- [Shared formats](https://github.com/Shaid/crawl/blob/main/docs/agos-pkd-format.md)
+- [Elvira](https://github.com/Shaid/crawl/blob/main/docs/elvira/amiga/data-structure.md),
+  [Elvira II](https://github.com/Shaid/crawl/blob/main/docs/elvira2/amiga/data-structure.md),
+  [Waxworks](https://github.com/Shaid/crawl/blob/main/docs/waxworks/amiga/data-structure.md)
