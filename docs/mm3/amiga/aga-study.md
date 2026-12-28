@@ -351,7 +351,7 @@ place round 3 took 121 instead of 103 ms.
 figures standing about move twice as fast (7 instead of 3.5 steps a second), a held arrow key walks and turns about 1.8
 times as fast, a fight's pictures come 1.4 times as fast. Also counted in redraws: missiles in flight, the pause after finds
 (`R+0x7ABC`, half the delay setting), the monsters' move at the third redraw after a step. Rules, the clock (it goes by steps and
-rests) and music are not touched. A brake that holds idle redraws at the original's rate would be easy (`mm3-aga-speed`).
+rests) and music are not touched. The user played it and likes the pace, so there is no brake.
 
 ### Memory
 
@@ -406,6 +406,28 @@ about 37 outside the redraw (game logic and building the lists).
 | Amiberry, by eye: out of the town, a shot, control panel, save, load, back in, quick reference; inn, sign-in, a hireling's window, casting window, map, rest; a fight with attacks | right; seven of the inn run's pictures are equal to round 2's, the others differ in moving parts |
 
 Not tried: a dungeon, a spell's picture, other shops, the ending, long play, a real A1200, sound by ear.
+
+## The original on a 68000 (measured 2026-12-28, prototype only)
+
+Question: do round 3's findings help the 32-colour original too? Amiberry `--model A500` (68000), Kickstart 3.1 (A600 ROM),
+1 MB chip + 512 KB slow memory, one scripted run each, standing / turning in the starting town. With 1 MB in all the
+program stopped with a software failure at the title on this set-up (3.1 from a hard disk; smaller systems not tried).
+
+| Time from one redraw to the next, ms | standing | turning | standing, 8 MB fast |
+|---|---|---|---|
+| original | 626 | 584 | 570 |
+| 1: page shown and copied once (the 36 bytes at `R+0x119C`) | 531 | 473 | - |
+| 2: and the flip through `ScrollVPort` + `WaitTOF` in place of `MakeScreen` + `RethinkDisplay` | 492 | 434 | - |
+| 3: and the page copy as one plain blit (625 rows of 32 words), not waited for | 454 | 391 | 395 |
+| 3 with unpacking, shrinking and mirroring left out (wrong pictures: the upper limit for a store of prepared pictures) | 216 | 208 | 184 |
+
+- Painting is 360 of the 626 ms. In 3, leaving out only the unpacking saves 125 ms, only the shrinking 116, only the
+  mirroring nothing, only the blits 76. A store gives less than the limit: look-ups and pictures prepared anew are not counted.
+- Free chip memory in the town with 1.5 MB: 555,712 bytes, so a store looks possible there (largest map not measured).
+- With fast memory (8 MB, or 2 MB instead of the slow memory: the same) code, data and packed sheets move there. The original
+  gains about 9 %, version 3 about 13 %.
+- Checked by screenshots at two places only; no harness run, no fight, no other Kickstart, no real Amiga. `ScrollVPort`
+  on Kickstart 1.3 is not tried. Nothing of this is in `scripts/` yet (`mm3-ocs-speed`).
 
 ## Design recommended, and alternatives
 
