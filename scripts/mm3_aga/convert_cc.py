@@ -67,7 +67,8 @@ def parse_sheet(p):
     return cells
 
 
-def convert_sheet(p, cells):
+def convert_sheet(p, cells, more=3):
+    """`more` empty planes behind the five of every cell"""
     n = struct.unpack_from('>H', p, 0)[0]
     out = bytearray(p[:2 + 8 * n])
     moved = {}
@@ -75,15 +76,15 @@ def convert_sheet(p, cells):
         _, _, h, width = struct.unpack_from('>4H', p, o)
         row = 2 * ((width + 15) // 16)
         moved[o] = len(out)
-        if form == 'rle':                                   # skip the three new planes before the end marker
-            words, extra = 3 * row * h // 2, b''
+        if form == 'rle':                                   # skip the new planes before the end marker
+            words, extra = more * row * h // 2, b''
             while words:
                 step = min(words, 0x7fff)
                 extra += struct.pack('>H', 0xffff & ~step)
                 words -= step
             out += p[o:end - 2] + extra + b'\xff\xff'
         else:
-            out += p[o:end] + bytes(3 * row * h)
+            out += p[o:end] + bytes(more * row * h)
     for i in range(2 * n):
         o = struct.unpack_from('>I', p, 2 + 4 * i)[0]
         if o:
@@ -91,10 +92,64 @@ def convert_sheet(p, cells):
     return bytes(out)
 
 
-def convert_tiles(p):
-    """tile = 5 planes of 16 bytes and the mask; gets 3 empty planes before the mask"""
+def convert_tiles(p, more=3, colours=None):
+    """tile = 5 planes of 16 bytes and the mask; gets empty planes before the mask, or other colour numbers"""
     assert len(p) % 96 == 0
-    return b''.join(p[i:i + 80] + bytes(48) + p[i + 80:i + 96] for i in range(0, len(p), 96))
+    if colours:
+        return b''.join(recolour(p[i:i + 80], p[i + 80:i + 96], 5 + more, colours) + p[i + 80:i + 96] for i in range(0, len(p), 96))
+    return b''.join(p[i:i + 80] + bytes(16 * more) + p[i + 80:i + 96] for i in range(0, len(p), 96))
+
+
+def recolour(body, mask, planes, colours):
+    """5 planes -> `planes` planes with each colour number replaced; nothing where the mask is clear"""
+    import numpy as np
+    n = len(body) // 5
+    bits = np.unpackbits(np.frombuffer(body, np.uint8)).reshape(5, -1)
+    number = np.array(colours)[sum(bits[k].astype(int) << k for k in range(5))]
+    keep = np.unpackbits(np.frombuffer(mask, np.uint8)) if mask else 1
+    assert mask is None or len(mask) == n
+    return b''.join(np.packbits((number >> k & 1) * keep).tobytes() for k in range(planes))
+
+
+def recoloured_sheet(p, cells, planes, colours):
+    """a sheet with other colour numbers.  A frame's two cells (a picture and what is written over it) become one."""
+    from dos_pictures import run_lengths
+    n = struct.unpack_from('>H', p, 0)[0]
+    out, known = bytearray(p[:2 + 8 * n]), {(0, 0): 0}
+    forms = {o: form for o, form, _ in cells}
+
+    def unpack(buffer, at):
+        to = 0
+        while (m := struct.unpack_from('>H', p, at)[0]) != 0xffff:
+            at += 2
+            if m & 0x8000:
+                to += 2 * (~m & 0xffff)
+            else:
+                buffer[to:to + 2 * m] = p[at:at + 2 * m]
+                at, to = at + 2 * m, to + 2 * m
+
+    for f in range(n):
+        pair = struct.unpack_from('>II', p, 2 + 8 * f)
+        if pair not in known:
+            o, over = pair
+            _, _, h, width = struct.unpack_from('>4H', p, o)
+            size = h * 2 * ((width + 15) // 16)
+            form = forms[o]
+            assert not over or form == 'rle', 'two cells of stored planes'
+            if form == 'rle':
+                body = bytearray(6 * size)
+                unpack(body, o + 8)
+                if over:
+                    unpack(body, over + 8)
+            else:
+                body = p[o + 8:]
+            stored = size // h if form == 'row' else size
+            mask, body = bytes(body[:stored]), bytes(body[stored:stored + 5 * size])
+            new = mask + recolour(body, mask * (size // stored), planes, colours)
+            known[pair] = len(out)
+            out += p[o:o + 8] + (run_lengths(new) if form == 'rle' else new)
+        struct.pack_into('>II', out, 2 + 8 * f, known[pair], 0)
+    return bytes(out)
 
 
 def dos_sheet(p, cells, frames, pictures):
@@ -115,7 +170,7 @@ def dos_sheet(p, cells, frames, pictures):
         return placed[cell]
 
     def amiga(o):
-        one = convert_sheet(struct.pack('>HII', 1, 10, 0) + p[o:ends[o]], [(10, forms[o], 10 + ends[o] - o)])
+        one = convert_sheet(struct.pack('>HII', 1, 10, 0) + p[o:ends[o]], [(10, forms[o], 10 + ends[o] - o)], pictures.PLANES - 5)
         return place(one[10:])
 
     for f in range(n):
@@ -135,22 +190,45 @@ def convert(key, payload, kind, pictures=None):
     Amiga pictures."""
     if kind != 'lz':
         return None
+    planes = pictures.PLANES if pictures else 8
+    # the 64-colour build has other colours at most numbers: what stays Amiga gets the numbers nearest to its colours
+    colours = getattr(pictures, 'amiga', None)
+    if colours and key in pictures.film:
+        colours = None
     if key == amiga_hash(TILE_SHEET):
-        return convert_tiles(payload), 'tiles'
+        return convert_tiles(payload, planes - 5, colours), 'tiles'
     if pictures:
         for name in pictures.screens:
             if key == amiga_hash(name) and len(payload) == 5 * 8000:
                 return pictures.screen(name), 'DOS screen'
     if len(payload) == 5 * 8000:
-        return payload + bytes(3 * 8000), 'screen'
+        return (recolour(payload, None, planes, colours) if colours else payload + bytes((planes - 5) * 8000)), 'screen'
     cells = parse_sheet(payload)
     if cells:
         if pictures:
             for name, (sheet, frames) in pictures.files.items():
                 if key == amiga_hash(name) and payload == sheet:
+                    if colours and None in frames:
+                        amiga = recoloured_sheet(payload, cells, planes, colours)
+                        return mixed_sheet(payload, cells, frames, pictures, amiga), 'DOS sheet'
                     return dos_sheet(payload, cells, frames, pictures), 'DOS sheet'
-        return convert_sheet(payload, cells), 'sheet'
+        if colours:
+            return recoloured_sheet(payload, cells, planes, colours), 'sheet'
+        return convert_sheet(payload, cells, planes - 5), 'sheet'
     return None
+
+
+def mixed_sheet(p, cells, frames, pictures, amiga):
+    """a DOS sheet whose frames without a DOS picture come from `amiga`, the sheet recoloured"""
+    n = struct.unpack_from('>H', p, 0)[0]
+    out = bytearray(dos_sheet(p, cells, frames, pictures))
+    ends = sorted({o for o in struct.unpack_from('>%dI' % (2 * n), amiga, 2) if o} | {len(amiga)})
+    for f in range(n):
+        o = struct.unpack_from('>I', amiga, 2 + 8 * f)[0]
+        if frames[f] is None and o:
+            struct.pack_into('>II', out, 2 + 8 * f, len(out), 0)
+            out += amiga[o:ends[ends.index(o) + 1]]
+    return bytes(out)
 
 
 def compress(data):

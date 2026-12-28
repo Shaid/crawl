@@ -1197,6 +1197,28 @@ def cache_code(a, size=CACHE_BYTES, wanted=CACHE_FROM, prepared=R_PREPARED, plac
     a(0x508f, 0x4e75)
 
 
+def wide_screens(put, out, L, planes, unpack):
+    """screen memory, bitmaps, save-under and unpack buffer for `planes` planes"""
+    c, ov1 = L['root'][0]['data'], L['ov'][0]['data']
+    old_screen, new_screen = l(5 * 8000), l(planes * 8000)
+    for at, op in ((0x19f0, 0x263c), (0x1c4a, 0x263c), (0x921c, 0x203c), (0x922e, 0x203c)):
+        put('root', c, at, w(op) + old_screen, w(op) + new_screen)          # screen save file, FreeMem sizes
+    put('root', c, 0x1e20, w(0x2200, 0xe588, 0xd081), w(0xe788, 0x4e71, 0x4e71) if planes == 8 else w(0xc0fc, planes, 0x4e71))   # save-under: not x5
+    put('root', c, 0x1e54, w(0x177c, 0x0005), w(0x177c, planes))            # ... BitMap depth
+    put('root', c, 0x1e7e, w(0x0c85, 0x0000, 0x0005), w(0x0c85, 0x0000, planes))    # ... plane pointers
+    for at in (0x2ce, 0x2e8):
+        put('ov1', ov1, at, w(0x7005), w(0x7000 | planes))                           # InitBitMap depth
+    for at in (0x2fc, 0x326):
+        put('ov1', ov1, at, w(0x203c) + old_screen, w(0x203c) + new_screen)  # AllocMem
+    put('ov1', ov1, 0x380, w(0x0c44, 0x0005), w(0x0c44, planes))            # plane pointers
+    # unpack buffer: moveq #CHIP ; push ; push.l #size ; alloc ; keep ; keep the end too
+    at = 0xdc
+    old = bytes(out[ov1 + at:ov1 + at + 30])
+    assert old[:8] == w(0x4878, 0x0002, 0x4878, 0x56b8) and old[20:22] == w(0x0680), 'unpack allocation not found'
+    new = w(0x7002, 0x2f00, 0x2f3c) + l(unpack) + old[8:16] + w(0x0680) + l(unpack) + old[26:30] + w(0x4e71)
+    put('ov1', ov1, at, old, new)
+
+
 # ── the patch ───────────────────────────────────────────────────────────────
 def patch(b, colours=None):
     """-> (the new executable, facts for the checks).  `colours`: 224 x 3 bytes for palette entries 32..255"""
@@ -1214,23 +1236,7 @@ def patch(b, colours=None):
         changed[area].append((at, len(new)))
 
     c, ov1, d = code['data'], L['ov'][0]['data'], data['data']
-    old_screen, new_screen = l(5 * 8000), l(SCREEN_BYTES)
-    for at, op in ((0x19f0, 0x263c), (0x1c4a, 0x263c), (0x921c, 0x203c), (0x922e, 0x203c)):
-        put('root', c, at, w(op) + old_screen, w(op) + new_screen)          # screen save file, FreeMem sizes
-    put('root', c, 0x1e20, w(0x2200, 0xe588, 0xd081), w(0xe788, 0x4e71, 0x4e71))    # save-under: x8, not x5
-    put('root', c, 0x1e54, w(0x177c, 0x0005), w(0x177c, 0x0008))            # ... BitMap depth
-    put('root', c, 0x1e7e, w(0x0c85, 0x0000, 0x0005), w(0x0c85, 0x0000, 0x0008))    # ... plane pointers
-    for at in (0x2ce, 0x2e8):
-        put('ov1', ov1, at, w(0x7005), w(0x7008))                           # InitBitMap depth
-    for at in (0x2fc, 0x326):
-        put('ov1', ov1, at, w(0x203c) + old_screen, w(0x203c) + new_screen)  # AllocMem
-    put('ov1', ov1, 0x380, w(0x0c44, 0x0005), w(0x0c44, 0x0008))            # plane pointers
-    # unpack buffer: moveq #CHIP ; push ; push.l #size ; alloc ; keep ; keep the end too
-    at = 0xdc
-    old = bytes(out[ov1 + at:ov1 + at + 30])
-    assert old[:8] == w(0x4878, 0x0002, 0x4878, 0x56b8) and old[20:22] == w(0x0680), 'unpack allocation not found'
-    new = w(0x7002, 0x2f00, 0x2f3c) + l(UNPACK_BYTES) + old[8:16] + w(0x0680) + l(UNPACK_BYTES) + old[26:30] + w(0x4e71)
-    put('ov1', ov1, at, old, new)
+    wide_screens(put, out, L, 8, UNPACK_BYTES)
     # OpenScreen: through the palette routine, which opens the screen when there is none
     old = bytes(out[ov1 + 0x39c:ov1 + 0x3a8])
     assert old[:4] == w(0x41ec, NEWSCREEN) and old[8:] == w(0x4eae, -0xc6), 'OpenScreen not found'

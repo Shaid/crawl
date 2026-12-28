@@ -10,6 +10,8 @@ SCREENS = ('back.raw',)                         # full screens taken from the DO
 
 
 class Pictures:
+    PLANES = 8
+
     def __init__(self, cells_path):
         data = json.load(open(cells_path))
         self.palette = [tuple(c) for c in data['palette']]
@@ -83,7 +85,7 @@ class Pictures:
         assert (h, width) == (header[2], min(header[3], 320)), 'cell size'
         row = 2 * ((header[3] + 15) // 16)
         mask = bytearray(row * h)
-        planes = [bytearray(row * h) for _ in range(8)]
+        planes = [bytearray(row * h) for _ in range(self.PLANES)]
         for y in range(h):
             for x in range(width):
                 v = pixels[y * width + x]
@@ -109,10 +111,10 @@ class Pictures:
 
     def screen(self, name):
         pix = self.screens[name]
-        out = bytearray(8 * 8000)
+        out = bytearray(self.PLANES * 8000)
         for i, v in enumerate(pix):
             c, at, bit = self.slot[v], i >> 3, 0x80 >> (i & 7)
-            for p in range(8):
+            for p in range(self.PLANES):
                 if c >> p & 1:
                     out[8000 * p + at] |= bit
         return bytes(out)

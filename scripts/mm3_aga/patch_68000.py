@@ -22,15 +22,17 @@ STORE = 160 * 1024                          # chip memory for prepared pictures
 STORE_FROM = STORE + 160 * 1024             # taken only when this much chip memory is free
 STORE_LEAVE = 96 * 1024                     # given back when less than this is left
 SAMPLE_EVERY = 15                           # free memory is asked for at every 16th page (mask)
-PLANES = 6                                  # mask and 5 colour planes in the unpack buffer
 LEA_A5 = LEA_A0 | 0x0a00
 R_CELL_END, R_RAW_MIRRORED, R_MIRROR_END, R_AGAIN_LAST = 0x2702, 0x26a6, 0x2ca8, 0x3038
 R_PREPARED = 0x1474                         # an unused long among the painter's variables: where the picture lies
+R_CLEARED = 0x25c0                          # behind the painter's clear
 R_CLIPPED = 0x2cc2                          # the painter from 'mirrored' on
 
 
-def new_code(org, heads):
+def new_code(org, heads, planes=5, room=(STORE, STORE_FROM, STORE_LEAVE)):
+    """`planes`: 5, or 6 for the 64-colour build (patch_ehb.py), which also needs a clear and a shrinker of its own"""
     a = G.Asm(org)
+    all_planes = {5: (0x2200, 0xd080, 0xd081, 0xd080), 6: (0x2200, 0xe788, 0x9081)}[planes]     # d0 x (planes + 1); uses d1
 
     def var(opcode, at, *first):
         a(opcode, *first)
@@ -46,7 +48,7 @@ def new_code(org, heads):
     a(0x2c6c, G.INTUITION, 0x4eae, -378)    # MakeScreen
     a(0x2c6c, G.INTUITION, 0x4eae, -390, 0x4e75)               # RethinkDisplay
 
-    # ── copy the shown page to the hidden one: 40,000 bytes in one piece, 625 rows of 32 words
+    # ── copy the shown page to the hidden one: 40,000 (48,000) bytes in one piece, 625 (750) rows of 32 words
     a.label('copy_page')
     a(0x48e7, 0x2022)                       # movem.l d2/a2/a6,-(sp)
     a(0x2c6c, G.GFX, 0x4eae, -456, 0x4eae, -228)               # OwnBlitter ; WaitBlit
@@ -58,7 +60,7 @@ def new_code(org, heads):
     a.long(0x09f00000)
     a(0x0040, 0x70ff, 0x2540, 0x0044, 0x7000, 0x2540, 0x0064)
     a(0x357c, 0x8400, 0x0096)               # the blitter gets every cycle: there is nothing else to do
-    a(0x357c, 625 * 64 + 32, 0x0058)
+    a(0x357c, 125 * planes * 64 + 32, 0x0058)
     G.wait_blit(a, 'copy_wait')             # some callers use the hidden page as a buffer next: it must be done
     a(0x357c, 0x0400, 0x0096)
     a(0x4eae, -462, 0x4cdf, 0x4404, 0x4e75) # DisownBlitter
@@ -111,13 +113,17 @@ def new_code(org, heads):
     a.dbf(3, 'look_slot')
     a(0x52ad, G.C_MISSES)
     a(0x2b4a, G.C_KEY, 0x2b4b, G.C_SOURCE, 0x3b42, G.C_MODE)
-    var(0x2039, G.R_PLANE_BYTES)            # where a picture of stored planes ends: a3 + 6 planes
-    a(0x2200, 0xd080, 0xd081, 0xd080, 0xd08b, 0x2b40, G.C_STOP)
+    var(0x2039, G.R_PLANE_BYTES)            # where a picture of stored planes ends: a3 + mask and planes
+    a(*all_planes, 0xd08b, 0x2b40, G.C_STOP)
     a.label('prepare_it')
     G.wait_blit(a, 'prepare_wait')          # the last plane may still be read from the buffer
     a(0x7200, 0x7400, 0x7600, 0x7800)       # moveq #0 to d1-d4
     var(0x3039, G.R_PICTURE_ROWS)           # move.w rows,d0 : the displaced instruction
-    a.absolute(0x4ef9, G.R_CLEAR + 6)
+    if planes == 5:
+        a.absolute(0x4ef9, G.R_CLEAR + 6)
+    else:
+        a.rel(BSR, 'clear')
+        a.absolute(0x4ef9, R_CLEARED)
 
     a.label('cell_end')                     # a3 = the end of the first packed cell
     a.rel(LEA_A5, 'cache')
@@ -172,7 +178,7 @@ def new_code(org, heads):
     var(0x3039, G.R_ROW_BYTES)
     var(0xd079, G.R_PAD)                    # add.w pad,d0
     var(0xc0f9, G.R_PICTURE_ROWS)           # mulu.w rows,d0
-    a(0x2200, 0xd080, 0xd081, 0xd080)       # d0 = 6 planes
+    a(*all_planes)                          # d0 = mask and planes
     a.rel(BEQ, 'nothing')
     a(0x2f00)
     a.rel(BSR, 'cache_space')               # a1 = memory or 0
@@ -213,7 +219,7 @@ def new_code(org, heads):
     a.label('blits')
     a(0x2d4c, 0x004c)                       # move.l a4,BLTBPT
     a(0x3d7c, 0x8400, 0x0096)
-    a(0x7203)
+    a(0x7200 | (planes - 2))
     a.rel(BRA, 'blit_first')
     a.label('blit_next')
     a(0x2a5a, 0xdbc0)                       # movea.l (a2)+,a5 ; adda.l d0,a5
@@ -226,6 +232,24 @@ def new_code(org, heads):
     a(0x3d7c, 0x0400, 0x0096)
     a(0x2d4b, 0x0050, 0x2d4d, 0x0048, 0x2d4d, 0x0054, 0x3d47, 0x0058)
     a(0x4e75)
+
+    if planes == 6:
+        # clear 7 x rows, in two goes: one would pass the old blitter's 1,023.  d0 = rows ; -> a1, a6, d1, d7 as the
+        # original's clear leaves them
+        a.label('clear')
+        G.wait_blit(a, 'clear_idle')
+        var(0x2279, G.R_BUFFER)             # movea.l buffer,a1
+        a(0x2c7c, 0x00df, 0xf000, 0x4287)
+        var(0x3239, G.R_ROW_BYTES)
+        a(0xe249)                           # lsr.w #1,d1
+        a(0x3d47, 0x0066, 0x3d7c, 0x0100, 0x0040, 0x3d47, 0x0042, 0x2d49, 0x0054)
+        a(0x3e00, 0xe14f, 0x8e41, 0x3d47, 0x0058)               # rows * 4
+        G.wait_blit(a, 'clear_half')
+        a(0x3e00, 0xde47, 0xde40, 0xed4f, 0x8e41, 0x3d47, 0x0058, 0x4287, 0x4e75)       # rows * 3
+        # the 3/4 shrinker's last two bytes of a row.  The original leaves a bit in d0 that spoils the next row of a
+        # picture of 16 pixels or less
+        a.label('last_two')
+        a(0xe348, 0x1233, 0x0000, 0x8319, 0x1233, 0x0001, 0x12c1, 0x4280, 0x4e75)
 
     # ── hooks: page flip, the program's free routine
     a.label('flip_hook')
@@ -258,13 +282,13 @@ def new_code(org, heads):
     a(0x4e75)
     a.label('sample')                       # little chip memory left: give the store back
     a(0x2c78, 0x0004, 0x7202, 0x4eae, -216, 0x0c80)            # AvailMem(MEMF_CHIP)
-    a.long(STORE_LEAVE)
+    a.long(room[2])
     a.rel(BCC, 'enough')
     a.rel(BSR, 'cache_release')
     a.label('enough')
     a(0x4e75)
 
-    G.cache_code(a, STORE, STORE_FROM, R_PREPARED, places=4)
+    G.cache_code(a, room[0], room[1], R_PREPARED, places=4)
     while len(a.b) & 3:
         a(0x4e71)
     a.label('flips')
@@ -275,18 +299,18 @@ def new_code(org, heads):
     return a, a.finish()
 
 
-def patch(b, store=True):
-    """-> (the new executable, facts for the checks)"""
+def patch(b, store=True, planes=5, widen=None, room=(STORE, STORE_FROM, STORE_LEAVE)):
+    """-> (the new executable, facts for the checks).  `widen(out, L)` changes the places that count planes first"""
     L = G.layout(b)
     code = L['root'][0]
     c = code['data']
-    out = bytearray(b)
+    out = widen(b, L) if widen else bytearray(b)
     entries = {struct.unpack_from('>I', b, p)[0]: p for _, p in code['relocs']}
     head = lambda at, n: bytes(b[c + at:c + at + n])
     heads = {'draw': head(G.R_DRAW, 6), 'again': head(G.R_AGAIN, 6), 'again_last': head(R_AGAIN_LAST, 6),
              'raw_mirrored': head(R_RAW_MIRRORED, 4), 'mirror_end': head(R_MIRROR_END, 4), 'mirror': head(G.R_MIRROR, 6),
              'flip': head(G.R_FLIP, 8), 'free': head(G.R_FREE, 8)}
-    a, new = new_code(code['size'], heads)
+    a, new = new_code(code['size'], heads, planes, room)
     changed, relocs = [], list(a.relocs)
 
     def jump(site, opcode, label, n, old):
@@ -335,6 +359,17 @@ def patch(b, store=True):
             assert head(site, 8) == w(0x0839, 0x000e, 0x00df, 0xf002) and head(site + 38, 2) == w(0x66ea)
             out[c + site:c + site + 2] = w(0x6026)
             changed.append((site, 2))
+    if planes == 6:
+        for site in (0x2842, 0x28b6, 0x2928):
+            jump(site, jsr, 'last_two', 14, (0xe348, 0x1233, 0x0000, 0x8319, 0x1233, 0x0001, 0x12c1))
+        # the other clear, in the redraw routine: its two relocations go to the bytes left over here, jumped over
+        assert head(0x2036, 4) == w(0x3200, 0xd040) and head(0x2042, 2) == w(0x3239) and head(0x204c, 2) == w(0x2279)
+        spare = iter((0x2040, 0x2044))
+        for r in sorted(r for r in entries if 0x2036 <= r < 0x2070):
+            struct.pack_into('>I', out, entries.pop(r), next(spare))
+        out[c + 0x2036:c + 0x2070] = w(jsr) + l(a.labels['clear']) + w(0x6000, 0x2070 - 0x203e) + bytes(0x2070 - 0x2040)
+        relocs.append(0x2038)
+        changed.append((0x2036, 0x2070 - 0x2036))
     result, delta, L2 = G.grow(b, L, out, new, relocs, a.data_relocs)
     G.layout(result)
     return result, {'labels': a.labels, 'new_org': code['size'], 'new_len': len(new), 'new_relocs': relocs,

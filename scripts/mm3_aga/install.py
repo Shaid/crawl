@@ -42,12 +42,18 @@ def copy_game(target):
         f.write(START)
 
 
-def dos_art():
-    """the DOS pictures laid into the Amiga cells and their palette (needs npm run mm3:extract and mm3:extract:vga)"""
+def dos_cells():
+    """the DOS pictures laid into the Amiga cells (needs npm run mm3:extract and mm3:extract:vga)"""
     repo = convert_cc.REPO
     os.makedirs(os.path.join(BUILD, 'dos'), exist_ok=True)
     cells = os.path.join('build', 'mm3-aga', 'dos', 'cells.json')
     subprocess.run(['npx', 'tsx', 'tools/mm3/dos/aga_cells.ts', cells], cwd=repo, check=True)
+    return cells
+
+
+def dos_art():
+    """... and their palette"""
+    repo, cells = convert_cc.REPO, dos_cells()
     p = dos_pictures.load(os.path.join(repo, cells), repo)
     print('DOS colours: %d in use, in %d of the 224 entries; the furthest moved by %d of 255' % (p.used, p.entries, p.moved))
     return p

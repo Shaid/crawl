@@ -452,8 +452,36 @@ packed one). By eye: town, turning, a fight. Not tried: dungeons, shops, save an
 **A trap:** an emulated machine with 1 MB chip and the oldest blitter chip draws garbage from anything above 512 KB; no real
 machine is built so. Set `chipset=ecs_agnus`. The patch needs no ECS.
 
-**Ideas not built:** plain copies for pictures without holes (an estimate: 10 to 20 ms); 64 colours in half-bright mode (six
-planes, all chip sets) with the DOS pictures reduced to 32 free colours and their half-bright copies.
+**Idea not built:** plain copies for pictures without holes (an estimate: 10 to 20 ms).
+
+## 64 colours on a 68000 (built 2026-12-28)
+
+`python3 scripts/mm3_aga/patch_ehb.py` writes `build/mm3-aga/install-ehb`: the faster 68000 program on 6 planes in half-bright
+mode, with the DOS pictures (the same 2,255 frames as the A1200 build). `play.sh ehb` opens it. It needs 1.5 MB of memory and an
+Amiga that has the mode (all but some early A1000s).
+
+| Time from one redraw to the next, ms (Amiberry, as above) | original | 32 colours, faster | 64 colours |
+|---|---|---|---|
+| standing in the starting town | 630 | 180 | 219 |
+| turning there | 570 | 202-206 | 248 |
+| a fight | 383 | 194 | 218 |
+
+- **Colours** (`ehb_pictures.py`): 32 free ones and their half-bright copies, one set for the whole game. Text, windows, pointer and
+  wipes ask for colours by number, so 15 numbers keep the program's colour, four more get one very like it, and the rest are chosen
+  for the DOS pictures (each number in turn takes the best of all 4,096; tints on greys count more). Pictures that stay Amiga get
+  the numbers nearest to their colours. The ending film loads palettes of its own, so its pictures only get an empty plane.
+- **Program**: the places that count planes, as for the A1200 build, with 6; screen depth and mode; the 32 colour words; a clear in two
+  blits, since 7 planes times 147 rows pass the old blitter's 1,023; a clear register in the 3/4 shrinker, whose fault on
+  pictures of 16 pixels or less is mended here. `OV3` is not touched.
+- **Memory**: 145 KB of chip memory free in the town with a store of 192 KB; its pictures take 378 KB, the heaviest map's 422 KB.
+  The store is given back when less than 64 KB are free or the program is refused memory.
+
+**Checked** (`verify_ehb.py`, Unicorn, our blitter model): 6-plane pictures against two runs of the original (planes 0 to 4, plane 5):
+180 lists with and without the store and 300 single pictures, tall, narrow, tiles and redraw among them, 0 different; the
+control differs. All 2,849 different frames of the converted archives drawn by the patched program: 0 different from the cell. The
+first frame of 353 sheets was looked at. In Amiberry: title, town, turning, a fight, outdoors, saving there and loading it again from the
+title, Kickstart 1.3 and 3.1.
+Not tried: dungeons, spells, the ending film, sound, long play.
 
 ## Design recommended, and alternatives
 
