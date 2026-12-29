@@ -46,10 +46,7 @@ const W6_SITE_FILES = [
 const TITLE_SITE_FILES = [
 	['mm1', 'dosega/screens/title-0.png'],
 	['mm2', 'amiga/textures/intro.png'],
-	['mm3', 'amiga/screens/intro.cc_e1.png'],
 	['eotb', 'dosvga/screens/title-v.png'],
-	['eotb2', 'dosvga/screens/intro.png'],
-	['eotb3', 'dosvga/screens/chargen.png'],
 	['dungeonhack', 'dosvga/screens/hack-Main_Screen.png'],
 	['landsoflore', 'dosvga/screens/title.png'],
 	// Overview-page images for the 2026-11-21 Amiga titles (only these two

@@ -4,7 +4,7 @@ description: "What is solved and what remains open for Might and Magic III: Amig
 ---
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
-<img src="/assets/mm3/amiga/screens/intro.cc_e1.png" alt="Might and Magic III title screen" width="320" height="200" style="display:block;width:100%;max-width:640px;height:auto;margin:0 auto;image-rendering:pixelated;" />
+<img src="/titles/mm3.png" alt="Might and Magic III title screen" width="320" height="200" style="display:block;width:100%;max-width:640px;height:auto;margin:0 auto;image-rendering:pixelated;" />
 <figcaption>Extracted Amiga intro/title screen.</figcaption>
 </figure>
 

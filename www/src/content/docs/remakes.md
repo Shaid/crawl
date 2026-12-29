@@ -43,7 +43,7 @@ need to know the answer.
 | [Gateway to the Savage Frontier](/goldbox/) | Towns, wilderness, fights, spells to level 3, sound | Not from start to end |
 | [Treasures of the Savage Frontier](/goldbox/) | Walking, scripts, saved party | No: fights are missing |
 | [Abandoned Places 2](/abandonedplaces2/) | Making a party, dungeons, monsters, hand fights | No: spells and shooting are missing |
-| [Theron's Quest](/theronsquest/) | Exploring, doors, switches, objects | No: champions and fights are missing |
+| [Dungeon Master: Theron's Quest](/theronsquest/) | Exploring, doors, switches, objects | No: champions and fights are missing |
 
 The other titles have **viewers**: one can walk through their dungeons, but there
 is no game in them.

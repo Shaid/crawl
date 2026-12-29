@@ -4,7 +4,7 @@ description: "What is solved and what remains open for Eye of the Beholder II: 1
 ---
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
-<img src="/assets/eotb2/dosvga/screens/intro.png" alt="Eye of the Beholder II title screen" width="320" height="200" style="display:block;width:100%;max-width:640px;height:auto;margin:0 auto;image-rendering:pixelated;" />
+<img src="/titles/eotb2.png" alt="Eye of the Beholder II title screen" width="320" height="200" style="display:block;width:100%;max-width:640px;height:auto;margin:0 auto;image-rendering:pixelated;" />
 <figcaption>Extracted DOS/VGA title screen for <em>The Legend of Darkmoon</em>.</figcaption>
 </figure>
 

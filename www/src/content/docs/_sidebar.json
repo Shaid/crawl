@@ -184,11 +184,17 @@
 			},
 			{
 				"label": "Dungeon Master Family",
-				"slug": "dungeonmaster"
-			},
-			{
-				"label": "Theron's Quest",
-				"slug": "theronsquest"
+				"collapsed": true,
+				"items": [
+					{
+						"label": "Overview",
+						"slug": "dungeonmaster"
+					},
+					{
+						"label": "Theron's Quest",
+						"slug": "theronsquest"
+					}
+				]
 			},
 			{
 				"label": "The Bard's Tale I–III",

@@ -4,7 +4,7 @@ description: "What is solved and what remains open for Eye of the Beholder III: 
 ---
 
 <figure style="margin:1.5rem 0 2rem;text-align:center;">
-<img src="/assets/eotb3/dosvga/screens/chargen.png" alt="Eye of the Beholder III character generation title card" width="320" height="200" style="display:block;width:100%;max-width:640px;height:auto;margin:0 auto;image-rendering:pixelated;" />
+<img src="/titles/eotb3.png" alt="Eye of the Beholder III title screen" width="320" height="200" style="display:block;width:100%;max-width:640px;height:auto;margin:0 auto;image-rendering:pixelated;" />
 <figcaption>Extracted title-adjacent screen: the Character Generation card. An isolated game-title screen is not yet identified.</figcaption>
 </figure>
 
