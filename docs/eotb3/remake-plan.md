@@ -26,7 +26,7 @@ no interpreter of machine code runs in play.
 | Party creation: rules (`remake/chargen.ts`, `maker.ts`) | menu lines, dice, rolls, hit-point bounds, gear, armour class, first spells, the party file's read part | harness (`chargen_oracle/chargen.py`); order of calls code; screens open |
 | Party file natives (`remake/transfer.ts`) | the game reads `CREATE.SAV` and builds the four | harness (150 made-up files, 9,000 calls) |
 | The maker's screens (`remake/maker-draw.ts`, `maker-flow.ts`) | behind the menu's third line; four made by mouse and keys, into the game, walking, both kinds of save and restore | drawing calls harness; order, clicks and keys code; seen in a headless browser |
-| EOB2 party take-over (menu's fourth line) | the user's EOB2 save, copied at export, goes through the game's own screens | run; members not compared |
+| EOB2 party take-over (menu's fourth line) | the user's EOB2 save, copied at export, or a slot of its remake, through the game's own screens | run; fields checked against the script (below) |
 | Music (`play_sequence`; `remake/music.ts`) | clips from the user's own driver run offline, started, looped and stopped as the program asks | driver itself for the writes; stop rules code; our OPL2 model |
 | Introduction | | open |
 
@@ -96,6 +96,16 @@ the save (the changed bytes of its data segment). The game's text window used fo
 **Taking over a party.** The export copies the user's `data/eotb2/dosvga/EOBDATA0.SAV`, if present, to the engine's
 `TRANSFER.SAV`; the menu's fourth line then does the rest through the party-file natives. Run with a made-up file (test)
 and once with the user's (counts only).
+
+A save slot of the second game's remake can take the file's place (buttons under the picture, command `party-file`);
+the slot is turned into the second game's file layout by `eotb2/remake/party-file.ts`. The first four records are
+taken, as the original's copy program lists them (read in outline).
+
+**What arrives (2026-12-29, made-up characters and items, against the game's own script, class `xfer` message 15):**
+name, race, class, alignment, portrait, levels, experience, maximum hit points (also the current ones), food 100,
+abilities (the maximum of each pair), known mage spells, arrows and the carried items as the script's tables allow.
+No port fault was found. The script itself drops what it has no case or table entry for (item type 50 among them),
+clamps weapon and armour bonuses to -5..5, and carries no cursed / identified marks or memorised spells.
 
 
 ## Decisions

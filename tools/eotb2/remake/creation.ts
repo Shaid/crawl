@@ -3,16 +3,22 @@
  * buttons (roll again, change the numbers, another face, keep), the name; PLAY when four stand. The drawing and the
  * steps of the face row and the editor are the harnessed ports (`../create-draw.ts`), the rolls, gear and first spells
  * `../create.ts`; the order of the screens and their keys are read from the program (+0x266F, +0x2392, +0x0DC7,
- * +0x0ED6), not harnessed. The first question (saved party or new) is the remake's.
+ * +0x0ED6), not harnessed. The first question (new party, saved party or the first game's) is the remake's, as are
+ * the two lists behind the third answer; the program's screen for choosing the four is not ported, only its rule.
  */
 import * as create from '../create.ts';
 import * as draw from '../create-draw.ts';
 import { CH } from '../items.ts';
 import { recalcArmor } from '../party.ts';
+import { eob1Members } from '../transfer.ts';
 import type { Game2 } from './rules.ts';
 
 export type Creation =
   | { at: 'ask' }
+  /** where the first game's party is to come from */
+  | { at: 'source' }
+  /** which four of it go: `save` is that game's `EOBDATA.SAV` in base64, `chosen` a bit for each member */
+  | { at: 'transfer'; label: string; save: string; chosen: number }
   | { at: 'pick' }
   | { at: 'view'; slot: number }
   | { at: 'race'; slot: number }
@@ -23,14 +29,16 @@ export type Creation =
   | { at: 'modify'; slot: number; editor: draw.Editor }
   | { at: 'name'; slot: number; name: string };
 /** `step`: the screen; `line`: the list line or button the keys stand on; `keys`: the last input was a key */
-export interface Making { step: Creation; line: number; keys: boolean }
+export interface Making { step: Creation; line: number; keys: boolean; /** saved games of the first game to take a party from; the front end offers them, a save of this game does not keep them */ offers?: Offer[] }
+export interface Offer { label: string; /** `EOBDATA.SAV`, or the same parts of it, in base64 */ save: string }
 export type Input = { key: 'up' | 'down' | 'left' | 'right' | 'take' | 'back' } | { press: [number, number]; right?: boolean } | { char: string };
-export type Done = 'made' | 'saved' | null;
+export type Done = 'made' | 'saved' | { save: Uint8Array; chosen: number } | null;
 
 /** what the picture is made of */
 export interface CreateView {
   at: Creation['at'];
   ops: draw.Op[]; mark: [number, number, number, number] | null; portraits: number[];
+  /** the front end has said what it has to offer */ offered: boolean;
   /** where the stars turn while a member is being made */ stars: [number, number] | null;
   /** the remake's own lines, drawn over the picture */ lines: { text: string; x: number; y: number; lit: boolean }[];
 }
@@ -38,8 +46,21 @@ export interface CreateView {
 const rec = create.member;
 const named = (g: Game2, c: number) => g.u8(rec(c) + create.C.name) !== 0;
 const complete = (g: Game2) => [0, 1, 2, 3].every(c => named(g, c));
-const ASK = ['New party', 'Saved party'];
+const ASK = ['New party', 'Saved party', 'First game party'];
 const askBox = (i: number) => ({ x: 156, y: 90 + 14 * i });
+const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+/** the lines of the two lists behind 'First game party', one under the other */
+const listBox = (i: number) => ({ x: 156, y: 62 + 12 * i });
+/** the members of the save that are in its party, by their number in it */
+const inParty = (save: string) => eob1Members(unb64(save)).map((m, c) => ({ ...m, c })).filter(m => m.present);
+const bits = (v: number) => [0, 1, 2, 3, 4, 5].filter(c => v & (1 << c)).length;
+function listLines(m: Making): { text: string; on: boolean }[] {
+  const s = m.step;
+  if (s.at === 'source') return [...(m.offers ?? []).map(o => ({ text: o.label, on: true })), ...(m.offers?.length ? [] : [{ text: 'No saved game', on: false }]), { text: 'Back', on: true }];
+  if (s.at !== 'transfer') return [];
+  return [...inParty(s.save).map(p => ({ text: `${s.chosen & (1 << p.c) ? '+' : '-'} ${p.name}`, on: true })),
+    { text: `Take ${bits(s.chosen)} of 4`, on: bits(s.chosen) === 4 }, { text: 'Back', on: true }];
+}
 const BACK = { x: 0x108, y: 0xab, w: 0x28, h: 0x11 };
 
 export function openCreation(g: Game2, ask: boolean): Making {
@@ -74,6 +95,11 @@ export function createView(g: Game2, t: draw.CreateTables, m: Making): CreateVie
   if (s.at === 'ask') ASK.forEach((text, i) => lines.push({ text, ...askBox(i), lit: i === m.line }));
   else if (s.at === 'pick') { if (m.keys) mark = box(was); }
   else if (s.at === 'view') draw.view(c, s.slot);
+  else if (s.at === 'source' || s.at === 'transfer') {
+    const list = listLines(m);
+    c.ops.push(['fill', 0x93, 56, 0x135, 62 + 12 * list.length, 0]);
+    list.forEach((l, i) => lines.push({ text: l.text.slice(0, 18), ...listBox(i), lit: i === m.line }));
+  }
   else if (s.at === 'race' || s.at === 'class' || s.at === 'alignment') {
     const menu = listScreen(c, s, false);
     if (m.keys && menu.lines[m.line] !== undefined) c.ops.push(['plain', 0, menu.lines[m.line]!, menu.x, menu.y + menu.step * m.line, g.u16(draw.A.menus + 16 * (s.at === 'race' ? 1 : s.at === 'class' ? 2 : 3) + 12), 0]);
@@ -86,7 +112,8 @@ export function createView(g: Game2, t: draw.CreateTables, m: Making): CreateVie
   }
   return {
     at: s.at, ops: c.ops, mark, lines, portraits: [0, 1, 2, 3].map(n => g.s8(rec(n) + 0x24)),
-    stars: s.at === 'ask' || s.at === 'pick' || s.at === 'view' ? null : [g.s16(draw.A.boxX + 2 * s.slot), g.s16(draw.A.boxY + 2 * s.slot) + 1],
+    offered: m.offers !== undefined,
+    stars: s.at === 'ask' || s.at === 'source' || s.at === 'transfer' || s.at === 'pick' || s.at === 'view' ? null : [g.s16(draw.A.boxX + 2 * s.slot), g.s16(draw.A.boxY + 2 * s.slot) + 1],
   };
 }
 
@@ -137,10 +164,30 @@ export function input(g: Game2, t: draw.CreateTables, far: (segment: number, off
   const select = () => { const n = cursor(g); next(named(g, n) ? { at: 'view', slot: n } : { at: 'race', slot: n }); };
 
   if (s.at === 'ask') {
-    if (key === 'up' || key === 'down') m.line ^= 1;
-    const at = key === 'take' ? m.line : [0, 1].find(k => within(askBox(k).x, askBox(k).y, 150, 11));
+    if (key === 'up' || key === 'down') m.line = (m.line + (key === 'up' ? 2 : 1)) % 3;
+    const at = key === 'take' ? m.line : ASK.findIndex((_, k) => within(askBox(k).x, askBox(k).y, 150, 11));
     if (at === 0) next({ at: 'pick' });
+    if (at === 2) next({ at: 'source' });
     return at === 1 ? 'saved' : null;
+  }
+  if (s.at === 'source' || s.at === 'transfer') {
+    const list = listLines(m), n = list.length;
+    if (key === 'up' || key === 'down') m.line = (m.line + (key === 'up' ? n - 1 : 1)) % n;
+    const at = key === 'take' ? m.line : list.findIndex((_, k) => within(listBox(k).x, listBox(k).y - 1, 150, 12));
+    const back = key === 'back' || right || (at >= 0 && at === n - 1);
+    if (s.at === 'source') {
+      const offer = m.offers?.[at];
+      if (back) next({ at: 'ask' });
+      // the first four of the party are marked to begin with
+      else if (offer) next({ at: 'transfer', label: offer.label, save: offer.save, chosen: inParty(offer.save).slice(0, 4).reduce((v, p) => v | (1 << p.c), 0) });
+      return null;
+    }
+    if (back) { next({ at: 'source' }); return null; }
+    if (at < 0) return null;
+    const who = inParty(s.save)[at];
+    if (who) { s.chosen ^= 1 << who.c; m.line = at; return null; }
+    // the program lets exactly four go
+    return at === n - 2 && bits(s.chosen) === 4 ? { save: unb64(s.save), chosen: s.chosen } : null;
   }
   if (s.at === 'pick') {
     if (moveCursor()) return null;

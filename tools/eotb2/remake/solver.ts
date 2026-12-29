@@ -10,7 +10,7 @@
  *
  *   npx tsx tools/eotb2/remake/solver.ts [--seconds N] [--states N] [--seed N] [--warp LEVEL] [--routes FILE] [--saves DIR] [--from SAVE] [--record FILE]
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -37,7 +37,7 @@ export async function makeExplorer(dir: string, seed: number) {
   const gfx = parseGfx(JSON.parse(readFileSync(join(out, 'gfx.json'), 'utf8')));
   rmSync(out, { recursive: true, force: true });
   const engine = makeEotb2Engine(levels, gfx);
-  const files = { has: () => true, size: () => 1, read: (n: string) => new Uint8Array(readFileSync(join(dir, n))) };
+  const files = { has: () => true, size: () => 1, read: (n: string) => (existsSync(join(dir, n)) ? new Uint8Array(readFileSync(join(dir, n))) : undefined) };
   const world = await engine.load(files, 'dosvga');
   /** what stopped a script, said a piece is missing, or went wrong, with how often */
   const met = new Map<string, number>();

@@ -17,11 +17,18 @@ import { EndingPlayer, parseEnding, type Colour, type EndingJson } from './endin
 import type { Eotb2State } from './engine';
 import type { Eotb2View } from './engine';
 import { drawCreation } from './create-render';
+import { eotb1PartyFile } from '../../eotb/remake/party-file.ts';
 import type { CreateTables } from '../create-draw.ts';
 import { loadSets, type Eotb2Mixer } from './sound.ts';
 import type { Eotb2Event } from './engine';
 import { recolour, type MonsterOp } from '../scene.ts';
 import { parseGfx, type GfxJson } from './shell-entry';
+
+/** the first game's saves in the shell's slots, newest first, in the layout of its `EOBDATA.SAV` */
+const firstGameSaves = (ctx: ViewContext) => (ctx.otherSaves?.('eotb1') ?? []).flatMap(s => {
+  const file = eotb1PartyFile(s.data);
+  return file ? [{ label: `Save ${s.name}`, save: btoa(Array.from(file, c => String.fromCharCode(c)).join('')) }] : [];
+});
 
 /** the name of the front end's slot the camp saves to and loads from */
 const SAVE_SLOT = 'eob2 save';
@@ -35,7 +42,7 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
   const page = Uint8Array.from(atob((await get<{ playfield: string }>('screen.json')).playfield), x => x.charCodeAt(0));
   const gfx = parseGfx(await get<GfxJson>('gfx.json'));
   const tables = (await get<{ create: CreateTables }>('screen.json')).create;
-  let making: string | null = null, spin = 0;
+  let making: string | null = null, spin = 0, offered = false;
   const sets = new Map<string, WallSet | null>();
   let last = '', reelShown = '', reelStarted = 0;
   // the doorway animation under way: which one, since when, how far it has sounded
@@ -122,6 +129,9 @@ export async function createEotb2View(ctx: ViewContext): Promise<ViewSurface> {
       for (const e of (frame?.events ?? []) as Eotb2Event[]) if (e.type === 'sound') { mixer?.use(e.set); mixer?.request(e.id, e.distance); }
       mixer?.flush();
       making = v.create?.at ?? null;
+      // the first game's saves are looked for when the player asks for them
+      if (v.create?.at !== 'source' || v.create.offered) offered = false;
+      else if (!offered) { offered = true; ctx.command({ kind: 'offer', offers: firstGameSaves(ctx) }); }
       if (v.create) { renderCreation(v); return; }
       const set = sets.get(v.wallSet);
       if (set === undefined) load(v.wallSet);

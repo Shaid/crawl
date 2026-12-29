@@ -18,7 +18,9 @@ export type Eotb3Cmd =
   | { kind: 'mouse'; x: number; y: number; button?: 'left' | 'right'; down?: boolean }
   | { kind: 'key'; code: number }
   /** the game's own saved files as the shell kept them from an earlier visit (`Eotb3View.disk`) */
-  | { kind: 'disk'; files: Record<string, string> };
+  | { kind: 'disk'; files: Record<string, string> }
+  /** the second game's saved party that the menu's fourth line is to take over, in base64 */
+  | { kind: 'party-file'; file: string };
 export type Eotb3Event =
   | { type: 'missing'; name: string }
   | { type: 'program'; name: string }
@@ -55,6 +57,8 @@ export interface Eotb3View {
   sample: (id: number) => Uint8Array;
   /** the music that should be playing */
   music?: { seq: number; id: number };
+  /** the second game's party file as it is on the disk now */
+  partyFile: Uint8Array | null;
 }
 
 /** instructions one command may take before the machine is left to go on at the next one */
@@ -238,6 +242,10 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
           for (const [n, b] of Object.entries(c.files)) s.host.disk.set(n, unpack(b));
           continue;
         }
+        if (c.kind === 'party-file') {
+          s.host.disk.set('TRANSFER.SAV', Uint8Array.from(atob(c.file), x => x.charCodeAt(0)));
+          continue;
+        }
         if (s.making) { making(s, c, events); continue; }        // the program is not run while the maker is up
         if (c.kind === 'key') pressKey(s.host.events, c.code);
         else {
@@ -257,7 +265,7 @@ export function makeEotb3Engine(world: World | null): Engine<World, State, Eotb3
       if (!s.making && p.table >= 0 && p.hidden <= 0) s.gfx.drawPointer(screen, p.table, p.number, s.mouse.x - p.hx, s.mouse.y - p.hy);
       const disk = (): Record<string, string> => Object.fromEntries([...s.host.disk]
         .filter(([n, b]) => /\.(BIN|DIR)$/.test(n) && !same(b, s.world.saves.get(n))).map(([n, b]) => [n, pack(b)]));
-      return { pixels: screen, maker: !!s.making, dac: s.making ? art.palette : s.gfx.s.dac, missing: [...s.host.missing], stopped: s.stopped, saved: s.host.saved, disk, sounds: s.sound.played, sample: s.world.res, music: s.sound.music };
+      return { pixels: screen, maker: !!s.making, dac: s.making ? art.palette : s.gfx.s.dac, missing: [...s.host.missing], stopped: s.stopped, saved: s.host.saved, disk, sounds: s.sound.played, sample: s.world.res, music: s.sound.music, partyFile: s.host.disk.get('TRANSFER.SAV') ?? null };
     },
     save(s) {
       const objects: Saved['objects'] = [];

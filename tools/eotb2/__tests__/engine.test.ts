@@ -24,7 +24,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, walking', ()
   const gfx = out ? parseGfx(JSON.parse(readFileSync(join(out, 'gfx.json'), 'utf8'))) : null;
   if (out) rmSync(out, { recursive: true, force: true });
   const engine = makeEotb2Engine(levels, gfx);
-  const files = { has: () => true, size: () => 1, read: (n: string) => new Uint8Array(readFileSync(join(DATA, n))) };
+  const files = { has: () => true, size: () => 1, read: (n: string) => (existsSync(join(DATA, n)) ? new Uint8Array(readFileSync(join(DATA, n))) : undefined) };
 
   it('walks from the new game\'s square, turns by a press on the pad and opens what it may', async () => {
     expect(made.levels).toBe(16);
@@ -366,7 +366,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, monsters', (
   const gfx = out ? parseGfx(JSON.parse(readFileSync(join(out, 'gfx.json'), 'utf8'))) : null;
   if (out) rmSync(out, { recursive: true, force: true });
   const engine = makeEotb2Engine(levels, gfx);
-  const files = { has: () => true, size: () => 1, read: (n: string) => new Uint8Array(readFileSync(join(DATA, n))) };
+  const files = { has: () => true, size: () => 1, read: (n: string) => (existsSync(join(DATA, n)) ? new Uint8Array(readFileSync(join(DATA, n))) : undefined) };
   const monster = (g: { d: Uint8Array; u16(a: number): number; s16(a: number): number }, i: number) => ({ at: g.u16(M.base + M.size * i + 2), hp: g.s16(M.base + M.size * i + 0xe) });
 
   /** a level, a monster and a square three steps of open floor from it, the party facing the monster */
@@ -653,7 +653,7 @@ describe.skipIf(!existsSync(join(DATA, 'START.EXE')))('EOB2 engine, striking bac
   const gfx = out ? parseGfx(JSON.parse(readFileSync(join(out, 'gfx.json'), 'utf8'))) : null;
   if (out) rmSync(out, { recursive: true, force: true });
   const engine = makeEotb2Engine(levels, gfx);
-  const files = { has: () => true, size: () => 1, read: (n: string) => new Uint8Array(readFileSync(join(DATA, n))) };
+  const files = { has: () => true, size: () => 1, read: (n: string) => (existsSync(join(DATA, n)) ? new Uint8Array(readFileSync(join(DATA, n))) : undefined) };
 
   it('the two front members strike until a monster beside them dies, and the party learns from it', async () => {
     const world = await engine.load(files, 'dosvga'), st = engine.newGame(world, 1, { party: 'ready', level: 1 }), g = st.g;

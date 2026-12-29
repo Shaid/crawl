@@ -333,3 +333,13 @@ the code), the save format, XGA.OVL, the spell list beyond EOB1's.
 
 EOB2 is paused until the user has played it. The open rows in `TODO.md` stand in the order a player would notice them;
 start with what the user reports. Before a browser check run `npm run eotb2:extract` (and `npm run eotb2:sound`).
+
+## Parties between the three games (2026-12-29)
+
+- New game, third answer: a party of the first game. Sources: save slots of its remake (`eotb/remake/party-file.ts`
+  writes them as the parts of `EOBDATA.SAV` the program reads) and `EOBDATA.SAV` copied into
+  `data/eotb2/dosvga/`, where the program looks for it. Conversion: game-rules "Taking over the first game's party".
+- The third game takes slots of this one (`remake/party-file.ts`), by buttons under its picture.
+- The shell's one addition, title-blind: `ViewContext.otherSaves(engine)`, read only.
+- Run end to end on the user's files (`__tests__/party-chain.test.ts`) and in a headless browser with the labelled
+  stand-in party. Not tried with a party the user played; `EOBDATA.SAV` as a file was not tried in the browser.

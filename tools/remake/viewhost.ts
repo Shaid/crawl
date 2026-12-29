@@ -5,6 +5,7 @@
  */
 import type { GameSession } from './session';
 import type { ViewContext, ViewSurface, SurfacePointer, SurfaceKey, SurfaceSwitch } from './registry';
+import { b64decode } from './slots';
 
 /** A client (CSS pixel) position on an element with bounding rect `r` -> the picture's backing-store space (`w` x `h`, 320x200 for the shell canvas). */
 export function toSurface(r: { left: number; top: number; width: number; height: number }, clientX: number, clientY: number, w = 320, h = 200): { x: number; y: number } {
@@ -26,8 +27,8 @@ export class ViewHost {
   private dead = false;
   /** the key event being handled is an OS auto-repeat: the commands it gives are repeats for the loop */
   private repeating = false;
-  private readonly session: GameSession; private readonly ctx: Omit<ViewContext, 'state' | 'command' | 'assetBase' | 'saveSlot' | 'loadSlot' | 'gameId'>;
-  constructor(session: GameSession, ctx: Omit<ViewContext, 'state' | 'command' | 'assetBase' | 'saveSlot' | 'loadSlot' | 'gameId'>) {
+  private readonly session: GameSession; private readonly ctx: Omit<ViewContext, 'state' | 'command' | 'assetBase' | 'saveSlot' | 'loadSlot' | 'gameId' | 'otherSaves'>;
+  constructor(session: GameSession, ctx: Omit<ViewContext, 'state' | 'command' | 'assetBase' | 'saveSlot' | 'loadSlot' | 'gameId' | 'otherSaves'>) {
     this.session = session; this.ctx = ctx;
     this.wanted = !!session.found.entry.hints.viewFactory;
   }
@@ -37,7 +38,8 @@ export class ViewHost {
   private build() {
     const f = this.session.found.entry.hints.viewFactory!; const gen = ++this.building; const loop = this.session.loop; this.bound = loop;
     const ctx: ViewContext = { ...this.ctx, assetBase: this.session.found.entry.assetBase ?? '', state: () => this.session.state, command: c => this.session.loop.command(c, this.repeating), saveSlot: (name, st, fresh) => { this.session.saveSlot(name, st, fresh); }, gameId: () => this.session.gameId,
-      loadSlot: name => this.session.loadSlot(name).then(() => true, () => false) };
+      loadSlot: name => this.session.loadSlot(name).then(() => true, () => false),
+      otherSaves: engine => this.session.slots.list(engine).map(r => ({ name: r.name, savedAt: r.savedAt, data: b64decode(r.data) })) };
     void (async () => {
       try {
         const s = await f(ctx);

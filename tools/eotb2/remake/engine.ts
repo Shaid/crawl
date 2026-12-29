@@ -2,7 +2,7 @@
  * Eye of the Beholder II: walking the levels, with their scripts as far as `script.ts` goes, the floor and the niches,
  * and the party's panel and carried things. The rules are `rules.ts`, `script.ts`, `scene.ts`, `items.ts` and
  * `party.ts` (checked against START.EXE), the level entry `level.ts`. The party is made on the game's creation screens (`creation.ts`) or comes from its
- * saved game. There is no monster, spell or camp code; the view says so.
+ * saved game, or is taken over from the first game's (`transfer.ts`).
  */
 import type { CoverageRow, Engine, FileSet } from '../../remake/engine';
 import { monsterCast } from '../burst.ts';
@@ -13,6 +13,7 @@ import { pictureBlits, pictureCalls, TALK, talkRows, type Blit } from '../pictur
 import { portalSteps, type PortalStep } from '../portal.ts';
 import { choosable, choose, join, meeting, NOBODY, raise, raiseOffers } from '../scenes.ts';
 import { farReader, readDataSegment, readStart } from './exe.ts';
+import { readKinds, transferParty } from '../transfer.ts';
 import { bookButton, button, handUnder, held, memberButton, newParty, panelCalls, pressParty, screenBytes } from './party-state.ts';
 import { bookLine, bookPage, bookTab, chooseTarget, closeBook, endSpell, openBook, BOOK, SAY as SPELL_SAY } from '../spells.ts';
 import { bookOps } from '../book-draw.ts';
@@ -41,13 +42,13 @@ import { B, Game2 } from './rules.ts';
 export interface LevelFile { inf: Uint8Array; subs: { maze: Uint8Array; set: string }[] }
 /** unpacked picture pages (320 x 200) and decoration tables, from `npm run eotb2:extract` */
 export interface Eotb2Gfx { pages: Record<string, Uint8Array>; dats: Record<string, Uint8Array> }
-export interface Eotb2World { tables: CreateTables; /** `TEXT.DAT`: the conversations' texts */ talkText: Uint8Array | null; /** `EOBDATA0.SAV`, when the user has one */ save: Uint8Array | null; far: (segment: number, offset: number) => number; gfx: Eotb2Gfx | null; items: Uint8Array; itemTypes: Uint8Array; ds: Uint8Array; start: { level: number; block: number; dir: number }; levels: LevelFile[] }
+export interface Eotb2World { tables: CreateTables; /** `TEXT.DAT`: the conversations' texts */ talkText: Uint8Array | null; /** `EOBDATA0.SAV`, when the user has one */ save: Uint8Array | null; /** `EOBDATA.SAV` of the first game, when the user has put one here */ first: Uint8Array | null; /** what each item kind does when a party is taken over */ kinds: number[]; far: (segment: number, offset: number) => number; gfx: Eotb2Gfx | null; items: Uint8Array; itemTypes: Uint8Array; ds: Uint8Array; start: { level: number; block: number; dir: number }; levels: LevelFile[] }
 export interface Eotb2State {
   world: Eotb2World; g: Game2; events: Eotb2Event[]; log: string[]; tick: number; /** when the door timer next runs */ due: number;
   /** squares (walls and flags, 6 bytes each) of the levels that have been left, by `level.sub` */
   left: Record<string, Uint8Array>;
   /** who the party is: the saved game's, one made here, or stand-ins */
-  members: 'saved' | 'made' | 'stand-ins';
+  members: 'saved' | 'made' | 'stand-ins' | 'transferred';
   /** the party is being made: nothing else happens until it stands */
   create: creation.Making | null;
   /** shape number -> where its picture is, for the current level */
@@ -81,7 +82,9 @@ class Ask extends Error {}
 export type Eotb2Cmd =
   | { kind: 'move'; dir: 'forward' | 'back' | 'left' | 'right' } | { kind: 'turn'; dir: 'left' | 'right' }
   | { kind: 'click' } | { kind: 'press'; x: number; y: number; right?: boolean } | { kind: 'use'; member: number; hand: number } | { kind: 'answer'; n: number } | { kind: 'name-key'; key: string }
-  | { kind: 'camp' } | { kind: 'rest' } | { kind: 'slot-done'; ok: boolean };
+  | { kind: 'camp' } | { kind: 'rest' } | { kind: 'slot-done'; ok: boolean }
+  /** the front end's saved games of the first game, for a new game that takes its party over */
+  | { kind: 'offer'; offers: creation.Offer[] };
 export type Eotb2Event = { type: 'message' | 'unported' | 'error'; text: string } | { type: 'blocked' }
   /** a request for a sound of the level's set; `distance` is there for a request by square, which sounds with the next
    * such request or at the pass's end (`Eotb2Mixer.flush`) */
@@ -150,7 +153,7 @@ const DOOR_TICKS = 5;
 const UPPER = [57, 58];
 
 /** what a save keeps of the data segment: everything this round's rules can change, and the wall tables */
-const KEPT: [number, number][] = [
+export const KEPT: [number, number][] = [
   [B.blocks, 0x2800], [B.items, 14 * 600], [B.wallVmp, 0x140], [B.doors, 9], [B.force, 30], [B.level, 8], [B.seed, 4], [B.footstep, 2], [B.steps, 2],
   [S.levelFlags, 0x48], [S.depth, 2], [S.returns, 40], [S.mark, 1], [H.hand, 2],
   [0xe608, 6 * 0x159], [0x6ddc, 4], [0x79a, 4], [0xcb64, 14], [0xcc18, 14], [0x6c72, 2], [0xcb78, 2], [0x6288, 2], [0x1e2c, 0x40], [0x9317, 1], [0xee3a, 1], [0xee20, 1], [0xe4c5, 1], [0xe5a4, 1],
@@ -423,13 +426,22 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
   /** a command while the party is being made */
   const make = (st: Eotb2State, c: Eotb2Cmd) => {
     const dir = { forward: 'up', back: 'down', left: 'left', right: 'right' } as const;
+    if (c.kind === 'offer') {
+      const own = st.world.first ? [{ label: 'EOBDATA.SAV', save: b64(st.world.first) }] : [];
+      st.create!.offers = [...own, ...c.offers].slice(0, 8);
+      return;
+    }
     const input: creation.Input | null = c.kind === 'move' ? { key: dir[c.dir] } : c.kind === 'turn' ? { key: c.dir }
       : c.kind === 'click' ? { key: 'take' } : c.kind === 'press' ? { press: [c.x, c.y] } : c.kind === 'name-key' ? (c.key === 'Escape' ? { key: 'back' } : { char: c.key }) : null;
     if (!input) return;
     const done = creation.input(st.g, st.world.tables, st.world.far, st.create!, input);
     if (!done) return;
     st.create = null;
-    st.members = done === 'made' ? 'made' : newParty(st.g, st.world.save, st.world.far);
+    if (typeof done === 'object') {
+      const lost = transferParty(st.g, { far: st.world.far, kinds: st.world.kinds }, done.save, done.chosen);
+      st.members = 'transferred';
+      if (lost) st.events.push({ type: 'message', text: `${lost} thing${lost > 1 ? 's' : ''} of the party had no match here and stayed behind.` });
+    } else st.members = done === 'made' ? 'made' : newParty(st.g, st.world.save, st.world.far);
   };
   /** the camp's host: its window and rest are fields of the state, its calls are answered as a script's are */
   const campHost = (st: Eotb2State): CampHost => ({
@@ -543,7 +555,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       if (!levels) throw new Error('EOB2 levels are not extracted: run `npm run eotb2:extract`');
       const items = files.read('ITEM.DAT'), itemTypes = files.read('ITEMTYPE.DAT');
       if (!items || !itemTypes) throw new Error('ITEM.DAT and ITEMTYPE.DAT are needed');
-      return { gfx, items, itemTypes, ds: readDataSegment(exe), start: readStart(exe), levels, save: files.read('EOBDATA0.SAV') ?? null, far: farReader(exe), tables: createTables(farReader(exe)), talkText: files.read('TEXT.DAT') ?? null };
+      return { gfx, items, itemTypes, ds: readDataSegment(exe), start: readStart(exe), levels, save: files.read('EOBDATA0.SAV') ?? null, first: files.read('EOBDATA.SAV') ?? null, kinds: readKinds(exe), far: farReader(exe), tables: createTables(farReader(exe)), talkText: files.read('TEXT.DAT') ?? null };
     },
     newGame(world, seed, opts) {
       // `party: 'ready'` skips the screens: the saved party, or stand-ins without one (tests and tools)
@@ -625,7 +637,7 @@ export function makeEotb2Engine(levels: LevelFile[] | null, gfx: Eotb2Gfx | null
       const left = Object.fromEntries(Object.entries(from.left).map(([k, v]) => [k, b64(v)]));
       const asked = a ? { cmd: a.cmd, answers: a.answers, waiting: st.talk.length } : null;
       const won = st.won || undefined;
-      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 9, create: st.create, members: st.members, tick: st.tick, choosing: st.choosing, due: from.due, log: from.log, data, left, asked, talk: a ? [] : st.talk, won }));
+      return new TextEncoder().encode(JSON.stringify({ game: 'eotb2', v: 9, create: st.create && { ...st.create, offers: undefined }, members: st.members, tick: st.tick, choosing: st.choosing, due: from.due, log: from.log, data, left, asked, talk: a ? [] : st.talk, won }));
     },
     restore(world, bytes) {
       const s = JSON.parse(new TextDecoder().decode(bytes)) as { game: string; v: number; members: Eotb2State['members']; create: creation.Making | null; tick: number; due: number; log: string[]; data: string[]; left: Record<string, string>; talk: Talk[]; asked: { cmd: Eotb2Cmd; answers: number[] } | null; choosing?: boolean; won?: boolean };

@@ -3,6 +3,7 @@ import type { SurfaceKey, SurfacePointer, ViewContext, ViewSurface } from '../..
 import type { Eotb3Cmd, Eotb3View } from './engine.ts';
 import { SOUND_RATE } from './sound.ts';
 import { musicPlayer } from './music.ts';
+import { eotb2PartyFile, partyNames } from '../../eotb2/remake/party-file.ts';
 
 /** what the BIOS gives for the keys that are not a character */
 const KEYS: Record<string, number> = {
@@ -10,6 +11,14 @@ const KEYS: Record<string, number> = {
   Insert: 0x5200, Delete: 0x5300, F1: 0x3b00, F2: 0x3c00, F3: 0x3d00, F4: 0x3e00, F5: 0x3f00, F6: 0x4000, F7: 0x4100, F8: 0x4200,
   Enter: 13, NumpadEnter: 13, Escape: 27, Backspace: 8, Tab: 9,
 };
+
+interface Source { label: string; file: Uint8Array | null; names: string[] }
+/** the second game's parties the shell has: a saved game of its remake in each slot, newest first */
+const secondGameSaves = (ctx: ViewContext): Source[] => (ctx.otherSaves?.('eotb2') ?? []).flatMap(s => {
+  const file = eotb2PartyFile(s.data);
+  return file ? [{ label: `save ${s.name}`, file, names: partyNames(file) }] : [];
+}).slice(0, 6);
+const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 export function eotb3View(ctx: ViewContext): ViewSurface {
   ctx.canvas.width = 320;
@@ -26,6 +35,9 @@ export function eotb3View(ctx: ViewContext): ViewSurface {
     try { send({ kind: 'disk', files: JSON.parse(kept) as Record<string, string> }); } catch { ctx.setStatus('the saved games kept here could not be read'); }
   }
   let saved = -1;
+  // where the menu's fourth line may take a party from; the file of the export comes with the first picture
+  const sources = secondGameSaves(ctx);
+  let onDisk: Uint8Array | null = null, chosen = -1, exported = false, first = true;
   // sounds asked for before this surface was there are not played
   let heard = -1;
   const music = musicPlayer('/assets/eotb3/dosvga/music', ctx.audio);
@@ -33,6 +45,15 @@ export function eotb3View(ctx: ViewContext): ViewSurface {
   return {
     render(view) {
       const v = view as Eotb3View;
+      if (first && v.partyFile && !sources.some(s => same(s.file!, v.partyFile!))) {
+        exported = true;
+        sources.unshift({ label: 'the file of the export', file: v.partyFile.slice(), names: partyNames(v.partyFile) });
+      }
+      first = false;
+      if (v.partyFile !== onDisk) {
+        onDisk = v.partyFile;
+        chosen = sources.findIndex(s => !!onDisk && same(s.file!, onDisk));
+      }
       for (let i = 0; i < 64000; i++) {
         const c = v.pixels[i]! * 3;
         for (let k = 0; k < 3; k++) image.data[4 * i + k] = (v.dac[c + k]! << 2) | (v.dac[c + k]! >> 4);
@@ -67,6 +88,17 @@ export function eotb3View(ctx: ViewContext): ViewSurface {
       if (!code) return false;
       if (e.type === 'down') send({ kind: 'key', code });
       return true;
+    },
+    switches() {
+      // with nothing but the export's own file there is no choice to make
+      if (sources.length < (exported ? 2 : 1)) return [];
+      return sources.map((s, i) => ({ id: `party:${i}`, label: `Take over: ${s.label}`, on: i === chosen, tip: `The menu's fourth line takes these four: ${s.names.join(', ')}` }));
+    },
+    toggle(id) {
+      const s = sources[Number(id.slice('party:'.length))];
+      if (!s?.file) return;
+      send({ kind: 'party-file', file: btoa(Array.from(s.file, c => String.fromCharCode(c)).join('')) });
+      ctx.setStatus(`The menu's fourth line will take over: ${s.names.join(', ')}`);
     },
     dispose() { music.stop(); ctx.canvas.style.cursor = cursor; },
   };

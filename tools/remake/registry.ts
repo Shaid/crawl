@@ -60,6 +60,11 @@ export interface ViewContext {
    * as after the shell's own Load button), false when there is no such slot or it cannot be restored (the running game is untouched). Absent in hosts without slots
    */
   loadSlot?(name: string): Promise<boolean>;
+  /**
+   * optional: the save slots another title has in the shell, newest first, as that engine wrote them (the autosave
+   * included): for a title that takes something over from an earlier one. Read only. Absent in hosts without slots
+   */
+  otherSaves?(engine: string): { name: string; savedAt: number; data: Uint8Array }[];
   /** optional: the title's own persistent settings (`settings.ts` `titleStore`: kept per title in the shell's storage, not in a save slot); absent in hosts without storage */
   store?: import('./settings').TitleStore;
   /** optional: the shell's UI text-size setting now as a factor (1, 1.25, 1.5), for surfaces that draw their own UI text; read it each frame; absent = 1 */

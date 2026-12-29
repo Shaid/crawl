@@ -817,3 +817,25 @@ shapes cut from the first, ten middle frames of 64 by 77 in the second. A first 
 until a byte of 0x80 or more. *Confirmed* by the calls (`rules_oracle/portal.py`: 60 made-up lists, and the program's
 own by hash). The remake plays it over the view as it is after the script; frames were looked at, and seen in a browser
 started by a temporary hook. No playthrough has reached one: its squares ask for things the party must carry.
+
+## Taking over the first game's party (2026-12-29): harness (`rules_oracle/transfer.py`), `tools/eotb2/transfer.ts`
+
+Overlay unit at file offset 0x4C150 of `START.EXE` (segment of the unit; offsets below are inside it). The start menu's
+"transfer" line calls +0x0EB4; offsets in the save are those of the first game's `EOBDATA.SAV` (33,101 bytes).
+
+| Step | Where | What | Grade |
+|------|-------|------|-------|
+| read | +0x0000 | `EOBDATA.SAV`: the six member records (0x5B2), 0x40 bytes not used, the item records (7,000) | code |
+| record | +0x0133 | bytes 0..0x1A as they are; 0x1F..0x32 to +0x21; the 27 carried words 0x77 to +0xDD; byte 0x1C sign-extended to the words +0x1D and +0x1B; byte 0x1D to +0x1F; status byte 1 keeps bit 0 only; food 100 | harness |
+| face | +0x0133 | a negative portrait number (+0x24) becomes `-n + 0x2B` | harness |
+| experience | +0x0133 | for each class of the member (DS:3262) the experience at +0x29 + 4k is cut to the limit at segment 0x2504 | harness |
+| spells | +0x00C6 | the mage's known spells (first game +0x73, a bit each) to +0xD9 through the table at segment 0x2500; nothing memorised crosses | harness |
+| choice | +0x0C17 | exactly four of those present; the others' records are emptied | screen not ported, rule code |
+| items | +0x037F, +0x06D7 | only what the four carry. A type with a 0 at DS:16CE is dropped. The new record is a copy of record 1 of `ITEM.DAT`: flags (identified), icon, type, value; a mage scroll's value through the spell table, a cleric scroll's after adding 0x19 (no spell there: dropped); type 0x30 with value 5 dropped, else value kept and flags `(old & 0x3F) + 3`; type 0x12 gets icon 0x13; type 0x27 value less 1; the magic mark from the item kind (jump at +0x06B3); the name from the first record of `ITEM.DAT` with the same type and icon, else type; none: the item is lost with a message. The quiver's ring is converted thing by thing | harness |
+| gift | +0x0FC0 | record 0x5D of `ITEM.DAT` once, to the first free pack place of the first member who has one; all full: the first member's first pack thing is given up | harness |
+
+Vectors: 160 made-up saves with every table overwritten by made-up numbers (hashes of the member records and the item
+table); null controls in `__tests__/transfer.test.ts`. 29 of the runs reach the full-pack case.
+
+Remake differences: an item number past the save's records crosses as nothing; a broken quiver ring ends after 500
+steps; the program's screen for the choice is replaced by two lists on the new-game screen.
