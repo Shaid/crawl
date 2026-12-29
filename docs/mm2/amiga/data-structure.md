@@ -269,9 +269,8 @@ them. Retail `roster.dat`'s starter characters (all level 1) show
 every one of the 6 pre-made characters, matching the documented
 creation-time seeding.
 
-**Verified:** retail `roster.dat` record 0 is "Sir Felgar"; the shipped
-Vairn test artifact `tools/mm2/fixtures/roster_create_test.dat` (same 8320-byte
-shape) round-trips byte-exact through `encode(decode(file))`.
+**Verified:** retail `roster.dat` record 0 is "Sir Felgar", and the file
+round-trips byte-exact through `encode(decode(file))`.
 
 ---
 

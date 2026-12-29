@@ -29,8 +29,8 @@
  *     otherwise        -> literal pair: emit (p>>4), then (p & 0x0F)
  *
  * Verified: synthetic round-trip (encode→decode→encode is byte-stable,
- * decode→encode→decode is pixel-stable) plus a real-data round-trip over the
- * decoded frame planes of `51.anm` (see `tools/mm2/fixtures/anm_decoded/51`).
+ * decode→encode→decode is pixel-stable) plus the frames of the retail `51.anm`, held as a hash of the other
+ * decoder's matching output (`__tests__/real-data.test.ts`).
  * The RLE *decoder* is a faithful port of the ground-truth decoder that
  * produced those plane files; the exact original RLE stream bytes are not in
  * this repo (no retail data), so byte-for-byte agreement with the original

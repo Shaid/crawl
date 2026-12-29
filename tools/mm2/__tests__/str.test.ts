@@ -17,7 +17,7 @@ describe('str.dat XOR-0x1C codec', () => {
   });
 
   it('round-trips text without CR through encode(decode(text))', () => {
-    const text = "Why can't orcs lie on the beach?\nCats will bury them.";
+    const text = 'A made-up line of text.\nAnd a second one.';
     expect(decodeStr(encodeStr(text))).toBe(text);
   });
 

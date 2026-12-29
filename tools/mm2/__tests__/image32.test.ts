@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import {
   decodeNibbleRle,
   encodeNibbleRle,
@@ -12,8 +10,6 @@ import {
   image32BytesPerRow,
   type Image32Frame,
 } from '../image32.ts';
-
-const FIXTURE = resolve(import.meta.dirname, '../fixtures/anm_decoded/51');
 
 /** Deterministic pseudo-random indices in 0..31. */
 function randomIndices(width: number, height: number, seed: number): Uint8Array {
@@ -116,40 +112,4 @@ describe('image32 chunk codec', () => {
     }
   });
 
-  it('decode/encode round-trips the real decoded frames of 51.anm byte-exact', () => {
-    const meta = JSON.parse(readFileSync(resolve(FIXTURE, 'meta.json'), 'utf-8')) as {
-      image_frames: number;
-      image_depth: number;
-      palette_words_be: number[];
-      image_frame_info: { width: number; height: number; flags: number }[];
-    };
-    const frames: Image32Frame[] = [];
-    for (let i = 0; i < meta.image_frames; i++) {
-      const { width, height, flags } = meta.image_frame_info[i];
-      const planeBytes = new Uint8Array(
-        readFileSync(resolve(FIXTURE, `frame_${String(i).padStart(3, '0')}/plane0.bin`)).length * 5,
-      );
-      for (let p = 0; p < 5; p++) {
-        const plane = readFileSync(resolve(FIXTURE, `frame_${String(i).padStart(3, '0')}/plane${p}.bin`));
-        planeBytes.set(plane, p * plane.length);
-      }
-      frames.push({ width, height, flags, indices: unpackPlanes(planeBytes, width, height) });
-    }
-
-    const encoded = encodeImage32(frames, meta.palette_words_be, meta.image_depth);
-    const decoded = decodeImage32(encoded);
-
-    expect(decoded.frameCount).toBe(meta.image_frames);
-    expect(decoded.depthOrMode).toBe(meta.image_depth);
-    expect(decoded.paletteWords).toEqual(meta.palette_words_be);
-
-    // Re-encode the decoded chunk and confirm pixel-identical output.
-    const reEncoded = encodeImage32(decoded.frames, decoded.paletteWords, decoded.depthOrMode);
-    expect(bytesEqual(reEncoded, encoded)).toBe(true);
-
-    // And confirm each decoded frame's pixels match the real fixture planes.
-    for (let i = 0; i < frames.length; i++) {
-      expect(bytesEqual(decoded.frames[i].indices, frames[i].indices)).toBe(true);
-    }
-  });
 });

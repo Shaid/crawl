@@ -3,8 +3,7 @@
  *
  * Format documentation ported from Vairn/MM2 (`EXTRACTED/docs/55-graphics-formats-reference.md`
  * §4; structural details cross-checked against `tools/decode_anm.py`, whose
- * output — including the `tools/mm2/fixtures/anm_decoded/51/meta.json` fixture
- * shipped here — anchors the field offsets used below). All multibyte values
+ * output for `51.anm` anchors the field offsets used below; `__tests__/real-data.test.ts` holds it as hashes). All multibyte values
  * are big-endian.
  *
  *   +0x00  u16be   reserved (0 in retail)

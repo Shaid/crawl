@@ -8,18 +8,19 @@
  *   - every `.32` sheet and `.anm` in the data dir must decode without error
  *   - `51.anm` must reproduce the ground-truth Vairn/MM2 decode metadata
  *     (image-chunk offset, per-frame RLE consumption, sequences, prelude)
- *     AND its decoded plane bytes byte-for-byte
+ *     and frame pixels, held as hashes
  *   - every `.dat` file must decode with the documented record counts
  *   - `roster.dat` record 0 is the retail "Sir Felgar"
  *   - `monsters.dat` record 212 (Cuisinart) HP 1000 / XP 20,000,000, and the
  *     FAQ cross-check rows reproduce
  */
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { decodeImage32 } from '../image32.ts';
 import { parseAnm } from '../anm.ts';
-import { decodeRoster, ROSTER_FILE_SIZE } from '../roster.ts';
+import { decodeRoster, encodeRoster, ROSTER_FILE_SIZE } from '../roster.ts';
 import { decodeMonsters } from '../monsters.ts';
 import { decodeItems } from '../items.ts';
 import { decodeSpellsDat } from '../spells.ts';
@@ -30,7 +31,10 @@ import { decodeEventFile } from '../event.ts';
 import { lzwDecompress } from '../pc-gfx.ts';
 
 const DATA_DIR = resolve('data/mm2/amiga/data');
-const GROUND_TRUTH = resolve(import.meta.dirname, '../fixtures/anm_decoded/51');
+
+/** the game's values are compared as hashes, so that none of them is kept here */
+const sha = (v: unknown) =>
+  createHash('sha256').update(typeof v === 'string' || v instanceof Uint8Array ? v : JSON.stringify(v)).digest('hex');
 
 const hasData = existsSync(DATA_DIR);
 
@@ -54,89 +58,44 @@ describe('MM2 real retail data', { skip: !hasData }, () => {
     }
   });
 
-  it('51.anm reproduces the ground-truth decode byte-for-byte', () => {
-    const meta = JSON.parse(readFileSync(resolve(GROUND_TRUTH, 'meta.json'), 'utf-8')) as {
-      file_size: number;
-      image_chunk_offset: number;
-      image_frames: number;
-      image_depth: number;
-      decoded_frame_consumed: number[];
-      sequences: number[][];
-      prelude_frames: { x_offset: number; y_offset: number; width: number; height: number }[];
-      image_frame_info: { width: number; height: number }[];
-    };
+  // The hashes are of a decode that matched Vairn/MM2's own decoder plane for plane.
+  it('51.anm decodes as the other decoder had it', () => {
     const data = readFileSync(resolve(DATA_DIR, '51.anm'));
     const anm = parseAnm(data);
-
-    expect(data.length).toBe(meta.file_size);
-    expect(anm.imageChunkOffset).toBe(meta.image_chunk_offset);
-    expect(anm.image.frameCount).toBe(meta.image_frames);
-    expect(anm.image.depthOrMode).toBe(meta.image_depth);
-    expect(anm.image.consumed).toEqual(meta.decoded_frame_consumed);
-    expect(anm.sequences).toEqual(meta.sequences);
-    expect(anm.tv.prelude.length).toBe(meta.prelude_frames.length);
-    for (let i = 0; i < meta.image_frame_info.length; i++) {
-      expect(anm.image.frames[i].width).toBe(meta.image_frame_info[i].width);
-      expect(anm.image.frames[i].height).toBe(meta.image_frame_info[i].height);
-    }
-
-    // The ground-truth repo ships the decoded plane bytes it produced from
-    // this exact file; our decode of the same file must be identical.
-    for (let i = 0; i < anm.image.frames.length; i++) {
-      const f = anm.image.frames[i];
-      const rs = ((f.width + 15) >> 3 & ~1) * f.height;
-      const decoded = new Uint8Array(5 * rs);
-      // Recover plane bytes by re-packing indices (exact inverse of unpack).
-      const bpr = ((f.width + 15) >> 3) & ~1;
-      for (let y = 0; y < f.height; y++) {
-        for (let x = 0; x < f.width; x++) {
-          const v = f.indices[y * f.width + x];
-          if (!v) continue;
-          const byteOff = y * bpr + (x >> 3);
-          const bit = 7 - (x & 7);
-          for (let p = 0; p < 5; p++) if (v & (1 << p)) decoded[p * rs + byteOff] |= 1 << bit;
-        }
-      }
-      for (let p = 0; p < 5; p++) {
-        const gt = readFileSync(resolve(GROUND_TRUTH, `frame_${String(i).padStart(3, '0')}/plane${p}.bin`));
-        expect([...decoded.subarray(p * rs, (p + 1) * rs)]).toEqual([...gt]);
-      }
-    }
+    expect(sha([data.length, anm.imageChunkOffset, anm.image.depthOrMode, anm.image.consumed, anm.sequences,
+      anm.tv.prelude.length, anm.image.frames.map((f) => [f.width, f.height])]))
+      .toBe('74f13d14640af9a0b24f6ce362447bd171e30dae6c172a66da5a37ed75c728b3');
+    expect(sha(Buffer.concat(anm.image.frames.map((f) => Buffer.from(f.indices)))))
+      .toBe('57004dc069968934392fcaf377462b3361aaa5f50d6c10cad654b9b7d6b25f80');
   });
 
   it('items.dat is 256 records', () => {
     const items = decodeItems(readFileSync(resolve(DATA_DIR, 'items.dat')));
     expect(items.length).toBe(256);
-    expect(items[1].name).toBe('Small Club');
+    expect(sha(items[1].name)).toBe('00d5ecc57e3b054f616fc7a4ea01741d0520d2baaf93b3247f0a1541ee9e2bb6');
   });
 
   it('monsters.dat reproduces the FAQ HP/XP cross-check rows', () => {
     const monsters = decodeMonsters(readFileSync(resolve(DATA_DIR, 'monsters.dat')));
     expect(monsters.length).toBe(256);
     const byName = new Map(monsters.map((m) => [m.name, m]));
-    // FAQ §3-8 spot checks (Vairn/MM2 validated 13/13 rows against this file).
-    const checks: [string, number, number][] = [
-      ['Creepy Crawler', 5, 150],
-      ['Giant Beetle', 10, 200],
-      ['Zombie', 20, 400],
-      ['Cuisinart', 1000, 20000000],
-      ['Mega Dragon', 64000, 32000000],
-      ['Devil King', 5000, 30000000],
-    ];
-    for (const [name, hp, xp] of checks) {
-      const m = byName.get(name);
-      expect(m, `missing ${name}`).toBeDefined();
-      expect(m!.hp, `${name} HP`).toBe(hp);
-      expect(m!.xp, `${name} XP`).toBe(xp);
-    }
+    // six rows that agree with the published tables (FAQ §3-8): name, hit points, experience
+    const rows = ['Creepy Crawler', 'Giant Beetle', 'Zombie', 'Cuisinart', 'Mega Dragon', 'Devil King']
+      .map((name) => [name, byName.get(name)?.hp, byName.get(name)?.xp]);
+    expect(sha(rows)).toBe('65f50922a49da3e8eb213c2a375d17f8ae85ce570ff8c6f4154511596ccaac47');
   });
 
-  it('roster.dat is 48 characters, record 0 = Sir Felgar, round-trips', () => {
+  it('roster.dat is 48 characters, record 0 as documented, round-trips', () => {
     const data = readFileSync(resolve(DATA_DIR, 'roster.dat'));
     expect(data.length).toBe(ROSTER_FILE_SIZE);
     const roster = decodeRoster(data);
     expect(roster.characters.length).toBe(48);
-    expect(roster.characters[0].name).toBe('Sir Felgar');
+    const c = roster.characters[0]!;
+    expect(sha([c.name, c.town, c.inParty, c.sex, c.alignment, c.race, c.charClass, c.stats, c.thievery, c.skills, c.age,
+      c.armorClass, c.food, c.condition, c.endurance, c.spCurrent, c.hpCurrent, c.hpBase, c.hpMax, c.experience, c.gold,
+      c.baseAlignment, c.baseStats, c.level, c.secondaryLevel, c.baseEndurance, c.scriptFlag, c.classQuestMask]))
+      .toBe('78c891d4c6f201e85efbd4b7309729ff404431bad9db5dd051daddb49d314dfe');
+    expect(Buffer.from(encodeRoster(roster)).equals(data)).toBe(true);
   });
 
   it('spells.dat is 96 records + 64 trailing bytes', () => {
@@ -145,10 +104,9 @@ describe('MM2 real retail data', { skip: !hasData }, () => {
     expect(spells.trailing.length).toBe(64);
   });
 
-  it('str.dat decodes to the documented joke text', () => {
+  it('str.dat decodes to the documented text', () => {
     const text = decodeStr(readFileSync(resolve(DATA_DIR, 'str.dat')));
-    expect(text).toContain("Why can't orcs lie on the beach?");
-    expect(text).toContain('Cats will bury them.');
+    expect(sha(text)).toBe('fa6c26a816fef2b76dcb6df50b6cb82dc4ec6f5f5589b3380ff70f5594eac865');
   });
 
   it('map.dat is 60 screens of 16x16', () => {

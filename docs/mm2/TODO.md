@@ -81,18 +81,17 @@ this file only tracks what's verified vs open, never restates format facts.
 ## Verification ledger (not open work)
 
 **Status key:** `verified-real` = checked against retail bytes in
-`data/mm2/amiga/data/` (or the Vairn test fixtures shipped under
-`tools/mm2/fixtures/`); `round-trip` = encode(decode(x)) == x on synthetic
+`data/mm2/amiga/data/`; `round-trip` = encode(decode(x)) == x on synthetic
 data only; `documented-only` = ported from Vairn docs, no byte-level check
 here.
 
 | Format | Status | Verification ledger | Updated |
 |--------|--------|---------------------|---------|
-| `.32` image sheet | **verified-real** | All 27 retail sheets decode (excluding the documented `globe.32`/`disk.32` XOR blobs). The `51.anm` image chunk decodes with **byte-identical RLE consumption** and **byte-identical planes** vs the ground-truth `EXTRACTED/anm_decoded/51` artifacts. Encode(decode(x)) is byte-stable. | 2026-08-12 |
+| `.32` image sheet | **verified-real** | All 27 retail sheets decode (excluding the documented `globe.32`/`disk.32` XOR blobs). The `51.anm` image chunk decodes with **byte-identical RLE consumption** and **byte-identical planes** vs Vairn/MM2's `EXTRACTED/anm_decoded/51` artifacts (kept as hashes in `real-data.test.ts`). Encode(decode(x)) is byte-stable. | 2026-08-12 |
 | `.anm` TV | **verified-real** | Header/sequence/marker parsing reproduces ground-truth `meta.json` for retail `51.anm` exactly (image-chunk offset 76, decode start 180, per-frame consumption `[1535,1326,1321,1342,1336,1328]`, 2 sequence blocks, 5 prelude slots). All 72 retail `.anm` parse. Compose algorithm exercised on synthetic + real frames. | 2026-08-12 |
 | `items.dat` | **verified-real** | 256 records from retail file; "Small Club" etc. at expected indices. Class-mask and effect semantics byte-verified in Vairn's own docs; round-trip unit tests. | 2026-08-12 |
 | `monsters.dat` | **verified-real** | 256 records; HP/XP formula spot-checks reproduce the FAQ table (Cuisinart 1000/20,000,000; Mega Dragon 64000/32,000,000; Devil King 5000/30,000,000). | 2026-08-12 |
-| `roster.dat` | **verified-real** | Retail record 0 = "Sir Felgar". Shipped Vairn fixture `roster_create_test.dat` round-trips byte-exact. Global-stream + tail bytes preserved verbatim. | 2026-08-12 |
+| `roster.dat` | **verified-real** | Retail record 0 = "Sir Felgar". The retail file round-trips byte-exact. Global-stream + tail bytes preserved verbatim. | 2026-08-12 |
 | `spells.dat` | **verified-real** | 96 records + 64 trailing bytes from retail; known-answer record decode matches the documented examples. | 2026-08-12 |
 | `str.dat` | **verified-real** | Retail decode reproduces the joke/shop/prompt text verbatim. XOR-0x1C known answers + round-trip. | 2026-08-12 |
 | `map.dat` | **verified-real** | 60 screens × 512 from retail; cell field decode known-answers; collision `0x80` event-flag mapping (2,730/2,730 triplets). Bit labels corrected 2026-11-13 (W,S,E,N; neighbour-wall symmetry 100% indoor, null 0.3); DOS `MAP.DAT` decodes byte-exact 60/60. | 2026-11-18 |
