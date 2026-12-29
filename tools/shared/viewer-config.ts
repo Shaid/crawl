@@ -274,6 +274,12 @@ export const VIEWER_CONFIGS: Record<GameId, ViewerConfig> = {
     defaultPlatform: 'amiga',
     supportedPlatforms: ['amiga'],
   },
+  wizardry7: {
+    gameId: 'wizardry7',
+    name: GAME_DISPLAY_NAMES.wizardry7,
+    defaultPlatform: 'pc',
+    supportedPlatforms: ['pc'],
+  },
   zombi: {
     gameId: 'zombi',
     name: GAME_DISPLAY_NAMES.zombi,
