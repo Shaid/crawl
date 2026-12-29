@@ -146,6 +146,22 @@ export interface ProgramData {
   hazardKind: number[];
   /** pictures loaded, by environment type 1..6 */
   loads: Record<number, LevelPictures>;
+  bitmaps: BitmapRules;
+}
+
+/** What CODE 0x4271BB / 0x427764 ask when they pick and place a bitmap (bitmaps.ts). */
+export interface BitmapRules {
+  /** which set is which: by image count, some also by the slot (equal, or not) */
+  kinds: Array<{ count: number; slot: number | null; slotExcluded: boolean; kind: number }>;
+  /** by kind: the case of the switch at 0x427909 */
+  behaviour: Record<number, 'base' | 'flip' | 'byImage' | 'plain'>;
+  baseException: { placement: number; image: number };
+  /** pictures the program turns round itself */
+  flips: Array<{ image: number; placement: number }>;
+  /** 'byImage' sets: images whose mirrored pieces stay .VGA */
+  neverMirrored: number[];
+  leftEdge: number;
+  rightEdge: number;
 }
 
 const LOAD_SET = 0x4869f9;
@@ -207,6 +223,43 @@ function levelLoads(read: Read): Record<number, LevelPictures> {
   return out;
 }
 
+function bitmapRules(read: Read): BitmapRules {
+  const imm = (va: number): number => {
+    const i = decode(read, va);
+    if (i.imm === null) throw new Error(`no operand at ${va.toString(16)}`);
+    return i.imm;
+  };
+  // count compare, slot compare (or 0) and whether that slot is the one left out, the store
+  const rows: Array<[number, number, boolean, number]> = [
+    [0x42735b, 0, false, 0x427364], [0x427375, 0, false, 0x42737e], [0x42738f, 0, false, 0x427398],
+    [0x4273a9, 0x4273b6, false, 0x4273bf], [0x4273d0, 0, false, 0x4273d9], [0x4273ea, 0, false, 0x4273f3],
+    [0x427404, 0, false, 0x42740d], [0x42741e, 0x42742b, false, 0x427434], [0x427445, 0x427452, true, 0x42745b],
+  ];
+  const kinds = rows.map(([count, slot, slotExcluded, store]) =>
+    ({ count: imm(count), slot: slot ? imm(slot) : null, slotExcluded, kind: imm(store) }));
+  const names: Record<number, BitmapRules['behaviour'][number]> =
+    { 0x427797: 'base', 0x4277b8: 'flip', 0x42781d: 'byImage', 0x4278aa: 'plain' };
+  const behaviour: BitmapRules['behaviour'] = {};
+  for (let kind = 0; kind <= imm(0x4278ee); kind++) {
+    const name = names[u32(read(0x427910 + read(0x427928 + kind, 1)[0]! * 4, 4))];
+    if (name) behaviour[kind] = name;
+  }
+  const low = imm(0x42786a);
+  const neverMirrored: number[] = [];
+  for (let n = 0; n <= imm(0x427871); n++) {
+    if (u32(read(0x427893 + read(0x4278a3 + n, 1)[0]! * 4, 4)) !== 0x4278aa) neverMirrored.push(low + n);
+  }
+  return {
+    kinds,
+    behaviour,
+    baseException: { placement: imm(0x42779b), image: imm(0x4277a8) },
+    flips: [{ image: imm(0x4277bc), placement: imm(0x4277c9) }, { image: imm(0x4277dc), placement: imm(0x4277e9) }],
+    neverMirrored,
+    leftEdge: imm(0x42798d),
+    rightEdge: imm(0x427abb),
+  };
+}
+
 export function readProgram(read: Read): ProgramData {
   const k: Record<number, number> = {};
   for (const va of SITES) {
@@ -259,7 +312,7 @@ export function readProgram(read: Read): ProgramData {
     return 0;
   });
 
-  return { k, front, marks, sides, order, sideOrder, lanes, hazardKind, loads: levelLoads(read) };
+  return { k, front, marks, sides, order, sideOrder, lanes, hazardKind, loads: levelLoads(read), bitmaps: bitmapRules(read) };
 }
 
 /** Environment type and open-sky flag of a level record, from the program's own switch. */

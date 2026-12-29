@@ -8,7 +8,7 @@
  * picture files the walker reads, PNG previews under images/, and what the view walk
  * needs from the scenario and the program (walk/).
  */
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { writePNG } from '@seer-project/pipeline';
 import { parseMazeSet, parsePalette, parsePic, parseScreen, toRgba, type Image, type Rgb } from './pictures.ts';
@@ -58,6 +58,23 @@ function main(): void {
     copy(`${name}.VGA`);
     sheet(set.images, palette, resolve(out, 'images', `${name}.png`));
   }
+
+  // the Windows program's bitmaps of the same sets, where the installation has them
+  const bits = resolve(data, 'res/bits');
+  const bitmaps: Record<string, number[]> = {};
+  for (const name of existsSync(bits) ? sets : []) {
+    const dir = readdirSync(bits).find((d) => d.toUpperCase() === name.toUpperCase());
+    if (!dir) continue;
+    mkdirSync(resolve(out, 'files/bits', name), { recursive: true });
+    bitmaps[name] = [];
+    for (const file of readdirSync(resolve(bits, dir))) {
+      const n = /^(\d+)\.bmp$/i.exec(file)?.[1];
+      if (n === undefined) continue;
+      copyFileSync(resolve(bits, dir, file), resolve(out, 'files/bits', name, `${Number(n)}.bmp`));
+      bitmaps[name].push(Number(n));
+    }
+  }
+  writeFileSync(resolve(out, 'files/bits.json'), JSON.stringify(bitmaps));
 
   let decoded = 0;
   const skipped: string[] = [];

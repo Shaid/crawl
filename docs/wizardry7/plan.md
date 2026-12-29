@@ -35,7 +35,7 @@ Data: `data/wizardry7/gold/` (gitignored), unpacked from the user's GOG installe
   (131,072 of 131,072 edge values).
 - View: the walk is ported and composes each view from the maze (`walk.ts`); 118,272 of 118,272 draw lists and
   1,280 of 1,280 pixel views equal the program's (`.VGA` drawing). In normal play the program draws bitmaps from
-  `res/bits/` instead, so the running game will look somewhat different.
+  `res/bits/` instead; that path is ported too and the walker uses it (V shows the `.VGA` art).
 - Messages: readable by number for both releases (`messages.ts`); Windows compared with the program's reader, DOS
   with the Windows text.
 - Squares: the step (doors, locked doors, hazards, falling off the map) and the square records that need no party

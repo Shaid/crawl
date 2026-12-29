@@ -37,6 +37,18 @@ The Windows program does not put these pixels on screen in normal play: before d
 which draws the same image number from `res/bits/<SET>/<n>.BMP` (twice the size) and returns. The `.VGA` pixels
 are its fall-back path; the `.VGA` header and piece table are used either way (**code**).
 
+### The bitmap path (0x427764) - confirmed
+
+`tools/wizardry7/bitmaps.ts`; `oracle/bitmap_oracle.py`: all 1,879 (set, piece, mode, placement) cases the
+views use or that stand alone, and 384 whole views, equal the program's screen byte for byte.
+
+- The set is recognised by its image count, some also by slot (0x4271BB). `OCAVDATA` matches no case, so its
+  pieces are **always drawn from `.VGA`**, although the installation has bitmaps for it.
+- Position and width are doubled; rows are bottom-up in the file; index 255 is skipped. The loader keeps a
+  256-colour table in front of the pixels, so they start at `14 + 40 + 1024`.
+- A few pieces stay `.VGA`, some are turned round by the routine, and it cuts at its own left and right edges.
+  Which ones is read from the program's operands at export (`program.ts` `bitmaps`).
+
 Check against the bitmaps (`tools/wizardry7/compare-bmp.ts`; "equal" = every second pixel has the same index):
 
 | Set | Equal | Note on the rest |

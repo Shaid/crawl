@@ -1,7 +1,8 @@
 /**
  * Painter for a first-person view. walk.ts makes the list of draw operations for a pose;
  * this file ports the three routines that put them on the 640x400 screen: the fill, the
- * wall piece (CODE 0x4271BB, .VGA path) and the scaled picture (CODE 0x42853A). Checked
+ * wall piece (CODE 0x4271BB, .VGA path; `bitmaps.ts` has
+ * the bitmap path) and the scaled picture (CODE 0x42853A). Checked
  * against those routines by `verify.ts`.
  *
  * All coordinates in the draw list are 320x200 ones; the routines double them. Wall
@@ -9,7 +10,8 @@
  * screen's own resolution.
  */
 import type { Image, MazeSet } from './pictures.ts';
-import type { ProgramData } from './program.ts';
+import type { BitmapRules, ProgramData } from './program.ts';
+import { bitmapPiece, type BitmapSet } from './bitmaps.ts';
 
 export const SCREEN_W = 640;
 export const SCREEN_H = 400;
@@ -49,6 +51,8 @@ export interface ViewAssets {
   /** 256-byte table at 0x49FC30: highest index each colour may be shaded up to */
   shadeLimit: Uint8Array;
   limits: ViewLimits;
+  /** the Windows program's bitmaps by slot; without them the .VGA art is drawn */
+  bitmaps?: { rules: BitmapRules; sets: Array<BitmapSet | undefined> };
 }
 
 function put(screen: Uint8Array, x: number, y: number, colour: number): void {
@@ -138,7 +142,10 @@ export function drawView(ops: DrawOp[], assets: ViewAssets, screen = new Uint8Ar
       for (let y = y0 * 2; y <= y1 * 2; y++) for (let x = x0 * 2; x < x1 * 2; x++) put(screen, x, y, colour);
     } else if (op[0] === 1) {
       const set = assets.sets[op[1]];
-      if (set) piece(screen, set, op[2], op[3], op[4], assets.limits.wallRight);
+      const own = assets.bitmaps?.sets[op[1]];
+      if (set && !(own && bitmapPiece(screen, assets.bitmaps!.rules, set, own, op[2], op[3], op[4]))) {
+        piece(screen, set, op[2], op[3], op[4], assets.limits.wallRight);
+      }
     } else {
       const frames = assets.pics[op[1]];
       if (frames) picture(screen, op as PicOp, frames, assets);

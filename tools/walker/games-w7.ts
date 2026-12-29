@@ -11,6 +11,7 @@ import { parseMazeSet, parsePalette, parsePic } from '../wizardry7/pictures.ts';
 import { drawView, viewLimits, viewWindow, SCREEN_W, SCREEN_H, type ViewAssets } from '../wizardry7/view.ts';
 import { walkView } from '../wizardry7/walk.ts';
 import { slotAnchors } from '../wizardry7/setup.ts';
+import { bitmapKind, parseBitmap, type BitmapSet } from '../wizardry7/bitmaps.ts';
 import type { ProgramData } from '../wizardry7/program.ts';
 import { canStepForward, cellAt, DELTA, edge, outsideValue, parseLevel, type Dir, type Level } from '../wizardry7/maze.ts';
 import { newState, step, turn, type Ctx, type LevelData, type PartyState, type SquareEvent, type World } from '../wizardry7/squares.ts';
@@ -85,6 +86,8 @@ export class Wizardry7View implements GameView {
   private tick = 0;
   private cooldown = 0;
   private noclip = false;
+  /** V: the older .VGA art instead of the Windows bitmaps */
+  private oldArt = false;
   private readonly screen = new Uint8Array(SCREEN_W * SCREEN_H);
 
   private readonly scene: Scene;
@@ -128,6 +131,11 @@ export class Wizardry7View implements GameView {
     this.cooldown = Math.max(0, this.cooldown - dtMs);
     if (this.cooldown > 0) return null;
     const d = (...c: string[]) => c.some((k) => keys.isDown(k));
+    if (d('KeyV')) {
+      this.oldArt = !this.oldArt;
+      this.cooldown = STEP_COOLDOWN_MS * 2;
+      return null;
+    }
     const turnBy = d('KeyQ', 'ArrowLeft') ? 3 : d('KeyE', 'ArrowRight') ? 1 : 0;
     const move = d('KeyW', 'ArrowUp') ? 0 : d('KeyD') ? 1 : d('KeyS', 'ArrowDown') ? 2 : d('KeyA') ? 3 : -1;
     if (!turnBy && move < 0) return null;
@@ -224,7 +232,7 @@ export class Wizardry7View implements GameView {
         ...this.scene, level: this.pose_.level, block: cell >> 6, col: cell & 7, row: (cell >> 3) & 7,
         gx: x, gy: y, facing, time: CLOCK_MINUTES, door,
       });
-      drawView(list, this.art, this.screen);
+      drawView(list, this.oldArt ? { ...this.art, bitmaps: undefined } : this.art, this.screen);
     }
     const window = viewWindow(this.scene.program);
     const img = ctx.createImageData(window.w, window.h);
@@ -327,6 +335,15 @@ export async function loadWizardry7View(assetBase: string, levelId: number, pose
   for (const [slot, n] of Object.entries(pics)) {
     art.pics[Number(slot)] = parsePic(await file(`MON${String(n).padStart(2, '0')}.PIC`)) ?? undefined;
   }
+  const present = await fetchJSON<Record<string, number[]>>(`${assetBase}/files/bits.json`);
+  const own: Array<BitmapSet | undefined> = [];
+  for (const [slot, name] of Object.entries(sets)) {
+    if (!present[name]) continue;
+    const images: BitmapSet['images'] = [];
+    await Promise.all(present[name].map(async (n) => { images[n] = parseBitmap(await file(`bits/${name}/${n}.bmp`)); }));
+    own[Number(slot)] = { images, kind: bitmapKind(program.bitmaps, art.sets[Number(slot)]!.images.length, Number(slot)) };
+  }
+  art.bitmaps = { rules: program.bitmaps, sets: own };
   const start = pose && pose.level === m.id ? pose : startPose(map, m.id, kind.type);
   // a level change the party walked into keeps the session; anything else starts a new one
   const s = session?.state;

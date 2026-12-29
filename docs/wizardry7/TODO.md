@@ -12,5 +12,5 @@
 | w7-view-events | open | The view port leaves out the thing at the looked-at square, drifting sky objects and the animation phase | pc/data-structure.md "First-person view" | 2026-12-29 game-re |
 | w7-msg-codes | open | Meaning of bytes inside a message and which code asks for which number; the DOS reader is not compared with DS.EXE | pc/data-structure.md "Messages" | 2026-12-29 game-re |
 | w7-start | open | Where a new game puts the party (the walker chooses a square) | plan.md | 2026-12-29 game-re |
-| w7-bmp-art | open | The bitmaps the program really draws differ from the `.VGA` art (and `OCAVDATA` sizes differ); port 0x427764 if the walker should show them | pc/data-structure.md "Environment sets" | 2026-12-29 game-re |
+| w7-bmp-art | done | Bitmap path 0x427764 ported and used by the walker | pc/data-structure.md "Environment sets" | 2026-12-29 game-re |
 | w7-play-check | blocked:user | Nothing is compared with the running game | plan.md | 2026-12-29 game-re |

@@ -5,12 +5,15 @@
  *   <venv>/bin/python tools/wizardry7/oracle/walk_oracle.py build/wizardry7/walk.json
  *   <venv>/bin/python tools/wizardry7/oracle/oracle.py build/wizardry7/oracle.json
  *   <venv>/bin/python tools/wizardry7/oracle/msg_oracle.py build/wizardry7/msg.json
+ *   npx tsx tools/wizardry7/verify.ts            (writes the pieces the views use)
+ *   <venv>/bin/python tools/wizardry7/oracle/bitmap_oracle.py build/wizardry7/bitmaps.json
  *   npx tsx tools/wizardry7/verify.ts
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseMazeSet, parsePic } from './pictures.ts';
+import { bitmapKind, parseBitmap, type Bitmap } from './bitmaps.ts';
 import { drawView, viewLimits, type DrawOp, type ViewAssets } from './view.ts';
 import { edge, parseLevel, sectionTable, type Dir } from './maze.ts';
 import { walkView, type WalkInput } from './walk.ts';
@@ -72,6 +75,8 @@ if (existsSync(walkFile)) {
   }>;
   let total = 0, same = 0, failed = 0, setups = 0;
   const controls = { facing: 0, anchors: 0, parity: 0, time: 0 };
+  // every wall piece the views ask for, for bitmap_oracle.py
+  const used = new Set<string>();
   const bad: string[] = [];
   for (const lv of oracle) {
     const { sets, pics } = program.loads[levelType(exe, lv.level).type]!;
@@ -82,6 +87,7 @@ if (existsSync(walkFile)) {
       const input = pose(lv.level, x, y, facing, { time, phase, random: () => rand });
       const run = (i: WalkInput): boolean => sha(JSON.stringify(walkView(i))).slice(0, 20) === hash;
       total++;
+      for (const o of walkView(input)) if (o[0] === 1) used.add(JSON.stringify([lv.level, ...o.slice(1)]).replace(/^\[\d+/, `["${sets[o[1]]}"`));
       if (run(input)) same++;
       else if (bad.length < 40) bad.push(`${lv.level},${x},${y},${facing}`);
       if (total % 16 === 0) {
@@ -93,6 +99,7 @@ if (existsSync(walkFile)) {
       }
     }
   }
+  writeFileSync(resolve('build/wizardry7/used-pieces.json'), `[${[...used].join(',')}]`);
   console.log(`level set-ups: ${setups} of ${oracle.length} equal`);
   console.log(`draw lists: ${same} of ${total} equal (${failed} without verdict)`);
   console.log(`  controls on ${Math.floor(total / 16)}: next facing equal ${controls.facing}; picture places zeroed ${controls.anchors}; wrong parity ${controls.parity}; six hours later ${controls.time}`);
@@ -191,6 +198,62 @@ if (existsSync(messageFile)) {
   console.log(`messages: ${same} of ${want.found.length} equal (longest ${longest} bytes, ${crossing} run into the next block); ${absent} of ${want.missing.length} missing numbers missing here too`);
   console.log(`  control: the next number's message equal ${next}`);
   failures += want.found.length - same + want.missing.length - absent;
+}
+
+const bitmapFile = resolve('build/wizardry7/bitmaps.json');
+if (existsSync(bitmapFile)) {
+  const want = JSON.parse(readFileSync(bitmapFile, 'utf8')) as {
+    pieces: Array<[number, number, number, number, number, string]>;
+    views: Array<[number, number, number, number, number, number, number, string]>;
+    failed: number;
+  };
+  const bits = resolve(data, 'res/bits');
+  const folders = new Map<string, Array<Bitmap | undefined>>();
+  const folder = (name: string): Array<Bitmap | undefined> => {
+    let images = folders.get(name);
+    if (!images) {
+      folders.set(name, (images = []));
+      const dir = resolve(bits, readdirSync(bits).find((d) => d.toUpperCase() === name)!);
+      for (const f of readdirSync(dir)) {
+        const n = /^(\d+)\.bmp$/i.exec(f)?.[1];
+        if (n !== undefined) images[Number(n)] = parseBitmap(read(resolve(dir, f)));
+      }
+    }
+    return images;
+  };
+  const gold = (level: number): ViewAssets => {
+    const { art } = setup(level);
+    const own: NonNullable<ViewAssets['bitmaps']>['sets'] = [];
+    for (const [slot, name] of Object.entries(program.loads[levelType(exe, level).type]!.sets)) {
+      own[Number(slot)] = { images: folder(name), kind: bitmapKind(program.bitmaps, art.sets[Number(slot)]!.images.length, Number(slot)) };
+    }
+    return { ...art, bitmaps: { rules: program.bitmaps, sets: own } };
+  };
+  const pattern = Uint8Array.from({ length: 640 * 400 }, (_, i) => (i * 7) & 0xff);
+  const hash = (ops: DrawOp[], art: ViewAssets): string => sha(drawView(ops, art, pattern.slice())).slice(0, 20);
+  let same = 0, old = 0;
+  const bad = new Map<string, number>();
+  for (const [level, slot, src, mode, placement, h] of want.pieces) {
+    const art = gold(level);
+    const ops: DrawOp[] = [[1, slot, src, mode, placement]];
+    if (hash(ops, art) === h) same++;
+    else {
+      const key = `slot ${slot} ${program.loads[levelType(exe, level).type]!.sets[slot]} ${placement === -1 ? 'alone' : 'pair'}`;
+      bad.set(key, (bad.get(key) ?? 0) + 1);
+    }
+    if (hash(ops, { ...art, bitmaps: undefined }) === h) old++;
+  }
+  console.log(`bitmap pieces: ${same} of ${want.pieces.length} equal (control, .VGA art: ${old})`);
+  if (bad.size) console.log(`  different: ${[...bad].map(([k, n]) => `${k} ${n}`).join('; ')}`);
+  let views = 0, plain = 0;
+  for (const [level, x, y, facing, time, phase, rand, h] of want.views) {
+    const art = gold(level);
+    const ops = walkView(pose(level, x, y, facing, { time, phase, random: () => rand }));
+    if (hash(ops, art) === h) views++;
+    if (hash(ops, { ...art, bitmaps: undefined }) === h) plain++;
+  }
+  console.log(`bitmap views: ${views} of ${want.views.length} equal (${want.failed} cases without verdict; control, .VGA art: ${plain})`);
+  failures += want.pieces.length - same + want.views.length - views;
 }
 
 process.exit(failures === 0 && equal === edges ? 0 : 1);

@@ -11,7 +11,7 @@ function madeUpProgram(): ProgramData {
   const columns = (n: number): number[][] => Array.from({ length: 5 }, () => new Array<number>(n).fill(0));
   return {
     k, front: columns(34), marks: columns(30), sides: columns(29), order: [0, 1, 2, 3, 4], sideOrder: [0, 1, 3, 4],
-    lanes: [0, 1, 2, 3, 4], hazardKind: new Array<number>(32).fill(0), loads: {},
+    lanes: [0, 1, 2, 3, 4], hazardKind: new Array<number>(32).fill(0), loads: {}, bitmaps: { kinds: [], behaviour: {}, baseException: { placement: 0, image: 0 }, flips: [], neverMirrored: [], leftEdge: 0, rightEdge: 0 },
   };
 }
 
