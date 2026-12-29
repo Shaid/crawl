@@ -1,77 +1,135 @@
 #!/usr/bin/env npx tsx
 /**
- * Compare view.ts and maze.ts with the game's own routines.
+ * Compare walk.ts, view.ts and maze.ts with the game's own routines.
  *
- *   npx tsx tools/wizardry7/export-data.ts
- *   <venv>/bin/python tools/wizardry7/capture_views.py
+ *   <venv>/bin/python tools/wizardry7/oracle/walk_oracle.py build/wizardry7/walk.json
  *   <venv>/bin/python tools/wizardry7/oracle/oracle.py build/wizardry7/oracle.json
+ *   <venv>/bin/python tools/wizardry7/oracle/msg_oracle.py build/wizardry7/msg.json
  *   npx tsx tools/wizardry7/verify.ts
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseMazeSet, parsePic } from './pictures.ts';
-import { drawView, type DrawOp, type ViewAssets } from './view.ts';
+import { drawView, viewLimits, type DrawOp, type ViewAssets } from './view.ts';
 import { edge, parseLevel, sectionTable, type Dir } from './maze.ts';
+import { walkView, type WalkInput } from './walk.ts';
+import { findRun, parseMessageIndex, readMessage } from './messages.ts';
+import { exeReader, levelType, readProgram, SHADE_LIMIT_VA } from './program.ts';
+import { slotAnchors, walkTables } from './setup.ts';
 
-const assets = resolve('public/assets/wizardry7/pc');
 const data = resolve('data/wizardry7/gold');
 const read = (p: string): Uint8Array => new Uint8Array(readFileSync(p));
-const oracle = JSON.parse(readFileSync(resolve(process.argv[2] ?? 'build/wizardry7/oracle.json'), 'utf8')) as {
-  views: Array<[number, number, number, number, string]>;
-  viewsFailed: number;
-  walls: Record<string, { type: number; values: string }>;
+const file = (name: string): Uint8Array => read(resolve(data, name));
+const sha = (b: Uint8Array | string): string => createHash('sha1').update(b).digest('hex');
+
+const sections = sectionTable(file('MASTER.HDR'));
+const scenario = file('SCENARIO.GLD');
+const record = (section: number, i: number): Uint8Array => {
+  const s = sections[section]!;
+  return scenario.subarray(s.offset + i * s.size, s.offset + (i + 1) * s.size);
 };
+const pictureRecords = scenario.subarray(sections[8]!.offset, sections[8]!.offset + sections[8]!.size * sections[8]!.count);
+const exe = exeReader(file('WIZARD.EXE'));
+const tables = walkTables(exe);
+const program = readProgram(exe);
 
-interface LevelViews {
-  sets: Record<string, string>;
-  pics: Record<string, number>;
-  poses: Record<string, number[]>;
-  lists: DrawOp[][];
-}
-
-const cache = new Map<number, { views: LevelViews; art: ViewAssets }>();
-function level(id: number): { views: LevelViews; art: ViewAssets } {
-  let entry = cache.get(id);
+interface Setup { input: Omit<WalkInput, 'block' | 'col' | 'row' | 'gx' | 'gy' | 'facing' | 'time'>; art: ViewAssets }
+const cache = new Map<number, Setup>();
+function setup(level: number): Setup {
+  let entry = cache.get(level);
   if (!entry) {
-    const views = JSON.parse(readFileSync(resolve(assets, `views/level${String(id).padStart(2, '0')}.json`), 'utf8')) as LevelViews;
-    const art: ViewAssets = { sets: [], pics: [], shadeLimit: read(resolve(assets, 'shade-limit.bin')) };
-    for (const [slot, name] of Object.entries(views.sets)) art.sets[Number(slot)] = parseMazeSet(read(resolve(data, name)));
-    for (const [slot, n] of Object.entries(views.pics)) {
-      art.pics[Number(slot)] = parsePic(read(resolve(data, `MON${String(n).padStart(2, '0')}.PIC`))) ?? undefined;
+    const kind = levelType(exe, level);
+    const { sets, pics } = program.loads[kind.type]!;
+    const art: ViewAssets = { sets: [], pics: [], shadeLimit: exe(SHADE_LIMIT_VA, 256), limits: viewLimits(program) };
+    for (const [slot, name] of Object.entries(sets)) art.sets[Number(slot)] = parseMazeSet(file(`${name}.VGA`));
+    for (const [slot, n] of Object.entries(pics)) {
+      art.pics[Number(slot)] = parsePic(file(`MON${String(n).padStart(2, '0')}.PIC`)) ?? undefined;
     }
-    cache.set(id, (entry = { views, art }));
+    cache.set(level, (entry = { input: { level, ...kind, maze: record(2, level), tables, program, anchors: slotAnchors(pictureRecords, pics) }, art }));
   }
   return entry;
 }
 
-const sha = (b: Uint8Array): string => createHash('sha1').update(b).digest('hex');
-let same = 0, turned = 0, unmirrored = 0, mirrorViews = 0;
+function pose(level: number, x: number, y: number, facing: number, more: Partial<WalkInput>): WalkInput {
+  const maze = record(2, level);
+  for (let block = 0; block < 16; block++) {
+    const col = x - maze[0x490 + block]!;
+    const row = y - maze[0x4a0 + block]!;
+    if (col >= 0 && col < 8 && row >= 0 && row < 8) {
+      return { ...setup(level).input, block, col, row, gx: x, gy: y, facing, time: 0, ...more };
+    }
+  }
+  throw new Error(`no square ${x},${y} in level ${level}`);
+}
+
+let failures = 0;
+const walkFile = resolve(process.argv[2] ?? 'build/wizardry7/walk.json');
+if (existsSync(walkFile)) {
+  const oracle = JSON.parse(readFileSync(walkFile, 'utf8')) as Array<{
+    level: number; type: number; sets: Record<string, string>; pics: Record<string, number>;
+    failed: number; poses: Array<[number, number, number, number, number, number, string]>;
+  }>;
+  let total = 0, same = 0, failed = 0, setups = 0;
+  const controls = { facing: 0, anchors: 0, parity: 0, time: 0 };
+  const bad: string[] = [];
+  for (const lv of oracle) {
+    const { sets, pics } = program.loads[levelType(exe, lv.level).type]!;
+    const norm = (o: Record<string, unknown>): string => JSON.stringify(Object.entries(o).map(([k, v]) => [k, String(v).replace('.VGA', '')]).sort());
+    if (levelType(exe, lv.level).type === lv.type && norm(sets) === norm(lv.sets) && norm(pics) === norm(lv.pics)) setups++;
+    failed += lv.failed;
+    for (const [x, y, facing, time, phase, rand, hash] of lv.poses) {
+      const input = pose(lv.level, x, y, facing, { time, phase, random: () => rand });
+      const run = (i: WalkInput): boolean => sha(JSON.stringify(walkView(i))).slice(0, 20) === hash;
+      total++;
+      if (run(input)) same++;
+      else if (bad.length < 40) bad.push(`${lv.level},${x},${y},${facing}`);
+      if (total % 16 === 0) {
+        // null controls: each must stop matching
+        if (run({ ...input, facing: (facing + 1) % 4 })) controls.facing++;
+        if (run({ ...input, anchors: new Uint8Array(input.anchors.length) })) controls.anchors++;
+        if (run({ ...input, level: lv.level, gx: input.gx + 1 })) controls.parity++;
+        if (run({ ...input, time: time + 360 })) controls.time++;
+      }
+    }
+  }
+  console.log(`level set-ups: ${setups} of ${oracle.length} equal`);
+  console.log(`draw lists: ${same} of ${total} equal (${failed} without verdict)`);
+  console.log(`  controls on ${Math.floor(total / 16)}: next facing equal ${controls.facing}; picture places zeroed ${controls.anchors}; wrong parity ${controls.parity}; six hours later ${controls.time}`);
+  if (bad.length) console.log(`  different: ${bad.join(' ')}`);
+  failures += total - same + oracle.length - setups;
+}
+
+const pixelFile = resolve(process.argv[3] ?? 'build/wizardry7/oracle.json');
+const oracle = JSON.parse(readFileSync(pixelFile, 'utf8')) as {
+  views: Array<[number, number, number, number, number, number, number, string]>;
+  viewsFailed: number;
+  walls: Record<string, { type: number; values: string }>;
+};
+let same = 0, turned = 0, unmirrored = 0, mirrorViews = 0, unplaced = 0;
 const bad: string[] = [];
-for (const [id, x, y, facing, hash] of oracle.views) {
-  const { views, art } = level(id);
-  const ops = (f: number): DrawOp[] => views.lists[views.poses[`${x},${y}`]![f]!] ?? [];
-  if (sha(drawView(ops(facing), art)) === hash) same++;
+for (const [id, x, y, facing, time, phase, rand, hash] of oracle.views) {
+  const { art } = setup(id);
+  const input = pose(id, x, y, facing, { time, phase, random: () => rand });
+  const ops = walkView(input);
+  if (sha(drawView(ops, art)) === hash) same++;
   else bad.push(`${id}:${x},${y},${facing}`);
-  // null controls: another facing, and mirrored pieces drawn unmirrored
-  if (sha(drawView(ops((facing + 1) % 4), art)) === hash) turned++;
-  if (ops(facing).some((o) => o[0] === 1 && o[4] !== -1)) {
+  if (sha(drawView(walkView({ ...input, facing: (facing + 1) % 4 }), art)) === hash) turned++;
+  if (sha(drawView(walkView({ ...input, anchors: new Uint8Array(input.anchors.length) }), art)) === hash) unplaced++;
+  if (ops.some((o) => o[0] === 1 && o[4] !== -1)) {
     mirrorViews++;
-    const flat = ops(facing).map((o): DrawOp => (o[0] === 1 && o[4] !== -1 ? [1, o[1], o[4], o[3], -1] : o));
+    const flat = ops.map((o): DrawOp => (o[0] === 1 && o[4] !== -1 ? [1, o[1], o[4], o[3], -1] : o));
     if (sha(drawView(flat, art)) === hash) unmirrored++;
   }
 }
-console.log(`views: ${same} of ${oracle.views.length} equal (${oracle.viewsFailed} without verdict)`);
-console.log(`  controls: next facing equal ${turned}; mirroring removed equal ${unmirrored} of ${mirrorViews}`);
+console.log(`pixels: ${same} of ${oracle.views.length} views equal (${oracle.viewsFailed} without verdict)`);
+console.log(`  controls: next facing equal ${turned}; picture places zeroed ${unplaced}; mirroring removed ${unmirrored} of ${mirrorViews}`);
 if (bad.length) console.log(`  different: ${bad.slice(0, 10).join(' ')}`);
+failures += oracle.views.length - same;
 
-const sections = sectionTable(read(resolve(data, 'MASTER.HDR')));
-const scenario = read(resolve(data, 'SCENARIO.GLD'));
-const maze = sections[2]!;
 let edges = 0, equal = 0, swapped = 0;
 for (const [id, w] of Object.entries(oracle.walls)) {
-  const at = maze.offset + Number(id) * maze.size;
-  const lv = parseLevel(scenario.subarray(at, at + maze.size));
+  const lv = parseLevel(record(2, Number(id)));
   for (let cell = 0; cell < 1024; cell++) {
     for (let d = 0; d < 4; d++) {
       const want = parseInt(w.values[cell * 4 + d]!, 16);
@@ -82,4 +140,37 @@ for (const [id, w] of Object.entries(oracle.walls)) {
   }
 }
 console.log(`edges: ${equal} of ${edges} equal (control, direction off by one: ${swapped})`);
-process.exit(same === oracle.views.length && equal === edges ? 0 : 1);
+const messageFile = resolve('build/wizardry7/msg.json');
+if (existsSync(messageFile)) {
+  const want = JSON.parse(readFileSync(messageFile, 'utf8')) as { found: Array<[number, string]>; missing: number[] };
+  const runs = parseMessageIndex(file('MSG.HDR'));
+  const text = file('MSG.GLD');
+  const buffer = (b: Uint8Array): string => {
+    const out = new Uint8Array(600).fill(0xaa);
+    out.set(b);
+    out[b.length] = 0;
+    return sha(out).slice(0, 20);
+  };
+  let same = 0, next = 0, longest = 0, crossing = 0;
+  for (const [n, hash] of want.found) {
+    const got = readMessage(runs, text, n);
+    if (!got) continue;
+    if (buffer(got) === hash) same++;
+    longest = Math.max(longest, got.length);
+    const other = readMessage(runs, text, n + 1);
+    if (other && buffer(other) === hash) next++;
+  }
+  for (const run of runs) {
+    let at = run.block * 1024 + run.offset;
+    for (let k = 0; k <= run.extra; k++) {
+      if ((at % 1024) + text[at]! + 1 > 1024) crossing++;
+      at += text[at]! + 1;
+    }
+  }
+  const absent = want.missing.filter((n) => !findRun(runs, n)).length;
+  console.log(`messages: ${same} of ${want.found.length} equal (longest ${longest} bytes, ${crossing} run into the next block); ${absent} of ${want.missing.length} missing numbers missing here too`);
+  console.log(`  control: the next number's message equal ${next}`);
+  failures += want.found.length - same + want.missing.length - absent;
+}
+
+process.exit(failures === 0 && equal === edges ? 0 : 1);

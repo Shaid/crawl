@@ -1,19 +1,37 @@
 /**
- * Painter for a captured first-person view. The list of draw operations for each pose is
- * produced offline by `capture_views.py`; this file ports the three routines that put
- * them on the 640x400 screen: the fill, the wall piece (CODE 0x4271BB, .VGA path) and
- * the scaled picture (CODE 0x42853A). Checked against those routines by `verify.ts`.
+ * Painter for a first-person view. walk.ts makes the list of draw operations for a pose;
+ * this file ports the three routines that put them on the 640x400 screen: the fill, the
+ * wall piece (CODE 0x4271BB, .VGA path) and the scaled picture (CODE 0x42853A). Checked
+ * against those routines by `verify.ts`.
  *
  * All coordinates in the draw list are 320x200 ones; the routines double them. Wall
  * pieces are low-resolution art drawn as 2x2 blocks, `MON` pictures are stored at the
  * screen's own resolution.
  */
 import type { Image, MazeSet } from './pictures.ts';
+import type { ProgramData } from './program.ts';
 
 export const SCREEN_W = 640;
 export const SCREEN_H = 400;
-/** The first-person window on the 640x400 screen. */
-export const WINDOW = { x: 144, y: 64, w: 352, h: 224 };
+/** The first-person window on the 640x400 screen, from the walk's own coordinates. */
+export function viewWindow(program: ProgramData): { x: number; y: number; w: number; h: number } {
+  const K = (va: number): number => program.k[va]!;
+  const [x0, x1, y0, y1] = [K(0x4824cb), K(0x4824c6), K(0x4824c4), K(0x4824bf)];
+  return { x: x0 * 2, y: y0 * 2, w: (x1 + 1 - x0) * 2, h: (y1 - y0) * 2 };
+}
+
+/** Where the two picture routines cut, read from their code. */
+export interface ViewLimits {
+  /** last low-resolution column of an unmirrored wall piece (CODE 0x4274EA) */
+  wallRight: number;
+  /** a picture's bottom row that is moved (CODE 0x428578), and where to (CODE 0x428583) */
+  bottom: number;
+  bottomAs: number;
+}
+
+export function viewLimits(program: ProgramData): ViewLimits {
+  return { wallRight: program.k[0x4274ea]!, bottom: program.k[0x428578]!, bottomAs: program.k[0x428583]! };
+}
 
 export type DrawOp =
   /** [0, x0, y0, x1, y1, colour] - columns x0..x1-1, rows y0..y1 */
@@ -30,13 +48,14 @@ export interface ViewAssets {
   pics: Array<Image[] | undefined>;
   /** 256-byte table at 0x49FC30: highest index each colour may be shaded up to */
   shadeLimit: Uint8Array;
+  limits: ViewLimits;
 }
 
 function put(screen: Uint8Array, x: number, y: number, colour: number): void {
   if (x >= 0 && x < SCREEN_W && y >= 0 && y < SCREEN_H) screen[y * SCREEN_W + x] = colour;
 }
 
-function piece(screen: Uint8Array, set: MazeSet, src: number, mode: number, placement: number): void {
+function piece(screen: Uint8Array, set: MazeSet, src: number, mode: number, placement: number, right: number): void {
   const mirrored = placement !== -1;
   const from = set.pieces[src]!;
   const at = mirrored ? set.pieces[placement]! : from;
@@ -45,7 +64,7 @@ function piece(screen: Uint8Array, set: MazeSet, src: number, mode: number, plac
   const x = (at.clip + at.destX) * 8;
   const keyed = mode === 2 || mode === 3;
   let width = at.width * 8;
-  if (!mirrored && x + width > 247) width -= x + width - 247;
+  if (!mirrored && x + width > right) width -= x + width - right;
   const clip = at.clip * 8;
   for (let row = 0; row < img.height; row++) {
     for (let col = 0; col < width; col++) {
@@ -66,14 +85,14 @@ function piece(screen: Uint8Array, set: MazeSet, src: number, mode: number, plac
 
 type PicOp = Extract<DrawOp, [2, ...number[]]>;
 
-function picture(screen: Uint8Array, op: PicOp, frames: Image[], shadeLimit: Uint8Array): void {
+function picture(screen: Uint8Array, op: PicOp, frames: Image[], { shadeLimit, limits }: ViewAssets): void {
   const [, , ix, iy, ix0, ix1, iy0, iy1, mirror, scale, ...list] = op;
   const x = ix * 2;
   const y = iy * 2;
   const x0 = ix0 * 2;
   const x1 = ix1 * 2;
   const y0 = iy0 * 2;
-  const y1 = iy1 * 2 === 284 ? 285 : iy1 * 2;
+  const y1 = iy1 * 2 === limits.bottom ? limits.bottomAs : iy1 * 2;
   if (x1 < x0 || y1 < y0) return;
   const step = Math.trunc((100 - scale) * 2.56);
   const shade = Math.trunc((scale & 0xff) / 12);
@@ -119,10 +138,10 @@ export function drawView(ops: DrawOp[], assets: ViewAssets, screen = new Uint8Ar
       for (let y = y0 * 2; y <= y1 * 2; y++) for (let x = x0 * 2; x < x1 * 2; x++) put(screen, x, y, colour);
     } else if (op[0] === 1) {
       const set = assets.sets[op[1]];
-      if (set) piece(screen, set, op[2], op[3], op[4]);
+      if (set) piece(screen, set, op[2], op[3], op[4], assets.limits.wallRight);
     } else {
       const frames = assets.pics[op[1]];
-      if (frames) picture(screen, op as PicOp, frames, assets.shadeLimit);
+      if (frames) picture(screen, op as PicOp, frames, assets);
     }
   }
   return screen;

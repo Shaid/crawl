@@ -5,15 +5,17 @@
  *   npx tsx tools/wizardry7/export-data.ts [dataDir] [outDir]
  *
  * Writes (gitignored) public/assets/wizardry7/pc/: maps.json, the palette and the set /
- * picture files the walker reads, and PNG previews under images/. The view lists come
- * from capture_views.py.
+ * picture files the walker reads, PNG previews under images/, and what the view walk
+ * needs from the scenario and the program (walk/).
  */
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { writePNG } from '@seer-project/pipeline';
 import { parseMazeSet, parsePalette, parsePic, parseScreen, toRgba, type Image, type Rgb } from './pictures.ts';
 import { parseLevel, sectionTable, usedBlocks } from './maze.ts';
-import { SET_FILES } from './sets.ts';
+import { setFiles } from './sets.ts';
+import { exeReader, levelType, readProgram, SHADE_LIMIT_VA } from './program.ts';
+import { walkTables } from './setup.ts';
 
 /** Pack images into rows no wider than 1024 and write one PNG. */
 function sheet(images: Image[], palette: Rgb[], file: string): void {
@@ -47,7 +49,10 @@ function main(): void {
 
   const palette = parsePalette(read('PALETTE.DEF'));
   copy('PALETTE.DEF');
-  for (const name of SET_FILES) {
+  const exe = exeReader(read('WIZARD.EXE'));
+  const program = readProgram(exe);
+  const sets = setFiles(program);
+  for (const name of sets) {
     const set = parseMazeSet(read(`${name}.VGA`));
     copy(`${name}.VGA`);
     sheet(set.images, palette, resolve(out, 'images', `${name}.png`));
@@ -88,8 +93,19 @@ function main(): void {
     };
   });
   writeFileSync(resolve(out, 'maps.json'), JSON.stringify({ levels }));
+  const bytesOf = (i: number): Uint8Array => {
+    const s = sections[i]!;
+    return scenario.subarray(s.offset, s.offset + s.size * s.count);
+  };
+  mkdirSync(resolve(out, 'walk'), { recursive: true });
+  writeFileSync(resolve(out, 'walk/maze.bin'), bytesOf(2));
+  writeFileSync(resolve(out, 'walk/pictures.bin'), bytesOf(8));
+  writeFileSync(resolve(out, 'walk/tables.bin'), walkTables(exe));
+  writeFileSync(resolve(out, 'walk/program.json'), JSON.stringify(program));
+  writeFileSync(resolve(out, 'walk/shade-limit.bin'), exe(SHADE_LIMIT_VA, 256));
+  writeFileSync(resolve(out, 'walk/levels.json'), JSON.stringify(Array.from({ length: maze.count }, (_, id) => levelType(exe, id))));
   console.log(
-    `${SET_FILES.length} environment sets, ${decoded} monster pictures (${skipped.length} not decoded: ${skipped.join(' ')}), ` +
+    `${sets.length} environment sets, ${decoded} monster pictures (${skipped.length} not decoded: ${skipped.join(' ')}), ` +
       `${screens} screens, ${levels.length} level maps -> ${out}`,
   );
 }

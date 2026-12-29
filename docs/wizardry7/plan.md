@@ -33,12 +33,15 @@ Data: `data/wizardry7/gold/` (gitignored), unpacked from the user's GOG installe
 - Pictures: environment sets, full screens and 78 of 85 `MON` files decode (`pc/data-structure.md`).
 - Maze: wall layout and environment type per level confirmed against `WIZARD.EXE`'s own routines
   (131,072 of 131,072 edge values).
-- View: 384 of 384 sampled views equal the program's own `.VGA` drawing, pixel for pixel on 640x400. In normal
-  play the program draws bitmaps from `res/bits/` instead, so the running game will look somewhat different.
-- Walker: `?game=wizardry7` (dev server, `/tools/walker/index.html`), showing the game's own draw list for each
-  pose with the `.VGA` art. The start square is chosen by us. Events, monsters, items and hazards are absent.
-  Nothing has been compared with the running game.
-- Not started: `MSG.HDR` / `MSG.GLD`, the other scenario records, any game rule.
+- View: the walk is ported and composes each view from the maze (`walk.ts`); 118,272 of 118,272 draw lists and
+  1,280 of 1,280 pixel views equal the program's (`.VGA` drawing). In normal play the program draws bitmaps from
+  `res/bits/` instead, so the running game will look somewhat different.
+- Messages: readable by number for both releases (`messages.ts`); Windows compared with the program's reader, DOS
+  with the Windows text.
+- Walker: `?game=wizardry7` (dev server, `/tools/walker/index.html`). The start square and the time of day (noon)
+  are chosen by us. Events, monsters, items and hazards are absent. Nothing has been compared with the running
+  game.
+- Not started: the other scenario records, events, any game rule.
 
 Open items: `TODO.md`.
 
@@ -56,15 +59,18 @@ The Python tools need `unicorn` (venv of `tools/mm2/rules_oracle`).
 
 ```
 npx tsx tools/wizardry7/export-data.ts
-tools/mm2/rules_oracle/.venv/bin/python tools/wizardry7/capture_views.py      # about 10 minutes, ~60 MB
-tools/mm2/rules_oracle/.venv/bin/python tools/wizardry7/oracle/oracle.py build/wizardry7/oracle.json
+tools/mm2/rules_oracle/.venv/bin/python tools/wizardry7/oracle/walk_oracle.py build/wizardry7/walk.json  # ~7 min
+tools/mm2/rules_oracle/.venv/bin/python tools/wizardry7/oracle/oracle.py build/wizardry7/oracle.json 40  # ~6 min
+tools/mm2/rules_oracle/.venv/bin/python tools/wizardry7/oracle/msg_oracle.py build/wizardry7/msg.json
 npx tsx tools/wizardry7/verify.ts
 npx tsx tools/wizardry7/compare-bmp.ts
 npx vitest run tools/wizardry7
 ```
 
+`tools/wizardry7/vectors/walk.json` holds hashes only (a sample of the draw lists and one digest of the messages),
+so the tests check them without Unicorn when the user's files are present.
+
 ## Next steps
 
 1. A person's look at the walker beside the running game (palette, walls, doors, outdoor scenery).
-2. `MSG.HDR` / `MSG.GLD`, and the per-level special records (events, fittings), with the script side they need.
-3. Port the view walk, so the view follows the live maze.
+2. The per-level special records (events, fittings) and the script side that uses the messages.

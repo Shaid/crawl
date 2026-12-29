@@ -23,6 +23,7 @@ const assets = (): ViewAssets => ({
   sets: [parseMazeSet(madeUpSet())],
   pics: [],
   shadeLimit: new Uint8Array(256).fill(255),
+  limits: { wallRight: 300, bottom: -1, bottomAs: -1 },
 });
 
 describe('pictures', () => {

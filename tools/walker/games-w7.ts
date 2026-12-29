@@ -1,30 +1,37 @@
 /**
- * Wizardry 7 Gold `GameView`. The picture is the game's own draw list for the pose,
- * captured offline from WIZARD.EXE's view routine (tools/wizardry7/capture_views.py) and
- * painted by tools/wizardry7/view.ts; nothing from the executable runs here.
+ * Wizardry 7 Gold `GameView`. The picture is composed from the maze by the port of the
+ * game's view walk (tools/wizardry7/walk.ts) and painted by tools/wizardry7/view.ts.
  * Level data and movement: tools/wizardry7/maze.ts. See docs/wizardry7/pc/data-structure.md.
  */
 import type { KeyStateLike, Pose, DrawItem, RGBAColor, PieceBankLookup } from '@seer-project/dungeon';
 import type { SlotTableFile } from '@seer-project/dungeon/schema';
 import type { GameView } from './games.ts';
 import { parseMazeSet, parsePalette, parsePic } from '../wizardry7/pictures.ts';
-import { drawView, WINDOW, SCREEN_W, SCREEN_H, type DrawOp, type ViewAssets } from '../wizardry7/view.ts';
+import { drawView, viewLimits, viewWindow, SCREEN_W, SCREEN_H, type ViewAssets } from '../wizardry7/view.ts';
+import { walkView } from '../wizardry7/walk.ts';
+import { slotAnchors } from '../wizardry7/setup.ts';
+import type { ProgramData } from '../wizardry7/program.ts';
 import { canStepForward, cellAt, DELTA, edge, type Dir, type Level } from '../wizardry7/maze.ts';
 
 const STEP_COOLDOWN_MS = 175;
 const MAP_RADIUS = 9;
 const MAP_CELL = 10;
+/** Noon, our choice: the sun, the moon and the sky colour follow the game clock. */
+const CLOCK_MINUTES = 720;
+const MAZE_RECORD = 2768;
 
 interface MapJson {
   id: number; blocks: number[]; originX: number[]; originY: number[];
   wallNorth: number[]; wallEast: number[]; feature: number[]; featureDir: number[];
 }
-interface ViewsJson {
+/** What the view walk needs for one level record. */
+interface Scene {
   type: number;
-  sets: Record<string, string>;
-  pics: Record<string, number>;
-  poses: Record<string, number[]>;
-  lists: DrawOp[][];
+  outdoor: boolean;
+  maze: Uint8Array;
+  tables: Uint8Array;
+  anchors: Uint8Array;
+  program: ProgramData;
 }
 
 type WalkerLevel = Level & { blocks: number[] };
@@ -62,13 +69,13 @@ export class Wizardry7View implements GameView {
   private readonly screen = new Uint8Array(SCREEN_W * SCREEN_H);
 
   private readonly map: WalkerLevel;
-  private readonly views: ViewsJson;
+  private readonly scene: Scene;
   private readonly art: ViewAssets;
   private readonly palette_: RGBAColor[];
 
-  constructor(map: WalkerLevel, views: ViewsJson, art: ViewAssets, palette: RGBAColor[], start: Pose) {
+  constructor(map: WalkerLevel, scene: Scene, art: ViewAssets, palette: RGBAColor[], start: Pose) {
     this.map = map;
-    this.views = views;
+    this.scene = scene;
     this.art = art;
     this.palette_ = palette;
     this.pose_ = start;
@@ -99,8 +106,8 @@ export class Wizardry7View implements GameView {
     const y = this.pose_.y + DELTA[dir]![1];
     if (cellAt(this.map, x, y) < 0) { this.message = 'no square there'; return null; }
     const here = cellAt(this.map, this.pose_.x, this.pose_.y);
-    if (!this.noclip && !canStepForward(this.map, here, dir, this.views.type)) {
-      this.message = `blocked (edge value ${edge(this.map, here, dir, this.views.type)})`;
+    if (!this.noclip && !canStepForward(this.map, here, dir, this.scene.type)) {
+      this.message = `blocked (edge value ${edge(this.map, here, dir, this.scene.type)})`;
       return null;
     }
     this.pose_ = { ...this.pose_, x, y };
@@ -116,18 +123,25 @@ export class Wizardry7View implements GameView {
 
   renderCanvas(ctx: CanvasRenderingContext2D): void {
     const { x, y, facing } = this.pose_;
-    const list = this.views.lists[this.views.poses[`${x},${y}`]?.[facing] ?? -1] ?? [];
     this.screen.fill(0);
-    drawView(list, this.art, this.screen);
-    const img = ctx.createImageData(WINDOW.w, WINDOW.h);
-    for (let row = 0; row < WINDOW.h; row++) {
-      for (let col = 0; col < WINDOW.w; col++) {
-        const c = this.palette_[this.screen[(WINDOW.y + row) * SCREEN_W + WINDOW.x + col]!]!;
-        img.data.set([c.r, c.g, c.b, 255], (row * WINDOW.w + col) * 4);
+    const cell = cellAt(this.map, x, y);
+    if (cell >= 0) {
+      const list = walkView({
+        ...this.scene, level: this.pose_.level, block: cell >> 6, col: cell & 7, row: (cell >> 3) & 7,
+        gx: x, gy: y, facing, time: CLOCK_MINUTES,
+      });
+      drawView(list, this.art, this.screen);
+    }
+    const window = viewWindow(this.scene.program);
+    const img = ctx.createImageData(window.w, window.h);
+    for (let row = 0; row < window.h; row++) {
+      for (let col = 0; col < window.w; col++) {
+        const c = this.palette_[this.screen[(window.y + row) * SCREEN_W + window.x + col]!]!;
+        img.data.set([c.r, c.g, c.b, 255], (row * window.w + col) * 4);
       }
     }
-    ctx.canvas.width = WINDOW.w;
-    ctx.canvas.height = WINDOW.h;
+    ctx.canvas.width = window.w;
+    ctx.canvas.height = window.h;
     ctx.putImageData(img, 0, 0);
   }
 
@@ -191,7 +205,6 @@ function startPose(map: WalkerLevel, level: number, type: number): Pose {
 export async function loadWizardry7View(assetBase: string, levelId: number, pose: Pose | null): Promise<Wizardry7View> {
   const maps = await fetchJSON<{ levels: MapJson[] }>(`${assetBase}/maps.json`);
   const m = maps.levels[levelId] ?? maps.levels[0]!;
-  const views = await fetchJSON<ViewsJson>(`${assetBase}/views/level${String(m.id).padStart(2, '0')}.json`);
   const map: WalkerLevel = {
     blocks: m.blocks,
     originX: Uint8Array.from(m.originX),
@@ -202,12 +215,24 @@ export async function loadWizardry7View(assetBase: string, levelId: number, pose
     featureDir: Uint8Array.from(m.featureDir),
   };
   const file = (name: string) => fetchBytes(`${assetBase}/files/${name}`);
-  const art: ViewAssets = { sets: [], pics: [], shadeLimit: await fetchBytes(`${assetBase}/shade-limit.bin`) };
-  for (const [slot, name] of Object.entries(views.sets)) art.sets[Number(slot)] = parseMazeSet(await file(name));
-  for (const [slot, n] of Object.entries(views.pics)) {
+  const walk = (name: string) => fetchBytes(`${assetBase}/walk/${name}`);
+  const levels = await fetchJSON<Array<{ type: number; outdoor: boolean }>>(`${assetBase}/walk/levels.json`);
+  const kind = levels[m.id]!;
+  const program = await fetchJSON<ProgramData>(`${assetBase}/walk/program.json`);
+  const { sets, pics } = program.loads[kind.type]!;
+  const art: ViewAssets = { sets: [], pics: [], shadeLimit: await walk('shade-limit.bin'), limits: viewLimits(program) };
+  for (const [slot, name] of Object.entries(sets)) art.sets[Number(slot)] = parseMazeSet(await file(`${name}.VGA`));
+  for (const [slot, n] of Object.entries(pics)) {
     art.pics[Number(slot)] = parsePic(await file(`MON${String(n).padStart(2, '0')}.PIC`)) ?? undefined;
   }
+  const scene: Scene = {
+    ...kind,
+    maze: (await walk('maze.bin')).subarray(m.id * MAZE_RECORD, (m.id + 1) * MAZE_RECORD),
+    tables: await walk('tables.bin'),
+    anchors: slotAnchors(await walk('pictures.bin'), pics),
+    program,
+  };
   const palette = parsePalette(await file('PALETTE.DEF')).map((c) => ({ ...c, a: 255 }));
-  const start = pose && pose.level === m.id ? pose : startPose(map, m.id, views.type);
-  return new Wizardry7View(map, views, art, palette, start);
+  const start = pose && pose.level === m.id ? pose : startPose(map, m.id, kind.type);
+  return new Wizardry7View(map, scene, art, palette, start);
 }

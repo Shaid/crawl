@@ -16,7 +16,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from w7 import (DATA, DRAW_PIECE_BMP, DRAW_VIEW, ENV_TYPE, SCREEN_AT, SCREEN_PTR,  # noqa: E402
-                SILENT, WALL_VALUE, Game)
+                SILENT, SLOT_NUMBERS, WALL_VALUE, Game)
+from walk_oracle import situation  # noqa: E402
 
 HEAP = 0x4B7680
 
@@ -80,8 +81,12 @@ def main():
         for x, y in rng.sample(squares, per_level):
             facing = rng.randrange(4)
             game.place(record, x, y, facing)
+            time, phase, rand = situation(level, x, y, facing)
+            game.clock(time, phase)
+            game.fixed_random(rand)
+            game.mu.mem_write(SLOT_NUMBERS + 13, b'\xff')  # no drifting sky objects
             try:
-                views.append([level, x, y, facing, hashlib.sha1(draw(game)).hexdigest()])
+                views.append([level, x, y, facing, time, phase, rand, hashlib.sha1(draw(game)).hexdigest()])
             except Exception:  # noqa: BLE001 - counted
                 failed += 1
                 game, kind = prepared(level)

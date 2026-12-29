@@ -9,7 +9,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseMazeSet, type Image } from './pictures.ts';
-import { SET_FILES } from './sets.ts';
+import { setFiles } from './sets.ts';
+import { exeReader, readProgram } from './program.ts';
 
 export function readBmp8(bytes: Uint8Array): Image {
   const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -46,7 +47,8 @@ export function similarity(img: Image, bmp: Image): number {
 function main(): void {
   const data = resolve(process.argv[2] ?? 'data/wizardry7/gold');
   const total = { images: 0, equal: 0, near: 0, far: 0, size: 0, none: 0 };
-  for (const name of SET_FILES) {
+  const exe = exeReader(new Uint8Array(readFileSync(resolve(data, 'WIZARD.EXE'))));
+  for (const name of setFiles(readProgram(exe))) {
     const set = parseMazeSet(new Uint8Array(readFileSync(resolve(data, `${name}.VGA`))));
     const dir = resolve(data, 'res/bits', name);
     const files = new Map(
