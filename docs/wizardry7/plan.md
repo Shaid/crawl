@@ -42,6 +42,14 @@ Data: `data/wizardry7/gold/` (gitignored), unpacked from the user's GOG installe
 
 Open items: `TODO.md`.
 
+## Other releases (also gitignored)
+
+- `data/wizardry7/dos/DSAVANT/`: the DOS release (`DS.EXE` with `.OVR` overlays). `SCENARIO.DBS` is byte-identical to
+  the Windows `SCENARIO.GLD`. `SCENARIO.HDR`, `MSG.HDR`, `MISC.HDR` and most `MON##.PIC` files differ from the
+  Windows ones; `TILEDATA.VGA` and `PALETTE.DEF` are the same.
+- `data/wizardry7/mac/`: a DOS emulator (Boxer) around the DOS game; all 242 files of its game folder are identical to
+  the DOS release's. There is no separate Mac program to read.
+
 ## Commands
 
 The Python tools need `unicorn` (venv of `tools/mm2/rules_oracle`).
