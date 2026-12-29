@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { unSA, unSF } from './codec.ts';
-import { exeTables, type CdScene, type CdSets, type CdSet } from './scene.ts';
+import { exeTables, type CdItems, type CdScene, type CdSets, type CdSet } from './scene.ts';
 
 export const HUNK0 = 0x24; // file offset of hunk 0 data in Crystal_Dragon
 export const NAME_LIST = 0x25176; // lowercase .scr names; id = 0x1C + 2*index (+0x41D0..+0x41F8)
@@ -41,6 +41,14 @@ export function loadSet(id: number): CdSet {
   let s = setCache.get(id);
   if (!s) { s = { data: unSA(readData(fileName(id))), table: readData(fileName(id + 1)) }; setCache.set(id, s); }
   return s;
+}
+
+/** the object block of the new game (file c4), the item graphics (+0x1182A..) and their y positions */
+const frameCount = (set: Uint8Array) => ((((set[2]! << 24) | (set[3]! << 16) | (set[4]! << 8) | set[5]!) >>> 0) >>> 2) - 2;
+
+export function loadItems(): CdItems {
+  const objects = unSF(readData('c4')).slice(16, 16 + 0x8000);
+  return { objects, set: { data: unSA(readData('14')), table: new Uint8Array(0) }, iconFrames: frameCount(unSA(readData('13'))), ypos: readData('15') };
 }
 
 export function loadScene(level: number): CdScene {

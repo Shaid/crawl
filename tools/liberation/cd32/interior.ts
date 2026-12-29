@@ -17,6 +17,8 @@ export interface Interior {
   start: { x: number; y: number; z: number; facing: number };
   /** furnished cells (types 0x20-0x22 are drawn from this list): cell -> object id << 8 | flags */
   things?: Readonly<Record<number, number>>;
+  /** wall set of the building */
+  wall?: number;
 }
 
 /** The 4096-byte-per-plane generator buffer -> the used cells only. */
@@ -93,7 +95,7 @@ export function viewLayers(layers: ReadonlyMap<string, Layer>, flags: number[], 
   const raise = flags[rawCell(b, x, y, z) & 0x3f]! & 8 ? 1 : 0;
   return (idx, cell) => {
     const i = cells[idx]!;
-    const wall = i < 0 ? undefined : { p1: b.planes[n + i]!, p2: b.planes[2 * n + i]!, raise, thing: b.things?.[i] ?? 0 };
+    const wall = i < 0 ? undefined : { p1: b.planes[n + i]!, p2: b.planes[2 * n + i]!, raise, thing: b.things?.[i] ?? 0, set: b.wall ?? 0, exit: b.start.facing };
     return layers.get(layerKey(idx, cell, facing, wall));
   };
 }

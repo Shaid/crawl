@@ -364,6 +364,17 @@ Types 5 and 6 pair: all 80 have a record leading back within one cell.
 - Cmds 2/3/5/6/7/8 are drawn (§ "First-person view: doors and decorations"), cmd 9 (§
   "Monsters"); cmds 1/4 (floor items, objects) are not.
 
+**Which palette colours the view (checked again 2026-12-25, code).** `PRG/*.chip` is RNC-packed;
+unpacked, its copper list shows the view as interlaced high-resolution lines 39-176 with 4 planes
+(`BPLCON0 $C204`), the plane pointers set from the view buffer in memory order (`+0xD508`). The
+colour moves for those lines sit at the end of the list (`BEL.chip` `+0x7E0`, `+0x1010`, `+0x194C`) and
+take effect for the next frame; they are filled from the pointer at `A6+$946`, which the dungeon
+frame sets to `A6+$77E`. The panel below is coloured from a second table (`A6+$73C`, chip `+0x52C`).
+Only two things change the view's colours: the timed spell above (BEL's table at `A6+$7A0` is a
+blue set, `A6+$8B0` a grey one) and the 16-step screen fades. No light level and no time of day
+touches them. The browns are the game's own: walls use colours 0-7 only (`000 765 654 543 432 321
+210 100`).
+
 ## First-person view: doors and decorations (2026-12-25)
 
 **Confirmed.** `tools/evilsdoom/amigaaga/scene.ts` builds the draw list (+0xAB72..+0xBA0A) and draws

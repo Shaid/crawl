@@ -66,7 +66,7 @@ export function entrances(t: EngineTables, zone: CityZone): Entrance[] {
 }
 
 export function runBuildings(world: number, zone: number, list: Entrance[]): Building[] {
-  const out = resolve('build/cache/liberation', `buildings-w${world}z${zone}.bin`);
+  const out = resolve('build/cache/liberation', `buildings-w${world}z${zone}${process.env.LIB_TAG ?? ''}.bin`);
   const res: Building[] = [];
   for (let a = 0; a < list.length; a += 200) {
     const part = list.slice(a, a + 200);
@@ -91,18 +91,20 @@ export interface LayerRequest { idx: number; cell: number; facing: number; wall:
  * to an object slot (drawn = the same over two different backdrops); a wall
  * cell's objects are what the view gains over the wall alone.
  */
-export function renderLayers(world: number, zone: number, e: Entrance, reqs: LayerRequest[]): Map<string, Layer> {
+export function renderLayers(world: number, zone: number, e: Entrance | null, reqs: LayerRequest[], keyOf = (r: LayerRequest) => layerKey(r.idx, r.cell, r.facing, r.wall)): Map<string, Layer> {
   if (reqs.length > BATCH) {
     // one harness run writes 28,800 bytes per request
     const all = new Map<string, Layer>();
-    for (let a = 0; a < reqs.length; a += BATCH) for (const [k, l] of renderLayers(world, zone, e, reqs.slice(a, a + BATCH))) all.set(k, l);
+    for (let a = 0; a < reqs.length; a += BATCH) for (const [k, l] of renderLayers(world, zone, e, reqs.slice(a, a + BATCH), keyOf)) all.set(k, l);
     return all;
   }
   const dir = resolve('build/cache/liberation');
-  const rq = resolve(dir, 'layers.req'), so = resolve(dir, 'layers.bin');
+  const tag = process.env.LIB_TAG ?? '';
+  const rq = resolve(dir, `layers${tag}.req`), so = resolve(dir, `layers${tag}.bin`);
   writeFileSync(rq, reqs.map((r) => `${r.idx} ${r.cell} ${r.facing} ${r.wall.p1} ${r.wall.p2} ${r.pos} ${r.at.x} ${r.at.y} ${r.at.z}`).join('\n'));
-  runGen(world, zone, '0,0,0,0', resolve(dir, 'layers-view.bin'), {
-    LIB_BUILD: `${e.x},${e.y},${e.under ? 1 : 0}`, LIB_BUILDOUT: resolve(dir, 'layers-build.bin'),
+  runGen(world, zone, '0,0,0,0', resolve(dir, `layers-view${tag}.bin`), {
+    // no entrance = the street
+    ...(e ? { LIB_BUILD: `${e.x},${e.y},${e.under ? 1 : 0}`, LIB_BUILDOUT: resolve(dir, `layers-build${tag}.bin`) } : {}),
     LIB_OBJ: '1', LIB_SPRITES: rq, LIB_SPRITEOUT: so,
   });
   const d = new Uint8Array(readFileSync(so)), n = 6 * PLANE_BYTES;
@@ -111,14 +113,14 @@ export function renderLayers(world: number, zone: number, e: Entrance, reqs: Lay
   const drawn = new Uint8Array(VIEW_W * VIEW_H);
   reqs.forEach((r, k) => {
     const a = d.subarray(2 * k * n, (2 * k + 1) * n), b = d.subarray((2 * k + 1) * n, (2 * k + 2) * n);
-    const wall = (r.cell & 0x3f) <= 7;
+    const wall = (r.cell & 0x3f) <= 7 && r.pos >= 0;
     for (let i = 0; i < drawn.length; i++) {
       let diff = 0;
       for (let p = 0; p < 6; p++) diff |= (a[p * PLANE_BYTES + (i >> 3)]! ^ b[p * PLANE_BYTES + (i >> 3)]!) & (0x80 >> (i & 7));
       drawn[i] = wall ? +(diff !== 0) : +(diff === 0);
     }
     const l = layerFrom(a, drawn);
-    if (l) out.set(layerKey(r.idx, r.cell, r.facing, r.wall), l);
+    if (l) out.set(keyOf(r), l);
   });
   return out;
 }
@@ -145,7 +147,7 @@ export function layerRequests(t: EngineTables, b: Interior): LayerRequest[] {
     const x = i % b.w, y = Math.floor(i / b.w) % b.h, layer = Math.floor(i / (b.w * b.h));
     const pos = (layer << bits) | (i % (b.w * b.h)), obj = (cell & 0x3f) > 7;
     for (let facing = 0; facing < 4; facing++) for (const idx of obj ? objIdx : wallIdx) for (let raise = 0; raise < (obj ? 2 : 1); raise++) {
-      const wall = { p1, p2, raise, thing };
+      const wall = { p1, p2, raise, thing, set: b.wall ?? 0, exit: b.start.facing };
       const key = layerKey(idx, cell, facing, wall);
       if (out.has(key)) continue;
       const [dx, dy, dz] = offsets[facing]![idx]!;

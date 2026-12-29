@@ -174,16 +174,54 @@ standalone fill-texture table). Prefix digit `0`-`3` = architectural style
 (`captiveII` opens `:%Liberation.FNT`, `:0CityVectors.x3g` etc. with the digit
 substituted).
 
-**EXVL** (**confirmed** as to the record size only): big-endian u16 count `n`,
-then `n` records of 16 bytes, then 0 to 74 further bytes (0 in 293 of 367
-chunks; meaning open). Over 38 files no chunk is shorter than `2 + 16n`, and
-words 4-7 of all 7,808 records are zero (a different stride would not give
-that). Words 0-2 are non-zero in 88-97% of records and read as coordinates,
-word 3 in 20% (**hypothesis**: x, y, z, flags).
+The harness's loader turns each `VCDO` into a block in memory: the chunk
+lengths inside become addresses at run time.
 
-`PLST`, `VSPR`, `VFTX`, `OFFS` and the EXVL tail are **not decoded**. The
-walker does not need them: it shows the objects as the game's own code and
-libraries draw them (next section).
+**EXVL** (**confirmed**): big-endian u16 count `n`, then `n` records of 16
+bytes, then 0 to 74 further bytes (0 in 293 of 367 chunks; meaning open).
+Words 4-7 of all 7,808 records are zero; words 0-2 read as x, y, z
+(**hypothesis**), word 3 as flags.
+
+**PLST** (**confirmed** framing): records, then u32 0. All 109 chunks tested
+(38 files) parse to the end this way: 1,938 records.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | u32 | record length, `36 + 2*(n+1)` (becomes a pointer to the next record when loaded) |
+| 4 | 8 | open |
+| 12 | u32 | colour: a value of `0x7F` or less is an index into the object's colour table, resolved by `vector.library` -48 (`+0x2FE`, loop at `+0x37A..+0x3C0`); larger values are used as they are (**code**) |
+| 16 | 4 | open |
+| 20 | u16 | flags: bits 0-2 primitive type (dispatch at `+0x3D4`), bit 9 colour by a second table (`+0x372`), bit 14 group end (`+0x3F0`); bits 8 and 12 are set while drawing |
+| 22 | 12 | open (reads as a bounding box) |
+| 34 | u16 | `n` |
+| 36 | u16 x (n+1) | vertex byte offsets into EXVL (16 x index; all 1,938 records land on a vertex; 1,743 end where they start) |
+
+`VSPR`, `VFTX`, `OFFS`, the colour table's encoding and the EXVL tail are
+**not decoded**. The walker does not need them: it shows the objects as the
+game's own code and libraries draw them.
+
+### The red panel (2026-12-25) — a real object: the way out
+
+The flat red picture that fills the view is the exit door (window value
+`0x13`, handler `+0x267FE`, object pointer `(2296,A5)+40` = object 5 of
+`0RoomVectors.x3g`) drawn on the **party's own square**, a square the game
+never shows (stepping on it leaves the building; random check poses stood
+there). The same door is red at every distance, to scale. Its leaf is PLST
+record 0 (colour `0x00000035`, flags `0x1100`). Changing that record's colour
+word in the harness's memory changes the leaf (`0x12`: a mixed texture;
+`0x00120035`: colour 0), and nothing else. So the colour is data; which of the
+64 palette entries a given table value yields is not decoded.
+
+### The blitter model (2026-12-25)
+
+`emu/test_blitter.py` checks `blitter.h` against a reference written from the
+Hardware Reference Manual's description on made-up register sets: area mode
+(channels, minterm, masks, both shifts in both directions, modulos, both
+fills with carry in) 1,500/1,500 equal, line mode (manual set-up, all octants,
+one-dot) 1,500/1,500, null control 1/300. Not covered: BZERO, the B data
+register path with channel B off and a shift, register write-back after a
+line, DMA timing. The pattern phase of textured lines follows the model, not
+an independent reading.
 
 ### Vector objects indoors (2026-12-25) — **confirmed** (the walker's composite equals the game's)
 
@@ -204,6 +242,10 @@ The **object list** BuildingGen leaves at `(8098,A5)`: u16 count, then
 `{u16 cell, u8 id, u8 flags}`. The game takes the first entry of a cell
 (`+0x26AFE`, `+0x27B68`). Indoor walls of other types draw no object.
 
+The way out is turned by the building's entry facing (`(7580,A5)`, read at
+`+0x267FE`): without that in the key, 320 entries differed between two
+buildings of one pair.
+
 **Layers.** `buildings.ts` `renderLayers` draws one window entry at a time,
 from a party position that shows it: an object slot over an all-set and an
 all-clear backdrop (drawn pixels = those equal in both), a wall fitting as the
@@ -218,15 +260,40 @@ Null controls: without layers 215 equal (the views with no object in sight),
 with the next facing's layers 201. Closed and opened doors are both exported. World 0 zone 2 (3 more types): 600
 of 600 again (without 211, turned 192). Through the exported files and the
 walker's decoders: 400 of 400 on 4 buildings of zone 8 (without layers 132).
-**Export:** `export-objects.ts 0 <zone>` adds to
-`objects-w<W>z<Z>-<set>.json`; so far 15 of zone 8's buildings (13 files,
-24 MB). The buildings file carries each object list (`things`).
+**Export:** `export-objects.ts 3` draws one file per (building type, room)
+pair of world 0 (25 pairs over 1,030 buildings, style-0 sets in every zone),
+`objects-w0-<type>-<room>.lay`, gzipped JSON. A pair's pictures do not depend
+on the wall set for object slots (320 differences seen between two buildings
+were all the way out, see above). `verify-objects.ts files` checks exported
+files on buildings other than the ones that filled them. With all 25 pairs
+exported (2026-12-29; 10 buildings x 60 poses, seeds 1-3) that gives 594, 590
+and 600 of 600 equal; a differing view differs in up to 846 of 14,400 bytes
+(worst building 52/60). So a key does not always decide an indoor picture;
+cause **open**.
 What is **not** independent: the reference uses the same blitter emulation, so
 this proves the layering, not the emulation. The pictures show framed doors,
 lifts and furniture; no comparison with a real machine or screenshot.
 
-Not covered: animation (a door swings open in the game), droids and people,
-and the street's objects.
+Not covered: animation (a door swings open in the game), droids and people.
+
+### Street objects (2026-12-25) — **rendered**, near-equal to the game
+
+Outdoors the same two sources: object slots through `(2012)` table `+0x26C16`
+and, on walls of type 1 and 2 with plane-1 bits 2-3 set, the door or sign of
+`+0x27C5C`. `street.ts` names the pictures: `(slot, window value, facing)`,
+plus planes 1 and 2 for types 1, 2, `0x0D`, `0x0E`, `0x11`-`0x13`, `0x15`, and
+for walls the cell's height. Types `0x0C`, `0x0F`, `0x10` draw nothing without
+window bits 6-7 (items, `+0x26DA4`). A wall's object is drawn with the wall
+blit (`+0x259F8`) skipped, so its mask is not lost where it has the wall's
+colour (the first version took the difference with the wall and was wrong on
+81 of 600 views).
+
+`export-objects.ts street` writes `objects-w0z<N>-street.lay` (zone 8: 140,533
+keys, 9,803 pictures, about 2.5 MB). **Check** (`verify-objects.ts street 8
+600`): 578 of 600 views equal the game's, the other 22 differ in 20 bytes of
+14,400 at most; without layers 222, next facing 223. The layers of the failing
+views checked one by one are right, so the rest is in how overlapping objects
+combine; cause **open**.
 
 ### Audio
 - `Samples.BIN`, `Samples0/1.BIN`: u16 count + count × `FORM 8SVX`

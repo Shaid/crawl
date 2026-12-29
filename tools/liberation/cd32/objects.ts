@@ -49,18 +49,30 @@ export function blitLayer(view: Uint8Array, l: Layer): void {
  * object slot also whether the party stands on a stair (the handlers compare
  * the cell's layer with the party's).
  */
-export interface WallData { p1: number; p2: number; raise: number; /** the cell's entry in the building's object list */ thing: number }
+export interface WallData {
+  p1: number; p2: number; raise: number;
+  /** the cell's entry in the building's object list */
+  thing: number;
+  /** the building's wall set: a fitting's picture is taken off that wall */
+  set: number;
+  /** the building's entry facing (7580,A5): the way out (type 0x13) is turned by it (+0x267FE) */
+  exit: number;
+}
 /** Indoors the only wall with an object of its own is type 5 with a list entry (+0x27B46). */
 export const hasWallObject = (cell: number, thing: number) => (cell & 0x3f) === 5 && thing !== 0;
 
 export const layerKey = (idx: number, cell: number, facing: number, wall?: WallData) => {
   const base = `${idx},${cell & 0x7f},${facing & 3}`;
   if (!wall) return base;
-  if ((cell & 0x3f) > 7) return `${base},${wall.p1},${wall.p2},${wall.raise},${wall.thing}`;
-  return hasWallObject(cell, wall.thing) ? `${base},${wall.thing}` : base;
+  if ((cell & 0x3f) > 7) return `${base},${wall.p1},${wall.p2},${wall.raise},${wall.thing}${(cell & 0x3f) === 0x13 ? `,e${wall.exit}` : ''}`;
+  return hasWallObject(cell, wall.thing) ? `${base},${wall.thing},w${wall.set}` : base;
 };
 
-/** The layers of one room set as exported (export-objects.ts): distinct pictures, and key -> picture (-1 = nothing drawn). */
+/**
+ * The layers of one (building type, room) pair as exported (export-objects.ts),
+ * shared by every building of world 0 with that pair: distinct pictures, and
+ * key -> picture (-1 = nothing drawn). Stored gzipped.
+ */
 export interface LayerFile { layers: Array<{ x: number; y: number; w: number; h: number; pix: string }>; keys: Record<string, number> }
 
 export function decodeLayers(f: LayerFile): Map<string, Layer> {
@@ -68,6 +80,16 @@ export function decodeLayers(f: LayerFile): Map<string, Layer> {
   const out = new Map<string, Layer>();
   for (const [k, i] of Object.entries(f.keys)) if (i >= 0) out.set(k, pics[i]!);
   return out;
+}
+
+/** The bytes of a layer file -> the file; a server may already have inflated them. */
+export async function readLayerFile(bytes: Uint8Array): Promise<LayerFile> {
+  let text: string;
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    const inflated = new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream('gzip'));
+    text = await new Response(inflated).text();
+  } else text = new TextDecoder().decode(bytes);
+  return JSON.parse(text) as LayerFile;
 }
 
 /** Add rendered requests to a layer file, sharing equal pictures. */
@@ -83,5 +105,5 @@ export function addLayers(f: LayerFile, keys: string[], rendered: ReadonlyMap<st
   }
 }
 
-/** The file a building's layers live in: the wall set plus the room object sets (+0x24EE2). */
-export const layerSet = (b: { wall: number; type: number; room: number }) => `${b.wall}-${b.type}-${b.room}`;
+export const layerSet = (b: { type: number; room: number }) => `${b.type}-${b.room}`;
+export const layerFileName = (world: number, set: string) => `objects-w${world}-${set}.lay`;

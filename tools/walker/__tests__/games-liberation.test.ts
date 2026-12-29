@@ -291,10 +291,11 @@ describe('Liberation object layers (synthetic)', () => {
     expect(layerFrom(view, new Uint8Array(192 * 100))).toBeNull();
   });
   it('keys a wall by the object list only for type 5; an object slot by its cell data', () => {
-    const w = { p1: 1, p2: 2, raise: 0, thing: 0x102 };
-    expect(layerKey(3, 0x85, 1, w)).toBe('3,5,1,258');
+    const w = { p1: 1, p2: 2, raise: 0, thing: 0x102, set: 7, exit: 3 };
+    expect(layerKey(3, 0x85, 1, w)).toBe('3,5,1,258,w7');
     expect(layerKey(3, 0x01, 1, w)).toBe('3,1,1');
     expect(layerKey(3, 0x20, 1, w)).toBe('3,32,1,1,2,0,258');
+    expect(layerKey(3, 0x13, 1, w)).toBe('3,19,1,1,2,0,258,e3');
   });
   it('shares equal pictures in a layer file and remembers empty ones', () => {
     const f: LayerFile = { layers: [], keys: {} };

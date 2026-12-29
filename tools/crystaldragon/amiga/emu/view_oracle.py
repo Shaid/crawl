@@ -25,6 +25,7 @@ VIEW_FN = BASE + 0x1DFE0
 WORLD = 0x200000
 SETMEM = 0x400000
 SCREEN = 0x600000
+ITEMS = 0x6C0000
 CHIP = 0x700000
 ZERO = 0x780000
 STACK = 0x7F0000
@@ -267,7 +268,21 @@ class Game:
         mu.mem_write(A5 - 768, bytes(t[p:p + 512]))
         self.var(4308, level)
         self.load_sets(lv)
+        self.load_items()
         self.loaded_level = level
+
+    def load_items(self):
+        """File 14 (item graphics, `SA`) at 1812(A5), file 15 (y table) at L1700, as +0x1182A does
+        (file 13, loaded first, only leaves its frame count at 1864(A5))."""
+        with open(os.path.join(SETS, '14.bin'), 'rb') as f:
+            s = f.read()
+        with open(os.path.join(SETS, '13.bin'), 'rb') as f:
+            icons = f.read()
+        self.mu.mem_write(ITEMS, s)
+        self.var(1812, ITEMS, 4)
+        # 1864(A5) = frame count, 4448.. the held item: none
+        self.var(1864, (struct.unpack_from('>I', icons, 2)[0] >> 2) - 2)
+        self.mu.mem_write(BASE + 0x22280, read('15'))
 
     def load_sets(self, lv):
         addr = SETMEM
@@ -311,7 +326,7 @@ class Game:
         if pc != STOP:
             raise RuntimeError('did not return, pc=%x (+%x)' % (pc, pc - BASE))
 
-    def render(self, area, x, y, facing, frame=0, patches=()):
+    def render(self, area, x, y, facing, frame=0, patches=(), light=100):
         """The dungeon view; returns the five 8000-byte screen planes."""
         mu = self.mu
         self.custom = {}
@@ -325,7 +340,7 @@ class Game:
         self.var(4314, y)
         self.var(2176, facing)
         self.var(42, frame)
-        self.var(2194, 100)  # light level; negative = darkness (view cleared)
+        self.var(2194, light & 0xFFFF)  # light level; negative = darkness (view cleared)
         for a, b in patches:
             mu.mem_write(BASE + a, b)
         mu.ctl_flush_tb()

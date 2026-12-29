@@ -86,18 +86,20 @@ harness and ported; code = read in the disassembly; hyp = role guessed from a pa
 | codecs | `+0x0004`, `+0x0746` | `Unpack` (`SA`/`SF` done), `SQ` | confirmed / not traced |
 | view | `+0x1DFE0`, `+0x1E0B4`, `+0x1E172`, `+0x1E584` | view set-up, view cells, painter, walls | confirmed |
 | view | `+0x1F7AC`, `+0x1F968`, `+0x1FFC8`, `+0x20260` | face draw, absolute face, wall decorations, doors | confirmed |
-| view | `+0x1FAA0`, `+0x2018E` | floor items and monsters, alcove items | code (role only) |
+| view | `+0x1FAA0`..`+0x1FF7A`, `+0x13BF6` | floor items | confirmed |
+| view | `+0x20720`..`+0x2109C`, `+0x2018E` | monsters, alcove items | code (role only) |
 | blit | `+0x12FE2`, `+0x1307C`, `+0x14290`, `+0x142D4`, `+0x14384` | blitters and slot put | confirmed through the view |
 | movement | `+0x0E9AE`..`+0x0F954` (commit `+0x0F94E`, bump `+0x0F7D4`) | step, turn, strafe, cell rules | confirmed (cell rules) |
 | movement | `+0x146C8` | cell lookup with redirect | confirmed |
 | passages | `+0x0EB28`, `+0x0EC3E` | stairs, level change | confirmed outcome / code |
-| triggers | `+0x103A6`..`+0x1068E`, `+0x0FCB6`..`+0x0FD94` | floor plates, buttons and locks on the party's cell | hyp |
+| triggers | `+0x103AE`, `+0x0DD08`, `+0x0DBF8`, `+0x10456`..`+0x10A74` | plate, button, lock press; action interpreter | confirmed |
+| ticks | `+0x1D8CE`..`+0x1DA34`, `+0x1DBC4`..`+0x1DFBE` | door movement, delayed actions | confirmed |
+| triggers | `+0x10B0C`, `+0x1AF8E`, `+0x1C43E` | other callers (items, alcoves) | code (roles only) |
 | damage | `+0x4F02`, `LAB_1159` | party loops reached from traps | hyp |
 | automap | `+0xC19A` | area bounds | code |
 | sound | `+0x29CDA` | sound call | code |
 | random | `1900(A5)` * `0x4B` | random word | code |
 | combat, items, character record, spells, time | not located | | |
 
-Next harness round: the triggers and record lists (they decide every door that opens), then the
-character record and combat.
+Next harness round: monsters and alcove items in the view, then the character record and combat.
 

@@ -22,3 +22,9 @@ D1 = palette destination (SC only). Returns the unpacked size in D0. Result 2026
 `../__tests__/rules.test.ts` checks. They need the user's files under `data/` and a Python with
 `unicorn` (for example `tools/mm2/rules_oracle/.venv`). Set files are cached decoded in
 `build/cache/crystaldragon/sets/`.
+
+`trigger_oracle.py [--lo 0 --hi 23] --out ../vectors/triggers.json` hashes, per level, the record
+area after every button, plate or lock use and every tick (`../__tests__/triggers.test.ts`). The full run takes a few seconds.
+
+`items_oracle.py LO HI PART.json` and `--merge ../vectors/items.json PART...` hash, per level, views with
+floor items (`../__tests__/items.test.ts`); run `dump_sets.ts` first. About a minute in three parts.

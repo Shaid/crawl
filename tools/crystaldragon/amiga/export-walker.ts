@@ -6,6 +6,7 @@
  *   levels.json     23 levels: the decoded level file, its 27 set ids, areas and start cells;
  *                   the new game's start pose from file c4
  *   sets/<id>.json  each used `.SCR` set (decoded `SA`) and its companion table (file id+1)
+ *   items.json      floor items: the new game's object block, set 14, the y table of file 15
  *   npx tsx tools/crystaldragon/amiga/export-walker.ts
  * Spec: docs/crystaldragon/amiga/data-structure.md.
  */
@@ -15,7 +16,7 @@ import { assetRoot, writeJson } from '../../shared/asset-paths.ts';
 import { unSF } from './codec.ts';
 import { exeTables, lookup, regions, GRID_BASE, type CdRegion } from './scene.ts';
 import { step } from './movement.ts';
-import { readData, readExe, readLevel, readNameIds, slotNames, loadSet, fileName, levelFileId } from './load.ts';
+import { readData, readExe, readLevel, readNameIds, slotNames, loadSet, loadItems, fileName, levelFileId } from './load.ts';
 
 export const A5_BASE = 0x229e4; // LEA LAB_17C0,A5 at +0x2E30
 export const PALETTE_A5 = 500;
@@ -77,6 +78,10 @@ export function exportWalker(): { levels: number; areas: number; sets: number } 
     const s = loadSet(id);
     writeJson(resolve(root, 'sets', `${fileName(id)}.json`), { id, name, data: b64(s.data), table: b64(s.table) }, false);
   }
+  const items = loadItems();
+  writeJson(resolve(root, 'items.json'), {
+    objects: b64(items.objects), set: b64(items.set.data), iconFrames: items.iconFrames, ypos: b64(items.ypos),
+  }, false);
   return { levels: levels.length, areas: areaCount, sets: used.size };
 }
 

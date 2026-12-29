@@ -3,10 +3,11 @@
  * routine (hunk 0 +0x1DFE0 .. +0x2044C and the blit helpers +0x12FE2, +0x1307C, +0x14290, +0x142D4),
  * static layers only: floor and ceiling, walls with their clipped alternates and the game's
  * occlusion masks, wall / floor / door decorations, locks, door frames, doors, stairs and the
- * see-through and teleport cells. Floor items, monsters and effects are not drawn.
+ * see-through and teleport cells, and the floor items. Monsters, alcove items and effects are not
+ * drawn.
  *
  * It is checked pixel for pixel against the game's own routine run under Unicorn with a software
- * blitter (tools/crystaldragon/amiga/emu/view_oracle.py, items and monsters patched out there too).
+ * blitter (tools/crystaldragon/amiga/emu/view_oracle.py; items_oracle.py with the items in).
  * All tables come from the user's executable and level files at run time.
  */
 import { composeFrame, TRANSPARENT, type CdFrame } from './sets.ts';
@@ -40,6 +41,12 @@ export const EXE_TABLES = {
   spin: [0x0e9b2, 24], // LAB_09A9
   maskA: [0x21388, 120], // LAB_16F9
   maskB: [0x21400, 90], // LAB_16FA
+  itemSides: [0x2060e, 12], // LAB_16DD: by view cell
+  itemOrder: [0x2061a, 16], // LAB_16DE: list number per facing and screen quadrant
+  itemDoor: [0x2062a, 16], // LAB_16DF
+  itemScale: [0x2063a, 28], // LAB_16E0: (size, spread) per distance
+  itemX: [0x21276, 192], // LAB_16F8 and the words before it: screen x by (view cell - 1) * 8 + quadrant
+  itemDir: [0x1ff7c, 12], // LAB_16A2: spread direction by view cell
 } as const;
 export type CdExeTables = Record<keyof typeof EXE_TABLES, Uint8Array>;
 
@@ -60,11 +67,25 @@ export interface CdScene {
   level: Uint8Array;
   sets: CdSets;
   exe: CdExeTables;
+  /** floor items: absent = not drawn */
+  items?: CdItems;
+}
+
+export interface CdItems {
+  /** the game's 32 KB object block (from the game state); item records are 16 bytes from 0x4000 */
+  objects: Uint8Array;
+  /** file 14 (`SA`): five sizes per item kind */
+  set: CdSet;
+  /** frames of file 13 (the inventory pictures), whose low byte the drawer compares (+0x1FD70) */
+  iconFrames: number;
+  /** file 15: y per distance (32 rows apart) and kind */
+  ypos: Uint8Array;
 }
 
 const be16 = (d: Uint8Array, o: number) => ((d[o]! << 8) | d[o + 1]!) & 0xffff;
 const s16 = (d: Uint8Array, o: number) => (be16(d, o) << 16) >> 16;
 const s8 = (v: number) => (v << 24) >> 24;
+const s16v = (v: number) => (v << 16) >> 16;
 const be32 = (d: Uint8Array, o: number) => ((be16(d, o) << 16) | be16(d, o + 2)) >>> 0;
 
 /** A looked-up cell: offsets of the effective record and, for a redirect, of the grid record. */
@@ -201,6 +222,8 @@ export function viewMasks(scene: CdScene, cells: Array<CellRef | null>, facing: 
 export interface RenderOpts {
   /** the game's frame counter 42(A5): animates teleport cells and type 0x11 decorations */
   tick?: number;
+  /** 2194(A5): the party's light; negative = no light, the view is blank */
+  light?: number;
 }
 
 /** Render the view as 146x116 palette indices. */
@@ -210,6 +233,7 @@ export function renderScene(scene: CdScene, area: number, x: number, y: number, 
   const out = new Uint8Array(VIEW_W * VIEW_H);
   out.fill(7, 0, VIEW_W * 115); // +0x1DFEC clears 115 rows to colour 7
   const parity = ((facing >> 1) + area + x + y) & 1;
+  if ((opts.light ?? 100) < 0) return out; // +0x1E1B4 and +0x1F5DA
   const cells = viewCells(lv, area, x, y, facing);
   const { d4, d5, d6 } = viewMasks(scene, cells, facing);
 
@@ -389,21 +413,105 @@ export function renderScene(scene: CdScene, area: number, x: number, y: number, 
     if (fw >= 0) decor(set, fw, e + 2 + 32 + 4 * at);
     return d1;
   };
-  /** LAB_166C: floor decorations of view cell `ci` */
+  // ---- floor items (+0x1FAA0) --------------------------------------------
+  /** The items of one of a cell's four lists, on view cell `ci`; `slot` = its place on screen. */
+  const itemList = (ci: number, head: number, slot: number, side: number) => {
+    const it = scene.items!;
+    const d0 = (side + s8(exe.itemSides[ci]!)) & 0xffff;
+    if (s16v(d0) < 0) return;
+    const dist = 2 * d0; // byte offset of the (size, spread) pair
+    const xi = 16 + 2 * ((ci - 1) * 8 + slot);
+    const x0 = (be16(exe.itemX, xi) << 16) >> 16;
+    if (x0 < 0) return;
+    const size = be16(exe.itemScale, dist), spread = be16(exe.itemScale, dist + 2);
+    const obj = (at: number) => it.objects[0x4000 + at]!;
+    const frames = it.iconFrames;
+    // a kind appears at most twice: once per parity of its count in the list
+    const odd = new Set<number>(), shown = [new Set<number>(), new Set<number>()];
+    const found: Array<{ at: number; kind: number; first: boolean }> = [];
+    for (let at = head, guard = 0; at && guard < 512; guard++) {
+      let kind = (obj(at) >> 2) - 1;
+      if (kind >= 0) {
+        if (kind === 0x3e && obj(at + 2) > (frames & 0xff)) kind++;
+        const first = !odd.has(kind);
+        if (first) odd.add(kind); else odd.delete(kind);
+        const seen = shown[first ? 0 : 1]!;
+        if (!seen.has(kind)) { seen.add(kind); found.push({ at, kind, first }); }
+      }
+      at = (((obj(at) << 8) | obj(at + 1)) << 4) & 0x3ff0;
+    }
+    for (let i = found.length - 1; i >= 0; i--) {
+      const f = found[i]!;
+      const bit1 = f.first ? !odd.has(f.kind) : odd.has(f.kind);
+      const n = bit1 ? 1 : 0;
+      const dx = ((n * spread + 0x10) & 0xffff) >>> 5;
+      const dir = s8(exe.itemDir[ci]!);
+      const sx = dir < 0 || (dir === 0 && x0 >= 0x51) ? x0 - dx : x0 + dx;
+      const k = (obj(f.at) & 0xfc) / 4 - 1;
+      const sy = (((n * spread + 0x20) & 0xffff) >>> 6) + it.ypos[32 * d0 + k]!;
+      const fr = frameOf(it.set, be32(it.set.data, 2 + 4 * (5 * k + size)), false);
+      if (!fr) continue;
+      const w = be16(it.set.data, be32(it.set.data, 2 + 4 * (5 * k + size)));
+      blit(fr, 80 + sx - ((w - 1) >> 1), sy - fr.h, 0, Math.min(fr.h, 115 - (sy - fr.h)));
+    }
+  };
+
+  /** +0x1FAA0 without the monsters: the four lists of a cell, far to near */
+  const cellItems = (ci: number) => {
+    if (!scene.items) return;
+    const c = cellAt(ci)!;
+    const a = c.eff + 2, w = (k: number) => be16(lv, a + 2 * k);
+    const head = (src: number) => (src === 0 ? (w(0) << 6) | ((((w(1) << 6) | (w(1) >> 10)) & 0x30))
+      : src === 1 ? w(1)
+        : src === 2 ? ((((w(1) >> 6) | (w(1) << 10)) & 0x3c00) | (w(2) >> 6))
+          : w(2) << 4) & 0x3ff0;
+    const t = be16(lv, c.eff) & 7;
+    /** list `src` at screen quadrant `q` */
+    const list = (q: number, src: number) => {
+      const h = head(src);
+      if (h) itemList(ci, h, q & 3, (q & 2) * 2);
+    };
+    /** a door or passage cell's list between its two halves, at place `slot` */
+    const middle = (slot: number, side: number) => {
+      const h = w(1) & 0x3ff0;
+      if (h) itemList(ci, h, slot, side);
+    };
+    if (t < 5) {
+      const d1 = facing * 4 + 3;
+      for (const q of [d1, d1 - 1, d1 - 2, d1 - 3]) list(q, exe.itemOrder[q]!);
+      return;
+    }
+    const shape = exe.itemDoor[facing * 4 + ((be16(lv, c.eff) >> 7) & 3)]! - 5;
+    if (shape < 0) { list(3, 2); list(2, 3); middle(4, 0); return; }
+    if (shape === 0) { list(3, 3); middle(5, 2); list(1, 2); return; }
+    if (shape === 1) { list(2, 2); middle(6, 2); list(0, 3); return; }
+    middle(7, 4); list(0, 2); list(1, 3);
+  };
+
+  /** LAB_166C: floor decorations of view cell `ci`, then (+0x1FA5C) what lies on it */
   const floorExtras = (ci: number) => {
     if (bit(d4, ci)) return;
     const c = cellAt(ci);
     if (!c) return;
     const w0 = be16(lv, c.eff), t = w0 & 7;
-    if ((t & 1) || t === 4) return;
-    if (t < 4 && ((w0 & 0x80) || (w0 & 0x1000))) return;
+    if (t & 1) return;
+    if (t === 4) return cellItems(ci);
+    if (t < 4 && (w0 & 0x80)) {
+      // a redirected cell with monsters: items only if its grid record says so
+      if (c.orig && be16(lv, c.orig) & 0x10) cellItems(ci);
+      return;
+    }
+    if (t < 4 && (w0 & 0x1000)) return cellItems(ci);
     const b = lv[c.eff + 2]!;
-    if (!b || (b & 3)) return;
-    const a = LISTS.floorDecor + ((((b - 4) & 0xffff) << 3) & 0xffff);
-    if (!lv[a]) return;
-    if (!lv[a + 1]) return;
-    const d1 = floorDecorAt(lv[a + 1]! - 1, ci, w0 & 0xff00);
-    if (lv[a + 2]) floorDecorAt(lv[a + 2]! - 1, ci, d1);
+    if (b && (b & 3) === 1 && b & 0x80 && (opts.light ?? 100) < 11) return;
+    if (b && !(b & 3)) {
+      const a = LISTS.floorDecor + ((((b - 4) & 0xffff) << 3) & 0xffff);
+      if (lv[a] && lv[a + 1]) {
+        const d1 = floorDecorAt(lv[a + 1]! - 1, ci, w0 & 0xff00);
+        if (lv[a + 2]) floorDecorAt(lv[a + 2]! - 1, ci, d1);
+      }
+    }
+    cellItems(ci);
   };
 
   // ---- doors ---------------------------------------------------------------

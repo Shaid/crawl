@@ -18,10 +18,10 @@ const CACHE = resolve('build/cache/liberation');
 
 export function runGen(world: number, zone: number, views?: string, viewOut?: string, extra: Record<string, string> = {}): { zone: CityZone; wall: number; cmap: number } {
   mkdirSync(CACHE, { recursive: true });
-  const out = resolve(CACHE, `w${world}z${zone}.bin`);
+  const out = resolve(CACHE, `w${world}z${zone}${process.env.LIB_TAG ?? ''}.bin`);
   const env = { ...process.env, ...extra } as Record<string, string>;
   if (views) { env.LIB_VIEWS = views; env.LIB_VIEWOUT = viewOut!; }
-  execFileSync(resolve(CACHE, 'gen'), [DATA, String(world), String(zone), out], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  execFileSync(process.env.LIB_GEN ?? resolve(CACHE, 'gen'), [DATA, String(world), String(zone), out], { env, stdio: ['ignore', 'ignore', 'pipe'] });
   const b = new Uint8Array(readFileSync(out));
   const pb = b.subarray(0x3000, 0x3000 + 1200);
   const s = (pb[32]! << 8) | pb[33]!;

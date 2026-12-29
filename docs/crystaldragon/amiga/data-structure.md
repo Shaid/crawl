@@ -263,6 +263,9 @@ Traced from `+0x1E172` (`LAB_15A0`) onward; ported in `tools/crystaldragon/amiga
   colours 1-7, doors 17-31. Colours 12-15 hold `$00F` placeholders in the shipped executable
   (nothing in the view sets observed uses them). Other tables at `A5+68/132/196/…/692` are the
   intro, menu and automap (`+564`, `+0x9EF8`) palettes.
+- **Character generator screen** (the title art): `+0x1CCE` loads `data/0d` (`SP`) and unpacks it
+  with `Unpack`; its first 5 x 8,000 bytes are sequential planes of 320x200, coloured by the 32
+  words at `A5+372` (`+0x1D94`). **Rendered** (2026-12-29, the game's unpacker under musashi).
 
 The walker draws back to front (painter order) instead of reproducing the occlusion bitmasks,
 and does not use the clipped alternates; it draws nothing beyond row 3.
@@ -308,15 +311,58 @@ end at `0xB4AE` (loader `+0x3D2E`, confirmed by size).
 
 (The other pointers, 2292-2336, are set at `+0x2EF0`...`+0x2FF8`; their records are not decoded.)
 
-**Triggers: first reading (2026-12-25, code, not run).** The floor-plate branch (`+0x103A6`) picks an
-8-byte floor record at `2448(A5)`; if its flag byte is 0 and the action byte at +3 is non-negative
-with bit 1 clear, it runs the shared trigger routine `+0x103E0`. That routine (also reached from
-`+0x10B0C`, `+0x1C43E`, and its inner part `+0x10456` from `+0x1AF8E`, `+0x1DBBE`, `+0x1DF9C`)
-reads an action byte and a kind byte. Kinds of 12 and more walk a chain of 6-bit record numbers into
-the wall (`2452`), floor (`2448`), lock-list (`2460`) and decoration (`2464`) lists, toggling bit 4
-or 7 there; kinds below 12 name one target (below 7: through a far lookup `+0x0E4C` family; 7: a
-door record; 8-11: one of the four lists), and an entry can be queued in a 20-entry table at
-`2292(A5)`. Porting it needs a memory-compare harness around `+0x103E0`; none exists yet.
+**Triggers (2026-12-25, confirmed: `triggers.ts` against the game's routines, amiga/emu/
+trigger_oracle.py).** 459 referenced records of the 23 levels, each used up to three times with the
+ticks in between: 11,951 steps leave the level's record area (`+0x360..+0xB140`) and the re-check
+list byte-equal; leaving the tick out breaks more than 100 cases. The noise routine `+0x10B40`, the
+sound call, the item hand-over and the wall launchers (`+0x1DA3A`) are stubbed and not ported.
+
+> **Correction:** the earlier first reading called the floor records 8 bytes and the queue 20
+> entries of 18 bytes. The floor list is indexed on an 8-byte grid but a record spans 32 bytes, and
+> the queue is 20 slots of 20 bytes of which the tick reads only the first 20 ten-byte entries (the
+> first 10 slots).
+
+| Source | Where the cell names it | Entered at |
+|---|---|---|
+| floor plate | cell type 0, 2 or 6, byte 2 low bits 0: list `2448` + ((byte2 & 0xFC) - 4) * 8; record byte 0 must be 0, byte 3 bits 7 and 1 clear | `+0x103AE` |
+| wall record | type 1: two 6-bit numbers per face in bytes 2-7; type 3: byte 2 (face in bits 6-7). List `2452`, 32 bytes; byte 0 = kind | `+0x0DC44` |
+| door button | door cell byte 3 low nibble, list `2464` | `+0x0DD08` |
+| door lock | door cell byte 3 high nibble, list `2460` | `+0x0E286` (needs the item) |
+
+Wall-record kinds: 1 and 3-6 are buttons (6 has a short cool-down), 2 a slot for one item, 0 a
+use-an-item spot, 11-16 alcoves, launchers, messages and the like.
+
+A record's flags byte is at `+3` (bit 7 = spent, bit 6 = pressed, bit 4 = run both entries, bit 3 =
+run the second, bit 2 = bit 7 follows the press). Two 14-byte action entries start at `+5` and
+`+19`: flags, kind + 1, target (below 7: area byte, x word, y word; else a record offset word),
+delay word, second-half delay word, two value bytes (flag bit 4 picks which). Kinds 0-6 mask and
+set one byte of a grid cell, 7 orders a door, 8-11 set or toggle bits of a wall, floor, door-button
+or lock record, 12 and more first test a list of records.
+
+**Queue and doors.** A delayed action is a 10-byte entry (count, kind, target, mask, value); each
+tick counts it down. A wall cannot close on the party or on a marked object: the action is queued
+again with two ticks. An ordered door goes into a 24-word list; byte 7 is its direction and byte 4
+its phase, which goes up by 2 a tick until `0x24` (byte 7 negative) or back to 0.
+The number of ticks per second is not known (hyp: the walker uses 25).
+
+**Floor items (2026-12-25, confirmed: 539 views equal to the game's renderer, 162 of which differ
+with the items left out).** The game state's 32 KB object block holds 16-byte item records from
+`+0x4000`; a record's byte 0 >> 2 is its kind + 1 and its word 0 bits 0-9 the next record. A floor
+cell (types 0, 2, 4, 6) holds four list heads packed into words 1-3 (10 bits each, unit 16 bytes),
+one per quarter of the cell; a door or passage cell shows its own lists by the side it is seen from
+(`+0x1FAA0`). Pictures: file **14** (`SA`, at `1812(A5)`), frame = (kind - 1) * 5 + size; file 13
+loads first and gives only its frame count here; y positions are file 15; x, sizes and the spread of
+a second item of the same kind are executable tables (`+0x2063A`, `+0x21286`, `+0x1FF7C`). A kind
+shows at most twice in one list. The drawer is `+0x13BF6` (bottom-anchored, centred).
+
+**Light.** `2194(A5)` negative: the whole view is colour 7 (confirmed). From 0 to 10 the barrier
+cells with byte 2 low bits 1 and bit 7 become magic darkness (code, not ported).
+
+**Door animation** is the door phase (byte 4 of the record); the view samples compared above run the
+phases 0, 8, 12, 16, 20, 30, 36 and 48.
+
+Still not drawn: monsters (`+0x20720`..`+0x2109C`, from the redirected cell records), items in
+alcoves (`+0x2018E`).
 
 **Cell type = word 0 & 7** (type 5 with other bits is a redirect to the real record):
 

@@ -17,6 +17,7 @@
  * captiveII by `engine-tables.ts`) and per-wall-set sprite banks.
  */
 
+import { blitLayer, type Layer } from './objects.ts';
 export const VIEW_W = 192;
 export const VIEW_H = 100;
 export const ROW_BYTES = 24;
@@ -283,10 +284,14 @@ export function blit(view: Uint8Array, s: Sprite, rec: DrawRec, mode: Mode, t: E
  * city type handlers of +0x27BBA. Vector objects (negative slot words, the
  * type 1/2 door/sign extras) are not drawn.
  */
-export function composeView(t: EngineTables, bank0: Sprite[], win: Uint8Array, phase = 0, backdrop?: Uint8Array): Uint8Array {
+export function composeView(t: EngineTables, bank0: Sprite[], win: Uint8Array, phase = 0, backdrop?: Uint8Array, objects?: ReadonlyMap<number, Layer>): Uint8Array {
   const view = backdrop ? backdrop.slice(0, PLANE_BYTES * 6) : new Uint8Array(PLANE_BYTES * 6);
   for (const e of t.slots) {
-    if (e.obj || !e.rec) continue;
+    const layer = objects?.get(e.idx);
+    if (e.obj || !e.rec) {
+      if (layer) blitLayer(view, layer);
+      continue;
+    }
     const d5 = win[e.idx]!;
     if (d5 > 7) continue;
     if (e.nbr >= 0 && win[e.nbr]! <= 8) continue;
@@ -297,6 +302,7 @@ export function composeView(t: EngineTables, bank0: Sprite[], win: Uint8Array, p
       case 6: blit(view, s, e.rec, 1, t, e.tex, phase); break;
       default: blit(view, s, e.rec, -1, t); break;
     }
+    if (layer) blitLayer(view, layer);
   }
   return view;
 }

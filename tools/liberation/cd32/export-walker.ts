@@ -10,7 +10,7 @@
  *   walls/<NN>.json  bank 0 (static view) of WallNN.VGM: 42 AmSp sprites (4 planes + mask)
  *   buildings-w<W>z<Z>.json  every building entrance's interior as captiveII's entry sequence +
  *                    BuildingGen leave it: size, cell planes, start pose, locked doors, wall set, palette
- *   objects-w<W>z<Z>-<set>.json  the vector objects of those interiors (export-objects.ts, run apart)
+ *   objects-w<W>-<type>-<room>.lay  the vector objects of those interiors (export-objects.ts, run apart)
  *
  *   npx tsx tools/liberation/cd32/export-walker.ts
  * Spec: docs/liberation/cd32/data-structure.md.

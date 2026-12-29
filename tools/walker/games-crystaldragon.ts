@@ -5,19 +5,28 @@
  * closed doors, one-sided door faces, spinners, barriers, teleports, level passages). Both are
  * checked against the executable's own routines (amiga/emu/). The new game starts where file c4
  * says. One walker "level" = one area of one of the 23 level files.
- * NOT modelled: monsters, floor items, effects, buttons and pressure plates, keys, darkness.
- * DEBUG AID (not a game control): Space opens or closes the door ahead.
+ * Buttons, pressure plates, lock slots, the delayed actions and the door movement are `triggers.ts`
+ * (checked byte for byte against the game's routines). Space presses the buttons on the face ahead,
+ * a step onto a plate works it. The walker has no inventory: K uses the key slots and door locks
+ * ahead as if the party held the right key. The click position is not modelled, so every button of
+ * the face is pressed at once. The tick length (40 ms) is a guess.
+ * Floor items are drawn (where the new game has them). NOT modelled: monsters, effects, picking items
+ * up, items on plates or in alcoves, darkness.
+ * DEBUG AID (not a game control): G opens or closes the door ahead.
  */
 import type { KeyStateLike, Pose, DrawItem, RGBAColor, PieceBankLookup } from '@seer-project/dungeon';
 import type { SlotTableFile } from '@seer-project/dungeon/schema';
 import type { GameView } from './games.ts';
 import {
   renderScene, paletteRGB, lookup, FWD, LEFT, LISTS, VIEW_W, VIEW_H,
-  type CdExeTables, type CdSet, type CdSets,
+  type CdExeTables, type CdItems, type CdSet, type CdSets,
 } from '../crystaldragon/amiga/scene.ts';
 import { step, teleportTarget, doorIndex, doorOpen } from '../crystaldragon/amiga/movement.ts';
+import { busy, newTriggerState, tick, useRecord, type TriggerState } from '../crystaldragon/amiga/triggers.ts';
 
 const STEP_COOLDOWN_MS = 175;
+/** length of one game tick for timers and doors (hypothesis) */
+const TICK_MS = 40;
 /** game facing after a right turn (N -> E -> S -> W) */
 export const TURN_R = [2, 3, 1, 0] as const;
 export const TURN_L = [3, 2, 0, 1] as const;
@@ -59,6 +68,8 @@ export interface CdWorld {
   sets: CdSets[];
   exe: CdExeTables;
   flat: ReturnType<typeof flattenAreas>;
+  states: Map<number, TriggerState>;
+  items?: CdItems;
 }
 
 export type Op = 'fwd' | 'back' | 'left' | 'right' | 'turnL' | 'turnR';
@@ -93,6 +104,62 @@ export function stepPose(world: Pick<CdWorld, 'levels' | 'exe'>, pose: CdPose, o
   return { level: pose.level, area: r.area, x: r.x, y: r.y, facing: r.facing };
 }
 
+/** The button (`press`) and lock (`key`) records on the face ahead, as the view routine picks them. */
+export function recordsAhead(lv: Uint8Array, pose: CdPose): { press: number[]; key: number[] } {
+  const out = { press: [] as number[], key: [] as number[] };
+  const [dx, dy] = FWD[pose.facing]!;
+  const c = lookup(lv, pose.area, pose.x + dx, pose.y + dy);
+  if (!c) return out;
+  const t = lv[c.eff + 1]! & 7;
+  // wall records: the face toward the party is the opposite of its facing
+  const face = pose.facing ^ 1;
+  const p = c.eff + 2;
+  const refs: number[] = [];
+  if (t === 1) {
+    const n = 12 * face, at = p + (n >> 3);
+    if (n & 7) refs.push(((lv[at]! << 2) | (lv[at + 1]! >> 6)) & 0x3f, lv[at + 1]! & 0x3f);
+    else refs.push(lv[at]! >> 2, ((lv[at]! & 3) << 4) | (lv[at + 1]! >> 4));
+  } else if (t === 3 && lv[p]! >> 6 === face) refs.push(lv[p]! & 0x3f);
+  for (const r of refs) {
+    if (!r) continue;
+    const rec = LISTS.wallDecor + 32 * (r - 1), type = lv[rec]!;
+    if (type === 1 || (type >= 3 && type <= 6)) out.press.push(rec);
+    else if (type === 0 || type === 2) out.key.push(rec);
+  }
+  if (t === 6) {
+    const b3 = lv[c.eff + 3]!;
+    if (b3 & 0x0f) out.press.push(LISTS.cellDoorDecor + 32 * ((b3 & 0x0f) - 1));
+    if (b3 >> 4) out.key.push(LISTS.cellLocks + 32 * ((b3 >> 4) - 1));
+  }
+  return out;
+}
+
+/** The level offset of the pressure plate a step onto the pose's cell works, or null (+0x0F89x). */
+export function plateAt(lv: Uint8Array, pose: CdPose): number | null {
+  const c = lookup(lv, pose.area, pose.x, pose.y);
+  if (!c) return null;
+  const t = lv[c.eff + 1]! & 7, b = lv[c.eff + 2]!;
+  if (!(t < 3 || t === 6) || lv[c.eff]! & 0x10 || !b || b & 3) return null;
+  return LISTS.floorDecor + 8 * ((b & 0xfc) - 4);
+}
+
+/** the trigger state of a level file, made on first use */
+export function triggerState(world: Pick<CdWorld, 'levels' | 'states'>, level: number): TriggerState {
+  let s = world.states.get(level);
+  if (!s) world.states.set(level, s = newTriggerState(world.levels[level]!));
+  return s;
+}
+
+/** Fires records of the pose's level. True when there was at least one. */
+export function fire(world: Pick<CdWorld, 'levels' | 'states'>, pose: CdPose, how: 'press' | 'plate' | 'key', recs: number[]): boolean {
+  const st = triggerState(world, pose.level);
+  st.party = { area: pose.area, x: pose.x, y: pose.y };
+  for (const rec of recs) {
+    try { useRecord(st, how, rec); } catch (e) { console.warn(e); }
+  }
+  return recs.length > 0;
+}
+
 /** Debug aid: open or close the door on the face ahead. True when there was one. */
 export function toggleDoor(world: Pick<CdWorld, 'levels' | 'exe'>, pose: CdPose): boolean {
   const lv = world.levels[pose.level]!;
@@ -120,6 +187,7 @@ export class CrystalDragonView implements GameView {
   private tick = 0;
   private noclip = false;
   private cooldown = 0;
+  private pending = 0;
   private readonly world: CdWorld;
   private readonly palette_: RGBAColor[];
 
@@ -138,11 +206,17 @@ export class CrystalDragonView implements GameView {
   update(dtMs: number, keys: KeyStateLike): Pose | null {
     this.tick += dtMs;
     this.cooldown = Math.max(0, this.cooldown - dtMs);
+    this.runTicks(dtMs);
     if (this.cooldown > 0) return null;
     const d = (...c: string[]) => c.some((k) => keys.isDown(k));
-    if (d('Space') && toggleDoor(this.world, this.pose_)) {
-      this.cooldown = STEP_COOLDOWN_MS * 2;
-      return this.pose;
+    if (d('Space', 'KeyK', 'KeyG')) {
+      const p = this.pose_, ahead = recordsAhead(this.world.levels[p.level]!, p);
+      const done = d('KeyG') ? toggleDoor(this.world, p)
+        : d('KeyK') ? fire(this.world, p, 'key', ahead.key) : fire(this.world, p, 'press', ahead.press);
+      if (done) {
+        this.cooldown = STEP_COOLDOWN_MS * 2;
+        return this.pose;
+      }
     }
     const op: Op | null = d('KeyQ', 'ArrowLeft') ? 'turnL' : d('KeyE', 'ArrowRight') ? 'turnR'
       : d('KeyW', 'ArrowUp') ? 'fwd' : d('KeyS', 'ArrowDown') ? 'back' : d('KeyA') ? 'left' : d('KeyD') ? 'right' : null;
@@ -150,21 +224,37 @@ export class CrystalDragonView implements GameView {
     const next = stepPose(this.world, this.pose_, op, this.noclip);
     if (!next) return null;
     this.cooldown = STEP_COOLDOWN_MS;
+    const moved = next.x !== this.pose_.x || next.y !== this.pose_.y || next.level !== this.pose_.level || next.area !== this.pose_.area;
     this.pose_ = next;
+    if (moved && !this.noclip) {
+      const plate = plateAt(this.world.levels[next.level]!, next);
+      if (plate !== null) fire(this.world, next, 'plate', [plate]);
+    }
     return this.pose;
+  }
+  /** timers and doors of the current level file (those of the others stand still) */
+  private runTicks(dtMs: number): void {
+    const st = this.world.states.get(this.pose_.level);
+    if (!st) return;
+    this.pending = Math.min(this.pending + dtMs, 10 * TICK_MS);
+    st.party = { area: this.pose_.area, x: this.pose_.x, y: this.pose_.y };
+    for (; this.pending >= TICK_MS; this.pending -= TICK_MS) {
+      if (!busy(st)) continue;
+      try { tick(st); } catch (e) { console.warn(e); }
+    }
   }
   setPose(pose: Pose): void {
     const e = this.world.flat[pose.level];
     if (e) this.pose_ = { level: e.level, area: e.area, x: pose.x, y: pose.y, facing: toGameFacing(pose.facing) };
   }
   setNoclip(on: boolean): void { this.noclip = on; }
-  interactCodes(): string[] { return ['Space']; }
+  interactCodes(): string[] { return ['Space', 'KeyK', 'KeyG']; }
   automapCodes(): string[] { return []; }
   pick(): void { /* no hotspots */ }
 
   renderCanvas(ctx: CanvasRenderingContext2D): void {
     const p = this.pose_;
-    const scene = { level: this.world.levels[p.level]!, sets: this.world.sets[p.level]!, exe: this.world.exe };
+    const scene = { level: this.world.levels[p.level]!, sets: this.world.sets[p.level]!, exe: this.world.exe, items: this.world.items };
     // the game's frame counter runs at 50 Hz; it animates teleports and some decorations
     const px = renderScene(scene, p.area, p.x, p.y, p.facing, { tick: Math.floor(this.tick / 20) });
     const img = ctx.createImageData(VIEW_W, VIEW_H);
@@ -196,7 +286,11 @@ export async function loadCrystalDragonView(assetBase: string, levelId: number, 
     sets: j.levels.map((l) => l.sets.map((id) => (id === null ? null : sets.get(id)!))),
     exe: Object.fromEntries(Object.entries(exeJson).map(([k, v]) => [k, fromB64(v)])) as CdExeTables,
     flat: flattenAreas(j.levels),
+    states: new Map(),
   };
+  // absent in an export made before the items were drawn
+  const it = await fetchJSON<{ objects: string; set: string; iconFrames: number; ypos: string }>(`${w}/items.json`).catch(() => null);
+  if (it) world.items = { objects: fromB64(it.objects), set: { data: fromB64(it.set), table: new Uint8Array(0) }, iconFrames: it.iconFrames, ypos: fromB64(it.ypos) };
   const entry = world.flat[levelId] ?? world.flat[0]!;
   const ng = j.newGame;
   const area = j.levels[entry.level]!.areas.find((a) => a.id === entry.area)!;

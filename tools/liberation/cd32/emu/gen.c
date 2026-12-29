@@ -138,8 +138,8 @@ static int lvo(unsigned pc){
   else {fprintf(stderr,"unhandled library LVO %d\n",off);exit(2);}
   unsigned sp=R(M68K_REG_SP);W(M68K_REG_PC,rd32(sp));W(M68K_REG_SP,sp+4);return 1;
 }
-static unsigned ring[32]; static int rp; static unsigned lastpc; static unsigned stopat; static int noobj=1; static FILE*blog;
-static int moving; static int stepret; static int soundstubs;
+static unsigned ring[32]; static unsigned libbase_fwd; static int rp; static unsigned lastpc; static unsigned stopat; static int noobj=1; static FILE*blog;
+static int moving; static int lvolog; static int nowall; static int stepret; static int soundstubs;
 static void rts(void){unsigned sp=R(M68K_REG_SP);W(M68K_REG_PC,rd32(sp));W(M68K_REG_SP,sp+4);}
 static long budget=300000000L; static int soft,hung;
 static void call(unsigned pc){
@@ -149,12 +149,14 @@ static void call(unsigned pc){
   for(;;){unsigned p=R(M68K_REG_PC);if(p==RET)break;
     if(stopat&&p==stopat){W(M68K_REG_SP,sp0+4);break;}
     if(lvo(p))continue;
+    if(lvolog&&libbase[2]&&p<libbase[2]&&p>=libbase[2]-0x800&&!((libbase[2]-p)%6)){fprintf(stderr,"v%d d0=%x d1=%x d2=%x d3=%x a0=%x a1=%x\n",(int)(p-libbase[2]),R(M68K_REG_D0),R(M68K_REG_D1),R(M68K_REG_D2),R(M68K_REG_D3),R(M68K_REG_A0),R(M68K_REG_A1));}
     if(moving){
       /* sound / message / damage routines: nothing the movement rule reads */
       if(p==CAP+0x4B36||p==CAP+0x4B62||p==CAP+0x4AC2||p==CAP+0x325A||p==CAP+0x4016||p==CAP+0x40A2){soundstubs++;rts();continue;}
       if(p==CAP+0x29406)stepret=(short)R(M68K_REG_D0);
     }
     if(blog&&p==CAP+0x259F8){unsigned a2=R(M68K_REG_A2);fprintf(blog,"%02x%02x%02x%02x d5=%d\n",mem[a2],mem[a2+1],mem[a2+2],mem[a2+3],(signed char)R(M68K_REG_D5));}
+    if(nowall&&p==CAP+0x259F8){rts();continue;}                      /* street layers: the wall itself is not drawn */
     if(noobj&&p==CAP+0x256B6){W(M68K_REG_PC,CAP+0x25698);continue;} /* skip (2012) vector-object handler */
     if(noobj&&p==CAP+0x27C5C){rts();continue;}                       /* skip type 1/2 door/sign objects */
     if(noobj&&p==CAP+0x27B4C){rts();continue;}                       /* indoor type 5 wall: its fitting */
@@ -268,6 +270,10 @@ int main(int argc,char**argv){
       W(M68K_REG_A5,A5);call(CAP+0x29F70);
       W(M68K_REG_A5,A5);call(CAP+0x29FD2);
       W(M68K_REG_A5,A5);call(CAP+0x24EE2);
+      /* LIB_POKE="hexaddr=hexbyte,...": experiments on the loaded object records */
+      if(getenv("LIB_POKE")){char*q=getenv("LIB_POKE");unsigned at,v;int k;while(sscanf(q,"%x=%x%n",&at,&v,&k)==2){mem[at]=v;q+=k;if(*q==',')q++;}}
+      /* LIB_MEMOUT=<file>: the machine's memory once the object sets are loaded */
+      if(getenv("LIB_MEMOUT")){FILE*m=fopen(getenv("LIB_MEMOUT"),"wb");fwrite(mem,1,MEM_SIZE,m);fclose(m);fprintf(stderr,"a5 %x\n",A5);}
     }
     FILE*vo=fopen(getenv("LIB_VIEWOUT"),"wb");if(getenv("LIB_BLITLOG"))blog=fopen(getenv("LIB_BLITLOG"),"w");
     char*buf=strdup(views);
@@ -289,20 +295,21 @@ int main(int argc,char**argv){
     if(getenv("LIB_SPRITES")){
       int nolib=noobj;
       FILE*rq=fopen(getenv("LIB_SPRITES"),"r"),*so=fopen(getenv("LIB_SPRITEOUT"),"wb");
-      int idx,cell,f,p1,p2,pos,px,py,pz;unsigned char win0[75];static unsigned char*bss;
+      int idx,cell,f,p1,p2,pos,px,py,pz;unsigned char win0[75];static unsigned char*bss;lvolog=!!getenv("LIB_LVOLOG");
       while(fscanf(rq,"%d %d %d %d %d %d %d %d %d",&idx,&cell,&f,&p1,&p2,&pos,&px,&py,&pz)==9){
         for(int k=0;k<2;k++){
-          int wallcell=(cell&0x3f)<=7;
+          int wallcell=(cell&0x3f)<=7&&pos>=0; /* pos -1 (street): walls like object slots, the wall blit skipped */
+          nowall=(cell&0x3f)<=7&&pos<0;
           if(k==0&&!bss){bss=malloc(0x10000);memcpy(bss,mem+A5,0x10000);}
           if(bss)memcpy(mem+A5,bss,0x10000);   /* no object state carries from one render to the next */
           wr16(A5+1584,px);wr16(A5+1586,py);wr16(A5+1588,pz);W(M68K_REG_A5,A5);call(CAP+0x2528E);
           wr16(A5+1928,f&3);W(M68K_REG_A5,A5);call(CAP+0x27F8E);
           if(idx<0){if(!k){for(int i=0;i<75;i++){int v;fscanf(rq,"%d",&v);win0[i]=v;}}memcpy(mem+A5+566,win0,75);wallcell=0;}
           else{memset(mem+A5+566,9,75);mem[A5+566+idx]=cell;
-            wr16(A5+792+2*idx,pos);}
+            if(pos>=0)wr16(A5+792+2*idx,pos);} /* street requests keep the fill's own position */
           memset(mem+VIEW,0,0x3840);if(wallcell||!k)memset(mem+VIEW+5*2400,0xff,2400);
           noobj=nolib||(wallcell&&k);
-          stopat=CAP+0x256BA;W(M68K_REG_A5,A5);call(CAP+0x255FA);stopat=0;noobj=nolib;
+          stopat=CAP+0x256BA;W(M68K_REG_A5,A5);call(CAP+0x255FA);stopat=0;noobj=nolib;nowall=0;
           fwrite(mem+VIEW,1,0x3840,so);
         }
       }

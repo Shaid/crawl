@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { stepPose, toggleDoor, toGameFacing, toSeerFacing, flattenAreas, type CdPose } from '../games-crystaldragon.ts';
+import { stepPose, toggleDoor, recordsAhead, plateAt, fire, triggerState, toGameFacing, toSeerFacing, flattenAreas, type CdPose } from '../games-crystaldragon.ts';
 import { unSA, unSF, saLeftover, tagOf } from '../../crystaldragon/amiga/codec.ts';
 import { composeSet, parseSlotTable } from '../../crystaldragon/amiga/sets.ts';
 import { regions, lookup, paletteRGB, renderScene, GRID_BASE, LISTS, type CdExeTables, type CdSets } from '../../crystaldragon/amiga/scene.ts';
-import { readExe, readNameIds, loadScene, dataDir, fileName } from '../../crystaldragon/amiga/load.ts';
+import { readExe, readNameIds, readLevel, loadScene, dataDir, fileName } from '../../crystaldragon/amiga/load.ts';
+import { busy, tick } from '../../crystaldragon/amiga/triggers.ts';
+import { exeTables } from '../../crystaldragon/amiga/scene.ts';
 import { readPalette, readNewGame } from '../../crystaldragon/amiga/export-walker.ts';
 
 /** a one-area level file: rows north-up (first string = highest y), values are cell word0 */
@@ -148,5 +150,34 @@ describe.skipIf(!haveAssets)('Crystal Dragon real data: exported walker', () => 
     const b = renderScene(loadScene(0), n.area, n.x, n.y, n.facing);
     expect(Buffer.compare(Buffer.from(a), Buffer.from(b))).toBe(0);
     expect(a.filter((v) => v !== 7).length).toBeGreaterThan(146 * 40);
+  });
+});
+
+describe.skipIf(!haveData)('Crystal Dragon real data: buttons and plates open the way', () => {
+  it('more of the first level is reachable from the new game with the triggers than without', () => {
+    const exe = exeTables(readExe());
+    const ng = readNewGame();
+    const reach = (use: boolean): number => {
+      const world = { levels: [readLevel(ng.level).slice()], exe, states: new Map() };
+      const start = { level: 0, area: ng.area, x: ng.x, y: ng.y, facing: ng.facing };
+      const seen = new Map<string, CdPose>([[`${start.area},${start.x},${start.y}`, start]]);
+      const settle = () => { const st = triggerState(world, 0); for (let i = 0; i < 200 && busy(st); i++) tick(st); };
+      for (let size = 0, round = 0; seen.size > size && round < 100; round++) {
+        size = seen.size;
+        for (const p of [...seen.values()]) for (let facing = 0; facing < 4; facing++) {
+          const q = { ...p, facing };
+          if (use && !stepPose(world, q, 'fwd') && fire(world, q, 'press', recordsAhead(world.levels[0]!, q).press)) settle();
+          const n = stepPose(world, q, 'fwd');
+          if (!n || n.level !== 0 || seen.has(`${n.area},${n.x},${n.y}`)) continue;
+          seen.set(`${n.area},${n.x},${n.y}`, n);
+          const plate = plateAt(world.levels[0]!, n);
+          if (use && plate !== null && fire(world, n, 'plate', [plate])) settle();
+        }
+      }
+      return seen.size;
+    };
+    const shut = reach(false);
+    expect(shut).toBeGreaterThan(10);
+    expect(reach(true)).toBeGreaterThan(shut);
   });
 });

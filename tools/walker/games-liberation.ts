@@ -19,11 +19,11 @@
  * Walker choices: there are no droids, so the die roll that lets one catch a
  * ledge is taken as passed and fall damage does not exist; an unlocked door
  * opens at once (the game swings it open over some ticks); locked doors stay
- * shut. Indoors the game's vector objects (doors, lifts, furniture, fittings)
- * are placed from layers its own code and 3D libraries drew offline
- * (export-objects.ts), where that was run for the building; they are still
- * pictures of the closed, resting state. Not done: objects in the street
- * (signs, people, droids), animation; lifts/traps are stood on without effect;
+ * shut. The game's vector objects (doors, signs, windows, street furniture;
+ * indoors lifts, furniture and fittings) are placed from layers its own code and
+ * 3D libraries drew offline (export-objects.ts), where that was run; they are
+ * pictures of the closed, resting state. Not done: people, droids, items,
+ * animation; lifts/traps are stood on without effect;
  * the map edge does not change zone; the type-6 texture phase is frozen at tick 0.
  */
 import type { KeyStateLike, Pose, DrawItem, RGBAColor, PieceBankLookup } from '@seer-project/dungeon';
@@ -34,7 +34,8 @@ import {
   type EngineTables, type Sprite, type CityZone,
 } from '../liberation/cd32/view-model.ts';
 import { fillInterior, composeInterior, interiorMove, openDoor, viewLayers, type Interior } from '../liberation/cd32/interior.ts';
-import { decodeLayers, type Layer, type LayerFile } from '../liberation/cd32/objects.ts';
+import { decodeLayers, layerFileName, readLayerFile, type Layer } from '../liberation/cd32/objects.ts';
+import { streetLayers } from '../liberation/cd32/street.ts';
 import { move, newParty, type MoveOp, type PartyState } from '../liberation/cd32/move.ts';
 import { decodeEngine, decodeWall, decodeZone, fromB64, type BuildingJson, type BuildingsJson, type EngineJson, type ZoneMeta, type ZoneJson, type WallSpriteJson } from '../liberation/cd32/walker-data.ts';
 
@@ -82,7 +83,7 @@ export interface Indoors {
 interface Inside { b: Interior; locked: Set<number>; bank0: Sprite[]; palette: RGBAColor[]; entry: BuildingJson; layers: Map<string, Layer> | null }
 
 export function interiorOf(j: BuildingJson): Interior {
-  return { w: j.w, h: j.h, layers: j.layers, planes: fromB64(j.planes), start: j.start, things: j.things };
+  return { w: j.w, h: j.h, layers: j.layers, planes: fromB64(j.planes), start: j.start, things: j.things, wall: j.wall };
 }
 
 const STEP_DELTA = [[-1, 0], [0, -1], [1, 0], [0, 1]] as const; // W N E S
@@ -116,8 +117,12 @@ export class LiberationView implements GameView {
   private readonly palette_: RGBAColor[];
   private readonly indoors: Indoors | null;
 
-  constructor(walkerLevel: number, label: string, tables: EngineTables, backdrop: Uint8Array, zone: CityZone, bank0: Sprite[], palette: RGBAColor[], start: Pose, indoors: Indoors | null = null) {
+  /** the zone's street objects (export-objects.ts street); absent until loaded or when not exported */
+  private street: Map<string, Layer> | null = null;
+
+  constructor(walkerLevel: number, label: string, tables: EngineTables, backdrop: Uint8Array, zone: CityZone, bank0: Sprite[], palette: RGBAColor[], start: Pose, indoors: Indoors | null = null, street: Promise<Map<string, Layer> | null> | null = null) {
     this.indoors = indoors;
+    void street?.then((l) => { this.street = l; });
     this.walkerLevel = walkerLevel; this.label = label; this.tables = tables; this.backdrop = backdrop;
     this.zone = zone; this.bank0 = bank0; this.palette_ = palette; this.pose_ = start;
     this.party = newParty(start.x, start.y, STREET_Z, start.facing);
@@ -239,7 +244,9 @@ export class LiberationView implements GameView {
         layers ? viewLayers(layers, flags, b, p.x, p.y, p.z, p.facing) : undefined));
     }
     const win = fillWindow(this.tables, this.zone, this.pose_.x, this.pose_.y, this.party.z, this.pose_.facing);
-    return chunky(composeView(this.tables, this.bank0, win, 0, this.backdrop));
+    const objects = this.street
+      ? streetLayers(this.tables, this.zone, win, this.pose_.x, this.pose_.y, this.party.z, this.pose_.facing, this.street) : undefined;
+    return chunky(composeView(this.tables, this.bank0, win, 0, this.backdrop, objects));
   }
 
   renderCanvas(ctx: CanvasRenderingContext2D): void {
@@ -273,6 +280,9 @@ export async function loadLiberationView(assetBase: string, levelId: number, sta
   ]);
   const { tables, backdrop } = decodeEngine(engine);
   const rgba = (p: Array<[number, number, number]>) => p.map(([r, g, b]) => ({ r, g, b, a: 255 }));
+  const layerFile = (name: string): Promise<Map<string, Layer> | null> => fetch(`${w}/${name}`)
+    .then(async (r) => (r.ok ? decodeLayers(await readLayerFile(new Uint8Array(await r.arrayBuffer()))) : null))
+    .catch(() => null);
   let indoors: Indoors | null = null;
   if (bj && engine.indoorFlags) {
     const used = [...new Set(bj.buildings.map((b) => b.wall))];
@@ -280,12 +290,12 @@ export async function loadLiberationView(assetBase: string, levelId: number, sta
     const loaded = new Map<string, Promise<Map<string, Layer> | null>>();
     const objects = (set: string) => {
       let p = loaded.get(set);
-      if (!p) loaded.set(set, p = fetchJSON<LayerFile>(`${w}/objects-w${meta.world}z${meta.zone}-${set}.json`).then(decodeLayers).catch(() => null));
+      if (!p) loaded.set(set, p = layerFile(layerFileName(meta.world, set)));
       return p;
     };
     indoors = { flags: engine.indoorFlags, buildings: bj.buildings, walls: new Map(sets), palettes: bj.palettes.map(rgba), objects };
   }
   const start: Pose = startPose && startPose.level === meta.id ? startPose
     : { level: meta.id, x: meta.start.x, y: meta.start.y, facing: (meta.start.facing & 3) as Pose['facing'] };
-  return new LiberationView(meta.id, meta.label, tables, backdrop, decodeZone(meta, zj), decodeWall(wall), rgba(zj.palette), start, indoors);
+  return new LiberationView(meta.id, meta.label, tables, backdrop, decodeZone(meta, zj), decodeWall(wall), rgba(zj.palette), start, indoors, layerFile(`objects-w${meta.world}z${meta.zone}-street.lay`));
 }
