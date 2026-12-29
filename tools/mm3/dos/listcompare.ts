@@ -17,8 +17,8 @@ const EXE = 'data/mm3/amiga/Might&MagicIII';
 const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
 const engine = makeMm3Engine(json('public/assets/mm3/amiga/engine/world.json') as WorldJson);
 const world = engine.load(fileSetFromMap(new Map([['Might&MagicIII', new Uint8Array(readFileSync(EXE))], ['global.cc', new Uint8Array(1)]])), 'amiga') as never;
-const indoor = json('scripts/mm3lib/mm3_indoor_view.json') as IndoorViewTable;
-const outdoor = json('scripts/mm3lib/mm3_outdoor_view.json') as { terrain: (string | null)[]; dxt: number[][]; dyt: number[][]; records: { slot: number | null; layer: string; x: number; y: number; flags: number | 'ALT'; frame: number | { values: number[] } }[] };
+const indoor = json('public/assets/mm3/dosvga/data/indoor-view.json') as IndoorViewTable;
+const outdoor = json('public/assets/mm3/dosvga/data/outdoor-view.json') as { terrain: (string | null)[]; dxt: number[][]; dyt: number[][]; records: { slot: number | null; layer: string; x: number; y: number; flags: number | 'ALT'; frame: number | { values: number[] } }[] };
 
 export interface Item { sheet: string; frame: number; x: number; y: number; flags: number }
 export const key = (d: Item) => `${d.sheet} f${d.frame} @${d.x},${d.y}${d.flags & 1 ? ' m' : ''}`;

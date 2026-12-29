@@ -688,7 +688,7 @@ export class MM3View implements GameView {
    * `this.outdoorView.pat` = 16/16, 11/16, 7/16, 4/16 pixels kept on both
    * rows and columns) on top of the indoor view's already-confirmed plain
    * mirror (bit 0). The indoor view never sets the shrink bits (checked:
-   * every `mm3_indoor_view.json` literal flags value has bits 8-9 clear),
+   * every indoor view table literal flags value has bits 8-9 clear),
    * so `blitSprite` never needed this — only the outdoor view does.
    *
    * The decimation state machine (`Rows`/`Cols` in the `re-codebreaker`

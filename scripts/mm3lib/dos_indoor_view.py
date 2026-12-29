@@ -22,14 +22,11 @@ citations). Three stages:
      driver (API entry 0, `vga`+0x0F3C `drawWallList`) — not in the exe at
      all. It reads the chain-emitted command stream and blits.
 
-This module reimplements stages 1-2 purely from the frozen data table
-`mm3_indoor_view.json` (extracted once via live disassembly — see that
-file's `_meta` field and the git history of this module for the
-extraction script; not re-derived at build/runtime, matching every other
-`.dat`/`.dat`-derived table in this project). Verified byte-identical to
-the live-disassembly reference across 497,664 test cases (81 indoor mazes
-x 256 cells x 4 facings x 2 alternator states x 3 torch phases, 0
-mismatches).
+This module reimplements stages 1-2 from the table that `dos_view_tables.py`
+reads out of the user's MM3.EXE (it is not kept in the repository). Verified
+byte-identical to the live-disassembly reference across 497,664 test cases
+(81 indoor mazes x 256 cells x 4 facings x 2 alternator states x 3 torch
+phases, 0 mismatches).
 """
 from __future__ import annotations
 
@@ -38,10 +35,9 @@ import os
 from collections import Counter
 from typing import Callable
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_TABLE_PATH = os.path.join(_HERE, 'mm3_indoor_view.json')
+from . import dos_view_tables
 
-with open(_TABLE_PATH) as _f:
+with open(dos_view_tables.ensure()['indoor-view']) as _f:
     _TABLE = json.load(_f)
 
 SLOTS: list[dict] = _TABLE['slots']

@@ -29,7 +29,7 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from mm3lib import cc_dos  # noqa: E402
+from mm3lib import cc_dos, dos_view_tables  # noqa: E402
 from mm3lib.dos_maze import (  # noqa: E402
     GRID_H, GRID_W, MAZE_IDS, Maze, maze_name, parse_events, read_entry,
     resolve_graphics,
@@ -283,23 +283,11 @@ def main() -> None:
     manifest.append({'name': 'data/mazes', 'sprites': 0, 'hasPalette': False, 'png': '',
                      'kind': 'data', 'data': 'data/mazes.json'})
 
-    # Static indoor-3D-view geometry/dispatch table (not per-maze data --
-    # same table for every maze) -- publish the committed source table
-    # verbatim; see scripts/mm3lib/dos_indoor_view.py.
-    indoor_view_src = os.path.join(HERE, 'mm3lib', 'mm3_indoor_view.json')
-    with open(indoor_view_src) as f:
-        indoor_view = json.load(f)
-    json.dump(indoor_view, open(os.path.join(OUT, 'data', 'indoor-view.json'), 'w'))
-    manifest.append({'name': 'data/indoor-view', 'sprites': 0, 'hasPalette': False, 'png': '',
-                     'kind': 'data', 'data': 'data/indoor-view.json'})
-
-    # Same for the outdoor 3-D draw-list table -- see dos_outdoor_view.py.
-    outdoor_view_src = os.path.join(HERE, 'mm3lib', 'mm3_outdoor_view.json')
-    with open(outdoor_view_src) as f:
-        outdoor_view = json.load(f)
-    json.dump(outdoor_view, open(os.path.join(OUT, 'data', 'outdoor-view.json'), 'w'))
-    manifest.append({'name': 'data/outdoor-view', 'sprites': 0, 'hasPalette': False, 'png': '',
-                     'kind': 'data', 'data': 'data/outdoor-view.json'})
+    # The 3-D view tables (the same for every maze), read from the user's MM3.EXE -- see dos_view_tables.py.
+    dos_view_tables.ensure()
+    for name in ('indoor-view', 'outdoor-view'):
+        manifest.append({'name': f'data/{name}', 'sprites': 0, 'hasPalette': False, 'png': '',
+                         'kind': 'data', 'data': f'data/{name}.json'})
 
     merge_manifest(manifest)
     print(f'mazes decoded: {len(records)} '

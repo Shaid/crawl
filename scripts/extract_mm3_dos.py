@@ -25,6 +25,7 @@ import wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from mm3lib import dos_view_tables  # noqa: E402
 from mm3lib.cc_dos import parse, extract_entry, hash_filename  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, '..'))
@@ -91,22 +92,12 @@ def main():
                 int.from_bytes(payload[i:i + width], 'little')
                 for i in range(0, len(payload), width)
             ]
-    names_path = os.path.join(HERE, 'mm3lib', 'mm3_monster_names.json')
-    monster_names = [None] * MONSTER_COUNT
-    try:
-        with open(names_path) as f:
-            for k, v in json.load(f)['names'].items():
-                monster_names[int(k)] = v
-    except OSError:
-        pass
+    with open(dos_view_tables.ensure()['monster-names']) as f:
+        monster_names = json.load(f)
     with open(os.path.join(OUT, 'data', 'monster-stats.json'), 'w') as f:
         json.dump({
             'note': 'tables: decoded per-stat values, monster id = index. '
-                    'names: id -> name, cross-referenced from a community bestiary '
-                    '(https://shrines.rpgclassics.com/pc/mm3/monsters.shtml) by exact '
-                    '(HP,AC,Speed,NumAttacks) match; 61/90 resolved unambiguously, '
-                    'the rest are null -- see scripts/mm3lib/mm3_monster_names.json '
-                    'and docs/mm3/TODO.md `mm3-mon-stats`.',
+                    'names: id -> name, read from the program\'s own table.',
             'names': monster_names,
             'tables': stats,
         }, f, indent=1)

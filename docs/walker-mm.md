@@ -164,8 +164,8 @@ The user also reported two MM3 issues from actually playing it:
   of the report below. Fixed by drawing row `y` at `MAP_GRID-1-y`
   (north-up, matching the arrow) instead of changing the arrow.
 - **"the right-hand side-walls render as open corridors when they should
-  be closed"** — **fixed**. First suspected (wrongly) a gap in the frozen
-  `mm3_indoor_view.json` table — a corpus-wide draw-rate comparison found
+  be closed"** — **fixed**. First suspected (wrongly) a gap in the indoor
+  view table — a corpus-wide draw-rate comparison found
   the near-depth wide oblique slot at screen `x=80,y=60` (sprite `wl4`)
   drawing ~86% of the time a wall is there, its apparent mirror at
   `x=131,y=60` only ~4%. **Refuted on escalation**: `x=131` isn't `x=80`'s

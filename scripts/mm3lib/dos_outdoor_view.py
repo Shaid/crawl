@@ -28,11 +28,8 @@ way indoor walls index their 7 wall-file slots. Two stages:
      shrink** (`vga`+0x1EDC, 4-entry bit-pattern table `PAT` below —
      16/16, 11/16, 7/16, 4/16 pixels kept on both rows and columns).
 
-This module reimplements stage 1 purely from the frozen data table
-`mm3_outdoor_view.json` (extracted once via live disassembly — see that
-file's `_meta` field and `build/cache/mm3/outdoor-view/
-extract_outdoor{,_table}.py` for the extraction; not re-derived at
-build/runtime, matching `dos_indoor_view.py`'s convention). Verified:
+This module reimplements stage 1 from the table that `dos_view_tables.py`
+reads out of the user's MM3.EXE (it is not kept in the repository). Verified:
 49,152 simulated views / 897,106 draws / 0 out-of-range frame refs / 0
 missing sprites (see TODO `mm3-maze-outdoor-layers`); real per-facing
 renders (forest, road, shoreline, ocean, lava, snow) all coherent; a
@@ -50,10 +47,9 @@ import json
 import os
 from typing import Callable
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_TABLE_PATH = os.path.join(_HERE, 'mm3_outdoor_view.json')
+from . import dos_view_tables
 
-with open(_TABLE_PATH) as _f:
+with open(dos_view_tables.ensure()['outdoor-view']) as _f:
     _TABLE = json.load(_f)
 
 TERRAIN: list[str | None] = _TABLE['terrain']

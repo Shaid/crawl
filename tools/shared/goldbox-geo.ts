@@ -23,95 +23,24 @@
  * spatially coherent data classes (see below). Cell index = `y*16 + x`,
  * row-major.
  *
- * ## Format, SOLVED end-to-end (2026-08-31, `re-oracle` escalation)
+ * ## Format
  *
- * The escalation found the actual DOS *Curse of the Azure Bonds* executable
- * decompiled by `simeonpilgrim/coab` and confirmed the Amiga ports run the same
- * engine by locating 4 of its constant tables BYTE-EXACT inside
- * `data/poolofradiance/amiga/program` (file-relative offsets):
- * `symbol_set_fix` at `+0x6D53E`, `MapDirectionXDelta`/`MapDirectionYDelta`
- * at `+0x6D552`/`+0x6D55B`, and the renderer's 10-view `idxOffset` table at
- * `+0x40E8B`. Sources cited below: `Classes/GeoBlock.cs` (`MapInfo`),
- * `engine/ovr031.cs` (`draw_3D_8x8_titles`, `WallDoorFlagsGet`,
- * `getMap_wall_type`, `LoadWalldef`, `Load3DMap`), `engine/ovr015.cs`
- * (`MapSetDoorUnlocked`, move/bash handlers), `engine/ovr008.cs:655-684`
- * (ECL wallset-slot globals), `engine/ovr038.cs` (`Put8x8Symbol`/`Load8x8D`).
+ * What the bytes mean is what Gateway to the Savage Frontier's own code does with them: its map queries, view
+ * drawer and forward step are ported in `tools/gatewaytothesavagefrontier/{view,rules}.ts`, compared with the
+ * game's routines under Unicorn, and `__tests__/goldbox-geo-game.test.ts` holds this decoder to those ports.
+ * For the other titles the layout rests on their own data: the two sides of a shared wall agree on whether there
+ * is a wall 90-97 % of the time.
  *
- * - **Planes 0/1 — CONFIRMED wall-art TYPE per direction** (bytes 0-255 =
- *   plane 0, 256-511 = plane 1). Each byte packs two 4-bit fields: plane 0's
- *   high nibble = North wall type, low nibble = East; plane 1's high nibble
- *   = South, low nibble = West (same N/E/S/W direction convention as plane
- *   3 below — dir 0=N, 2=E, 4=S, 6=W per the byte-exact `MapDirection*Delta`
- *   tables). Value **0 = no wall drawn on that side** (always passable,
- *   regardless of plane 3). Value **1-15** indexes a **level-scoped**
- *   3-slot x 5-slice wallset table: `wallsetSlot = floor((n-1)/5)` (0-2),
- *   `slice = (n-1)%5` selects the slice-th 156-byte WALLDEF wall-slice
- *   record of whichever wallset is currently loaded into that slot
- *   (`ovr031.cs:152-153`). **Which WALLDEF resource occupies each of the 3
- *   slots is per-level runtime/area-setup state, written by ECL bytecode**
- *   (VM globals `0x322/0x324/0x326`, `value & 0x7F` = WALLDEF block id ->
- *   `LoadWalldef(slot, id)`, `ovr008.cs:655-684`) — it is NOT present
- *   anywhere in the GEO record itself. This is the missing indirection layer
- *   that defeated all three static hypotheses tried before the escalation
- *   (see "Paths tried" below): the per-cell nibble names a SLICE, not a
- *   resource id, so no static mapping from nibble value straight to a
- *   WALLDEF texture is possible without also decoding each level's ECL
- *   script. `wallSlotSlice()` below exposes the (slot, slice) decomposition;
- *   `wallTypeFor`/`GeoCell.wallN` etc. expose the raw 0-15 type.
- *
- *   Each cell stores only its OWN four visible faces — the two sides of a
- *   shared wall are independent per-cell values (`Draw3dWorldFar/Mid/Near`
- *   read `getMap_wall_type(dir, viewedCell)` for the front face and the
- *   flanking cells' own values for the sides), so wall-art-type agreement
- *   across a shared edge is not guaranteed or expected (unlike plane 3's
- *   presence/passability signal, which the engine does treat as gated by
- *   presence — see the plane-3 correction below).
- *
- * - **Plane 3 (bytes 768-1023) — CONFIRMED door/passability code, CORRECTED
- *   value semantics.** Same N/E/S/W 2-bit packing as originally found
- *   (bits[0:2]=N, bits[2:4]=E, bits[4:6]=S, bits[6:8]=W), but the VALUE
- *   labels from the first pass were backwards, per `WallDoorFlagsGet`
- *   (`ovr031.cs:181`), `MapSetDoorUnlocked` (`ovr015.cs:7` — UNLOCKING
- *   WRITES 1), the move handler (`ovr015.cs:~481`), and bash logic:
- *
- *   | Code | Meaning |
- *   |---|---|
- *   | 0 | **solid/blocked** (an ordinary impassable wall) |
- *   | 1 | **passable** (open arch, false wall, or an unlocked/opened door) |
- *   | 2 | locked door (Bash/Pick/Knock) |
- *   | 3 | locked door, unpickable (Bash/Knock only) |
- *
- *   Critically, **this code is only consulted where the SAME direction's
- *   plane 0/1 wall type is non-zero.** If wall type == 0 for a direction,
- *   that edge is unconditionally passable no matter what plane 3 says (an
- *   engine-level coupling confirmed corpus-wide: plane-3 door codes != 0
- *   with no matching wall art are near-nonexistent — 88/16,896 in PoR,
- *   3/5,168 in Secret's field count, 13 in Pools, 59 in Curse). The original
- *   self-consistency oracle (shared-wall PRESENCE agreement, value-symmetric
- *   so blind to which value means what) still stands as the evidence for
- *   the N/E/S/W bit assignment: 90-97% agreement across all four titles —
- *   only the 0/1/2/3 meaning was inverted, not the bit layout. See
- *   `game-re-lessons/format-doc-semantic-labels-swapped.md`.
- *
- *   `isBlocked()`/`isDoor()` below implement the corrected rule; the old
- *   `isPassable(code)` (which assumed 0=open, 2=door, ignoring wall type
- *   entirely) is REMOVED — any caller using plane 3 alone silently walked
- *   through most real walls (59-66% of wall-art edges have door-code 0).
- *
- * - **Plane 2 (bytes 512-767) — CONFIRMED (source-backed) `mapWallRoof`
- *   byte**, exposed verbatim to ECL bytecode (VM read location 4). Bit 7 =
- *   roofed/indoor (selects indoor vs outdoor sky colour, `ovr029.cs:21-32`;
- *   set on 47-86% of cells depending on title), bit 6 = city special-tile
- *   flag (`ovr011.cs:518`), low bits = zone/special-square id consumed by
- *   ECL scripts. NOT used by the walker (no lighting/sky-colour distinction
- *   implemented). Exposed as `GeoCell.special`.
- *
- * - **`caob-tile-bank-index-unit` (`docs/goldbox-glib-format.md` §5.6)
- *   resolved as a byproduct**: `Put8x8Symbol` (`ovr038.cs`) defines a global
- *   8x8-glyph symbol-id space — 0 invalid, 1-0x2D universal (45 ids), then
- *   70 ids per wallset slot (`0x2E-0x73`, `0x74-0xB9`, `0xBA-0xFF`) — matching
- *   §5.6's `1+45+70k` block arithmetic exactly. A WALLDEF tile byte indexes
- *   one whole bank BLOCK (= one glyph), not a single raw tile-plane byte.
+ * - **Planes 0/1: wall type per side.** Plane 0 holds north (high nibble) and east (low), plane 1 south and
+ *   west. 0 is no wall; 1-15 picks one of 5 slices in one of the 3 wall sets the level has loaded
+ *   (`wallSlotSlice()`). Which sets those are is not in the map: the level's script loads them.
+ * - **Plane 2: a byte per square.** Bit 7 set: under a roof (no sky is drawn). What the other bits mean is not
+ *   established here; level scripts can read the byte.
+ * - **Plane 3: two door bits per side**, north in bits 0-1, then east, south and west. Looked at only where that
+ *   side has a wall: 0 solid, 1 open (an arch or an opened door), 2 locked, 3 locked with a lock that cannot be
+ *   picked and is bashed differently. Opening a door writes 1 on both its sides.
+ * - **Tiles:** a wall definition's bytes are tile numbers: 1-45 shared by all levels, then 70 for each of the
+ *   three wall sets.
  *
  * ## Wallset-slot resolution (2026-09-01, `tools/shared/goldbox-script.ts`)
  *
@@ -173,17 +102,17 @@ export const POR_GEO_PREFIX_LENGTH = 2;
 export type DoorCode = 0 | 1 | 2 | 3;
 
 export interface GeoCell {
-  /** Wall-art type per direction (planes 0/1, 0-15): 0 = no wall drawn (always passable); 1-15 = slice index into a level-scoped, ECL-loaded 3-slot x 5-slice wallset table — see `wallSlotSlice()` and the module doc. Not a static WALLDEF id by itself. */
+  /** Wall-art type per direction (planes 0/1, 0-15): 0 = no wall drawn (passable); 1-15 = slice index into a level-scoped, ECL-loaded 3-slot x 5-slice wallset table — see `wallSlotSlice()` and the module doc. Not a static WALLDEF id by itself. */
   wallN: number;
   wallE: number;
   wallS: number;
   wallW: number;
-  /** Door/passability code per direction (plane 3, CONFIRMED-corrected semantics — see module doc). Only consulted where the matching wall type above is non-zero. */
+  /** Door code per direction (plane 3, see module doc). Only consulted where the matching wall type above is non-zero. */
   doorN: DoorCode;
   doorE: DoorCode;
   doorS: DoorCode;
   doorW: DoorCode;
-  /** Plane 2 raw byte — CONFIRMED `mapWallRoof`: bit7=roofed/indoor, bit6=city special-tile, low bits=zone/special-square id (ECL-consumed). Not used by the walker. */
+  /** Plane 2 raw byte: bit 7 = under a roof; the rest is not established. Not used by the walker. */
   special: number;
 }
 
@@ -309,7 +238,7 @@ export function cellAt(level: GeoLevel, x: number, y: number): GeoCell | undefin
   return level.cells[y * level.width + x];
 }
 
-/** 0=N, 1=E, 2=S, 3=W — matches the confirmed `MapDirectionXDelta`/`MapDirectionYDelta` order. */
+/** 0=N, 1=E, 2=S, 3=W — matches the order of the planes' sides. */
 export type Direction = 0 | 1 | 2 | 3;
 
 export function wallTypeFor(cell: GeoCell, dir: Direction): number {
@@ -321,7 +250,7 @@ export function doorCodeFor(cell: GeoCell, dir: Direction): DoorCode {
 }
 
 /**
- * CONFIRMED collision rule (see module doc's plane-3 correction): a
+ * Collision rule (module doc, plane 3): a
  * direction is blocked only if it has a wall drawn (type != 0) AND that
  * wall's door code is 0 (solid). A locked door (2/3) is a real obstacle
  * for gameplay (needs a key/bash/pick) but the walker treats any non-solid

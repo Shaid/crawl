@@ -29,55 +29,12 @@ out of the manual.
 
 ## Asset formats (by extension)
 
-| Ext | Count | Format | Status |
-|-----|-------|--------|--------|
-| `.raw` | 12 | 64000 B = 320×200 raw 8-bit VGA screen (no palette in file) | **confirmed** geometry + palette (see "DOS 256-colour palette" below) |
-| `.vga` | 120 | sprite container (wall/terrain/UI animation frames) | **confirmed** — container, cells, and scanline RLE (see "Scanline opcode grammar") |
-| `.mon` | 81 | monster sprites, same sprite container | **confirmed** — container, cells, and scanline RLE |
-| `.fac` | 31 | character faces, same container (32×32 cells) | **confirmed** — container, cells, and scanline RLE |
-| `.icn` | 52 | UI icons (36×20 cells) | **confirmed** — container, cells, and scanline RLE |
-| `.pic` | 63 | object/screen art, same container | **confirmed** — container, cells, and scanline RLE |
-| `.out` | 42 | full-screen UI art, same container | **confirmed** — container, cells, and scanline RLE |
-| `.maz` | 64 | map-section text: small records `\x02 <name> \x01\x00` (location names) + big records `\x03 <section> (\x0b <3-digit index>)? <description> \x00...` (area descriptions) | **confirmed** framing + text extracted to `maze-text.json` |
-| `.dat` | 22 | monster stat tables, **90 values each** (90 = monster-type count; per-field width inferred from payload length: `MonHP.dat`/`MonGems.dat` = u16 LE, `MonExp.dat`/`MonGold.dat` = u32 LE, the rest u8) | **confirmed** shapes + counts + widths; monster-id order is the game-internal table order, **61/90 ids name-mapped** (see below) |
-| `.s` | 7 | unsigned 8-bit PCM speech, 8000 Hz | **confirmed** (ModdingWiki + byte histogram); converted to WAV |
-| `.m` | 15 | music (format open) | open |
-| `.til` | 6 | minimap tile sets, same sprite container | **confirmed** — container, cells, and scanline RLE |
-| `.sky` | 3 | sky images, same sprite container | **confirmed** — container, cells, and scanline RLE (not raw 320×200 as earlier guessed) |
-| `.brd` | 4 | battle-board layouts, same sprite container | **confirmed** — container, cells, and scanline RLE |
-| `.spl` | 4 | special screens | open — **not** the sprite container (unlike `.til`/`.sky`/`.brd`) |
-| `.drv` | 8 | per-sound-card drivers (incl. embedded SFX) | open |
-| `.bin` | 6 | text data (`spldesc`, `jester`, `award`, `tavern`, `quest`, `copy`) | **confirmed** null-separated text |
+The program names all 90: its data segment holds a table of 90 near pointers,
+one per monster number (offset `0x5632` in the unpacked program's data segment).
+`scripts/mm3lib/dos_view_tables.py` reads it, and `data/monster-stats.json`
+carries the list (`names`). Until 2026-12-29 the names came from matching four
+stat values against a fan site's bestiary, which named 61.
 
-Unnamed entries (16) identified by content: 2 copy-protection strings,
-intro text ("In the days when Fountain Head..."), 4 map-text files
-("The Arena", "No text in this file."), 7 extra speech files
-(0x8631–0x8637, 80-centered PCM), 1 object sprite (0x7A39). Entry `0x8F99`
-is now named — it's `vga`, the VGA display driver (x86 code; see "DOS
-256-colour palette" below) — retracting the earlier "1 monster sprite"
-classification.
-
-### `.dat` monster id → name mapping — **61/90 confirmed**
-
-The internal monster-id order (index into every `Mon*.dat` table) isn't
-shipped with a name table anywhere in the game data. Resolved by
-cross-referencing each id's decoded `(HP, AC, Speed, NumAttacks)` 4-field
-fingerprint against the community bestiary at
-[shrines.rpgclassics.com/pc/mm3/monsters.shtml](https://shrines.rpgclassics.com/pc/mm3/monsters.shtml)
-(89 monsters, alphabetical, itself sourced from the game). 61/90 ids
-matched a unique name with all 4 fields exact and **zero ambiguity** — no
-name matched more than one id, no id matched more than one name (e.g. id
-56 = `333/16/33/6` = Major Demon, id 66 = `666/33/66/4` = Major Devil).
-
-8 more ids have a plausible 3-of-4-field near match (Goblin, Cryo Spore,
-Castle Guard, Gargoyle, Cult Leader, Mummy, Rat Overlord, Mummy King) —
-each differs from its candidate in exactly one field (usually Speed or
-NumAttacks), which could be a genuine game-version stat revision or a
-bestiary transcription error; **not** included in the confirmed mapping.
-21 ids have no candidate at all — the bestiary lists 89 names against 90
-internal ids, so at least one monster is unlisted there.
-→ `scripts/mm3lib/mm3_monster_names.json` (mapping + evidence),
-`data/monster-stats.json` (`names` array, extractor-attached).
 
 ## Sprite container — **SOLVED** (container, cells, scanline RLE)
 
@@ -300,12 +257,10 @@ Map.jpg` down to per-cell mountain ridges and forest patches.
 `mm3-outdoor-view-port`, closed.** The `re-codebreaker` escalation's own
 `build()`/`outview.py` reference was ported into the committed
 `scripts/mm3lib/dos_outdoor_view.py` (`build_outdoor_draw_list`, loading a
-frozen `scripts/mm3lib/mm3_outdoor_view.json` table — the terrain name
-list, the 4-entry decimation bit-pattern table, the 46-slot x 4-facing
-`dxt`/`dyt` offset tables, and the 50 draw records, all extracted once
-from the reconstructed exe via `build/cache/mm3/outdoor-view/
-extract_outdoor_table.py`, not re-derived at build/runtime — same
-convention as `mm3_indoor_view.json`). Re-verified byte-identical to the
+table (terrain names, the 4-entry decimation bit-pattern table, the 46-slot x
+4-facing `dxt`/`dyt` offset tables and the 50 draw records) that
+`scripts/mm3lib/dos_view_tables.py` reads out of the user's `MM3.EXE` into the
+gitignored `public/assets/mm3/dosvga/data/outdoor-view.json`. Re-verified byte-identical to the
 escalation's own `outview.py.build()` on 1,344 independent cases (0
 mismatches) before promotion. A TS port, `tools/walker/
 mm3-outdoor-view.ts` (`buildOutdoorDrawList`), matches the Python
@@ -526,7 +481,7 @@ partially answers `mm3-dos-blit-variants`).
 
 > **Correction (2026-08-15):** an earlier pass believed three right-side
 > `wl4 y=60` chains were missing from the extracted
-> `scripts/mm3lib/mm3_indoor_view.json` table. **Refuted.** Mirror
+> indoor view table. **Refuted.** Mirror
 > partners are located by `x_left + cellWidth + x_right == 232` (the
 > clip window `[8,224)`), where `cellWidth` is the *frame's own* declared
 > width, not a fixed pitch — confirmed from the driver's mirrored blit
@@ -605,11 +560,11 @@ other decoded format in this project — in two places that must be kept in
 sync:
 
 - `scripts/mm3lib/dos_indoor_view.py` (`build_wall_list`), a Python
-  reference reading `scripts/mm3lib/mm3_indoor_view.json` (the committed,
-  frozen table: 44 slots' `(dx,dy,mask,shift)` geometry × 4 facings plus
-  their 7-arm dispatch tables, and the 54 chains/178 items — extracted
-  once via the live-disassembly reference above, small integer ids
-  standing in for the raw flag-global addresses).
+  reference reading `data/indoor-view.json`, which
+  `scripts/mm3lib/dos_view_tables.py` makes from the user's `MM3.EXE` (44
+  slots' `(dx,dy,mask,shift)` geometry × 4 facings plus their 7-arm dispatch
+  tables, and the 54 chains/178 items; small integer ids stand in for the raw
+  flag-global addresses; not kept in the repository).
 - `tools/walker/mm3-indoor-view.ts` (`buildWallList`), the TS port the
   walker (`tools/walker/games-mm3.ts`) actually calls, loading the same
   table published to `data/indoor-view.json` by

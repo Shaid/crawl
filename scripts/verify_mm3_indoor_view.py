@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
-"""Verify the MM3 indoor 3-D view table (`scripts/mm3lib/mm3_indoor_view.json`)
+"""Verify the MM3 indoor 3-D view table (made from MM3.EXE by `scripts/mm3lib/dos_view_tables.py`)
 against real `MM3.CUR` maze data and the real extracted wall sprites.
 
 Run from the repo root:  python3 scripts/verify_mm3_indoor_view.py
 
-This checks the *frozen* table's real-world behavior (every frame it asks
+This checks the table's real-world behavior (every frame it asks
 for exists in the real sprite files; no facing/maze produces a crash), not
-the table's derivation from the game binary — that one-time disassembly
-verification (497,664 cases against a live-disassembly reference, 0
-mismatches) isn't reproducible here without `capstone` and the
-reconstructed exe, and isn't re-run on every build; see
-`scripts/mm3lib/dos_indoor_view.py`'s module doc.
+the table's derivation from the game binary (see
+`scripts/mm3lib/dos_indoor_view.py`'s module doc).
 """
 from __future__ import annotations
 

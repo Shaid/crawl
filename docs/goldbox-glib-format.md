@@ -439,9 +439,10 @@ horizontal-band/doorway and diagonal/herringbone patterns, not noise).
 
 > **Correction (2026-08-31, `re-oracle` escalation):** `caob-tile-bank-index-unit`
 > (§5.6) is now CONFIRMED, resolved as a byproduct of the GEO plane-0/1
-> escalation (§7.2). The decompiled DOS *Curse of the Azure Bonds* source's
-> `Put8x8Symbol` (`ovr038.cs`) defines a global 8x8-glyph symbol-id space —
-> id 0 invalid, ids 1-0x2D (45) universal, then 70 ids per wallset slot
+> escalation (§7.2). The game defines a global 8x8-glyph symbol-id space
+> (Gateway's tile number lookup, `tools/gatewaytothesavagefrontier/view.ts`
+> `tileRef`, compared with the game's code): id 0 invalid, ids 1-0x2D (45)
+> universal, then 70 ids per wallset slot
 > (`0x2E-0x73`, `0x74-0xB9`, `0xBA-0xFF`) — matching this section's
 > `1 + 45 + 70k` block arithmetic exactly. A WALLDEF tile byte indexes one
 > whole bank BLOCK (= one glyph/symbol), not a single raw 8x8-tile-plane
@@ -506,23 +507,16 @@ corpus-wide, zero deviation: PoR 29/29 entries, Curse 16/16 blocks, Secret
 
 ### 7.2 Record layout — CONFIRMED end-to-end (2026-08-31, `re-oracle` escalation)
 
-> **Correction (2026-08-31, `re-oracle` escalation):** everything in this
-> section below the correction notice describes the FIRST-PASS findings
-> (plane 3 CONFIRMED but with backwards value labels; plane 2 a plausible
-> guess; planes 0/1 fully open). The escalation found the actual DOS *Curse
-> of the Azure Bonds* executable decompiled by the `simeonpilgrim/coab`
-> project and
-> confirmed the Amiga ports run the same engine by locating 4 of its
-> constant tables **byte-exact** inside `data/poolofradiance/amiga/program`
-> (file-relative offsets): `symbol_set_fix` at `+0x6D53E`,
-> `MapDirectionXDelta`/`MapDirectionYDelta` at `+0x6D552`/`+0x6D55B`, and the
-> 3D renderer's 10-view `idxOffset` table at `+0x40E8B`. This is strong,
-> code-level ground truth, not a fan-doc guess — sources cited:
-> `Classes/GeoBlock.cs` (`MapInfo`), `engine/ovr031.cs`
-> (`draw_3D_8x8_titles`, `WallDoorFlagsGet`, `getMap_wall_type`,
-> `LoadWalldef`, `Load3DMap`), `engine/ovr015.cs` (`MapSetDoorUnlocked`,
-> move/bash handlers), `engine/ovr008.cs:655-684` (ECL wallset-slot
-> globals), `engine/ovr038.cs` (`Put8x8Symbol`/`Load8x8D`).
+> **Correction (2026-08-31):** everything in this section below the correction
+> notice describes the FIRST-PASS findings (plane 3 CONFIRMED but with
+> backwards value labels; plane 2 a plausible guess; planes 0/1 fully open).
+>
+> **Basis (restated 2026-12-29):** the model below is what Gateway to the
+> Savage Frontier's own map queries, view drawer and forward step do, ported in
+> `tools/gatewaytothesavagefrontier/{view,rules}.ts` and compared with the
+> game's code under Unicorn; `tools/shared/__tests__/goldbox-geo-game.test.ts`
+> holds the shared decoder to those ports. It was first learnt from the coab
+> decompilation of *Curse of the Azure Bonds*.
 >
 > **The corrected model, superseding everything below:**
 >
@@ -533,8 +527,7 @@ corpus-wide, zero deviation: PoR 29/29 entries, Curse 16/16 blocks, Secret
 >   passable). Value 1-15 indexes a **level-scoped** 3-slot x 5-slice
 >   wallset table: `wallsetSlot = floor((n-1)/5)`, `slice = (n-1)%5)` —
 >   which WALLDEF resource occupies each of the 3 slots is written at
->   runtime by that level's ECL bytecode (VM globals `0x322/0x324/0x326`,
->   `ovr008.cs:655-684`), **not present in the GEO record itself**. This is
+>   runtime by that level's ECL bytecode, **not present in the GEO record itself**. This is
 >   exactly the missing indirection layer that defeated all three static
 >   hypotheses below: the nibble names a SLICE, not a resource id, so no
 >   direct nibble->WALLDEF mapping can exist without also decoding each
@@ -544,8 +537,7 @@ corpus-wide, zero deviation: PoR 29/29 entries, Curse 16/16 blocks, Secret
 >   (id-space membership) against the right field (wall-art type), not
 >   because wall type is unrelated to walls.
 > - **Plane 3's bit LAYOUT was right, its VALUE labels were backwards.**
->   Per `WallDoorFlagsGet` (`ovr031.cs:181`) and `MapSetDoorUnlocked`
->   (`ovr015.cs:7`, which WRITES 1 to unlock): `0`=solid/blocked (not
+>   In the game's forward step, where opening a door writes 1: `0`=solid/blocked (not
 >   "open"), `1`=passable/open arch or unlocked door (not "wall"),
 >   `2`=locked door (Bash/Pick/Knock), `3`=locked door, unpickable
 >   (Bash/Knock only). Critically, this code is **only consulted where the
@@ -557,12 +549,9 @@ corpus-wide, zero deviation: PoR 29/29 entries, Curse 16/16 blocks, Secret
 >   which value means what; only the 0/1/2/3 *meaning* was inverted, not the
 >   N/E/S/W bit assignment. See
 >   `game-re-lessons/format-doc-semantic-labels-swapped.md`.
-> - **Plane 2 is CONFIRMED (source-backed), not just a plausible guess**: the
->   `mapWallRoof` byte, read verbatim by ECL bytecode (VM read location 4).
->   Bit 7 = roofed/indoor (selects indoor vs outdoor sky colour,
->   `ovr029.cs:21-32`), bit 6 = city special-tile flag (`ovr011.cs:518`), low
->   bits = zone/special-square id consumed by ECL scripts. Still not used by
->   the walker (no lighting/sky-colour distinction implemented).
+> - **Plane 2 is a byte per square.** Bit 7 set: under a roof, so no sky is
+>   drawn (Gateway's view drawer). The meaning of the other bits is not
+>   established. Not used by the walker.
 >
 > `tools/shared/goldbox-geo.ts` implements the corrected model (`GeoCell`
 > now exposes `wallN/E/S/W` — the 0-15 type — and `doorN/E/S/W` — the
