@@ -3,6 +3,7 @@
 facing of the given level records, with its fill, piece and picture routines recorded.
 
   <venv>/bin/python tools/wizardry7/oracle/walk_oracle.py OUT.json [level ...]
+  <venv>/bin/python tools/wizardry7/oracle/walk_oracle.py --doors OUT.json
 
 Each pose also gets a clock time, an animation phase and an answer for random(2), so the
 sun, the moon, the sky colours and both halves of the animated fittings are exercised.
@@ -14,7 +15,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from w7 import Game  # noqa: E402
+from w7 import BLOCK, COL, ROW, WALL_VALUE, Game  # noqa: E402
+
+DOOR = 0x4A1210
 
 
 def squares(record):
@@ -41,7 +44,39 @@ def prepared(level):
     return game, kind, sets, pics
 
 
+def doors(out):
+    """Every pose facing a door (edge value 3), with each of the two opening frames."""
+    result = []
+    for level in range(32):
+        game, kind, sets, pics = prepared(level)
+        record = game.record(2, level)
+        poses, failed = [], 0
+        for x, y in squares(record):
+            for facing in range(4):
+                if not game.place(record, x, y, facing):
+                    continue
+                here = [game.r16(a) for a in (BLOCK, COL, ROW)]
+                if game.call(WALL_VALUE, facing, *here, x, y) & 0xFFFF != 3:
+                    continue
+                for frame in (1, 2):
+                    game.w16(DOOR, frame)
+                    try:
+                        ops, pose = one(game, record, level, x, y, facing)
+                    except Exception:  # noqa: BLE001 - counted and reported
+                        failed += 1
+                        game = prepared(level)[0]
+                        continue
+                    poses.append(pose + [frame, hashlib.sha1(ops.encode()).hexdigest()[:20]])
+                game.w16(DOOR, 0)
+        result.append({'level': level, 'failed': failed, 'poses': poses})
+        print(f'level {level}: {len(poses)} door views, {failed} without verdict', file=sys.stderr, flush=True)
+    Path(out).write_text(json.dumps(result, separators=(',', ':')))
+
+
 def main():
+    if sys.argv[1] == '--doors':
+        doors(sys.argv[2])
+        return
     if sys.argv[1] == '--dump':
         level, x, y, facing = map(int, sys.argv[2].split(','))
         game = prepared(level)[0]

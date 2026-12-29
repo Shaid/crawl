@@ -16,6 +16,7 @@ import { parseLevel, sectionTable, usedBlocks } from './maze.ts';
 import { setFiles } from './sets.ts';
 import { exeReader, levelType, readProgram, SHADE_LIMIT_VA } from './program.ts';
 import { walkTables } from './setup.ts';
+import { readSquareProgram } from './squares-program.ts';
 
 /** Pack images into rows no wider than 1024 and write one PNG. */
 function sheet(images: Image[], palette: Rgb[], file: string): void {
@@ -100,6 +101,11 @@ function main(): void {
   mkdirSync(resolve(out, 'walk'), { recursive: true });
   writeFileSync(resolve(out, 'walk/maze.bin'), bytesOf(2));
   writeFileSync(resolve(out, 'walk/pictures.bin'), bytesOf(8));
+  // the square records, what their rules need from the program, and the text they show
+  writeFileSync(resolve(out, 'walk/spec.bin'), bytesOf(3));
+  writeFileSync(resolve(out, 'walk/squares.json'), JSON.stringify(readSquareProgram(exe)));
+  copy('MSG.HDR');
+  copy('MSG.GLD');
   writeFileSync(resolve(out, 'walk/tables.bin'), walkTables(exe));
   writeFileSync(resolve(out, 'walk/program.json'), JSON.stringify(program));
   writeFileSync(resolve(out, 'walk/shade-limit.bin'), exe(SHADE_LIMIT_VA, 256));

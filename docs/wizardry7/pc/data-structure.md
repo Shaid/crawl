@@ -103,10 +103,10 @@ The position globals are level 0x4A0FF0, block 0x4A1004, column 0x4A0FFC, row 0x
 
 ### Edge values and movement - code
 
-Values 0 to 7 occur. The party's step (0x415ECA) passes values 0, 1 and 5; value 3 plays an animation when
-walked into facing it and then passes; 2, 4, 6 and 7 stop it. What each value looks like depends on the
-environment: in the maps 4 fills the outdoor areas and 2 the built ones. Water and other square hazards, and
-events that change the outcome (the array at 0x4ADD58), are not modelled.
+Values 0 to 7 occur. What each looks like depends on the environment: in the maps 4 fills the outdoor areas
+and 2 the built ones; 3 is a door. Movement through them, locked doors and the hazard planes are in
+"Square records" below. `maze.ts` `canStepForward` is the static part only and is now used just to choose the
+walker's start square.
 
 ### Environment per level - confirmed by running the set-up
 
@@ -159,13 +159,111 @@ Comparison (`oracle/walk_oracle.py`, `oracle/oracle.py`, `verify.ts`):
   67, clock six hours later 1,671 (most views show no picture or sky object, so those two stay high). On the
   pixel views: next facing 7, records zeroed 1,187, mirroring removed 35 of 1,222.
 
+The two frames of a door being opened (0x4A1210 = 1, 2) are in the port: **1,240 of 1,240** draw lists equal
+(every pose facing a value 3 edge, both frames; control, door drawn shut: 0).
+
 Not in the port, and held off in the program for the comparison: the drifting objects in the sky (picture slot
-13, chance-driven), anything an event has put at the looked-at square (0x4A1028..0x4A1040), the frame of a door
-or fitting under way (0x4A1210), and anything play changes in the maze record. The oracle sets up a level with
+13, chance-driven), anything an event has put at the looked-at square (0x4A1028..0x4A1040), and anything play
+changes in the maze record. The oracle sets up a level with
 0x486A16; the per-step set-up 0x4133F4 has the same switch (read, not run). In the levels that do not fill slot
 12 or 13, the program keeps what an earlier area loaded; the walker leaves those pictures out.
 
 The DOS program (`DS.EXE`) has not been looked at.
+
+## Square records
+
+Section 3 of `SCENARIO.GLD`, one 2,896-byte record per level (`tools/wizardry7/squares.ts`). The layout is
+**confirmed**: the arrays fill the record exactly, on all 32 levels the records are sorted by block, and the
+329 first-record indices all match (3,885 records in use, every column and row below 8).
+
+| Offset | Size | Field |
+|---|---|---|
+| 0x000 | 240 x 2 | word `a` |
+| 0x1E0 | 240 x 2 | word `b` |
+| 0x3C0 | 240 x 2 | word of bit fields |
+| 0x5A0 | 240 | kind (1 to 25, 0 = unused) |
+| 0x690 | 240 | column |
+| 0x780 | 240 | row |
+| 0x870 | 240 | block (255 = unused) |
+| 0x960 | 240 | once number: a level flag that switches the record off when set |
+| 0xA50 | 240 | byte argument |
+| 0xB40 | 16 | first record of each block |
+
+Level flags are 128 bits a level at 0x4AD630, with a copy kept across levels at 0x4B4840. "Once" 1 sets the
+first, 2 or 3 both (0x477DC4). Leaving a level copies its flags to the kept set; arriving copies them back.
+
+### Step, doors, hazards
+
+0x415ECA; the direction may be ahead, right, back or left. A record of kind 7 on the party's square gives each
+of its four edges a state (0x4ADD58), cleared on every move:
+
+| State | Effect | In the data |
+|---|---|---|
+| 0 | values 0, 1, 5 pass; 3 passes only walked into facing it (the door opens); others stop | |
+| 1, 2 | stops; on a value 3 or 6 edge walked into facing it, the "locked" message | all 60 on value 3 |
+| 3 | only value 2 passes (a wall that can be walked through; on an open edge it is a barrier) | 166 on value 0, 4 on 1, 11 on 2 |
+
+Off the sixteen blocks is death. After a move, 0x48709C reads the planes at maze +0x9B0, +0x8B0 and +0x930 with
+conditions on the level number: results 2 and 4 are death, 1 and 3 harm the party (which needs a party and is
+only reported).
+
+### Kinds
+
+After a step (and after a turn to a facing a record waits for) 0x478599 runs the square's records in order
+until one leaves the walking screen. Counts are over all levels.
+
+| Kind | Count | What the port does | Grade |
+|---|---|---|---|
+| 1 | 555 | stairs and teleports: 200 within the level, 349 to another, 6 to the value that means "no level" | confirmed |
+| 2 | 72 | turns the party and throws it some squares, random | confirmed |
+| 3 | 179 | a find: text, then another screen (only named) | confirmed up to the screen |
+| 4 | 212 | a fight (only named) | confirmed up to the screen |
+| 5 | 152 | a meeting (only named) | confirmed up to the screen |
+| 6 | 14 | asks about an item the party holds | code, not ported |
+| 7 | 241 | edge states (above) | confirmed |
+| 8 | 119 | text, or a roll to notice something (only reported) | confirmed |
+| 9, 12 | 95, 47 | other screens; not read | not ported |
+| 10 | 67 | rewrites the walls around one square | confirmed |
+| 11 | 539 | sets or clears a flag if two others agree | confirmed |
+| 13 | 21 | flags by the hour | confirmed |
+| 14 | 11 | flags by a table of the running game | code, not ported |
+| 16 | 874 | text, possibly for one facing | confirmed |
+| 17 | 2 | text chosen by counting flags | confirmed |
+| 18 | 16 | sets a value of the main loop; meaning not traced | not ported |
+| 21 | 79 | moves or changes walls through a routine not traced | not ported |
+| 22 | 27 | a test of the party's numbers | code, not ported |
+| 23 | 186 | replaces the fitting of a square (maze +0x4B0 / +0x7B0) | confirmed |
+| 24 | 63 | flags by a flag (ported) or by a person (not) | flag form confirmed |
+| 15, 19, 20, 25 | 113, 186, 0, 15 | nothing on arrival; 25 and 7, 8 are read by a command of the party (0x47A7D1), 19 by another (0x40652E) | code, not ported |
+
+"Confirmed up to the screen": whether the screen opens, its text and the flags are compared; what happens on it
+is not.
+
+The text of kinds 3, 8, 16 and 17 is a window (0x4782A6) showing the messages from the record's number up to
+the first number that does not exist (**code**). Kinds 2 and others put one message on the message line.
+How the program lays a line out, and any codes inside it, are not traced.
+
+The numbers in the program's code (message numbers, the levels of the hazard planes, the stair styles, the
+"no level" value) are
+read from the user's `WIZARD.EXE` by `squares-program.ts`.
+
+### Comparison
+
+`oracle/squares_oracle.py` runs 0x478599 and 0x415ECA under Unicorn with drawing, sound, the change log and the
+party screens left out; `verify-squares.ts` compares position, facing, screen, record cursor, awaited facing,
+edge states, both flag sets, the maze bytes and the list of messages.
+
+- The user's levels: 15,472 of 15,472 runs on squares with records (four facings, flags clear and random) and
+  113,149 of 113,149 steps (every square of the used blocks, four directions, random flags and edge states) equal;
+  19 runs without verdict (a square of level record 30 with two forced-move records whose throws do not end
+  within the instruction limit).
+- Made-up maps and records: 1,440 of 1,440 cases equal.
+- Controls (every third case): results still equal, of 42,874: facing turned 111, flags cleared 21,316, clock twelve
+  hours on 42,861, hazard planes ignored 40,582 (few squares depend on the last two).
+
+Not compared: the turn (0x4157A6, code), the change log the program replays when a level is loaded again
+(0x437ADC / 0x41379D; the port keeps the changed maze), loading a level (0x413D7C runs, its file reading is
+replaced), the party's harm, and nothing against the running game.
 
 ## Messages - confirmed (Windows)
 

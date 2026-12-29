@@ -38,10 +38,13 @@ Data: `data/wizardry7/gold/` (gitignored), unpacked from the user's GOG installe
   `res/bits/` instead, so the running game will look somewhat different.
 - Messages: readable by number for both releases (`messages.ts`); Windows compared with the program's reader, DOS
   with the Windows text.
-- Walker: `?game=wizardry7` (dev server, `/tools/walker/index.html`). The start square and the time of day (noon)
-  are chosen by us. Events, monsters, items and hazards are absent. Nothing has been compared with the running
-  game.
-- Not started: the other scenario records, events, any game rule.
+- Squares: the step (doors, locked doors, hazards, falling off the map) and the square records that need no party
+  (stairs, teleports, forced moves, edge states, wall and fitting changes, text, flag logic) equal the program
+  (`squares.ts`; `pc/data-structure.md` "Square records").
+- Walker: `?game=wizardry7` (dev server, `/tools/walker/index.html`). It plays those rules and shows the text under
+  the picture; fights, meetings and finds are only named. The start square and the time of day (noon) are chosen
+  by us. Nothing has been compared with the running game.
+- Not started: the other scenario records, anything that needs a party.
 
 Open items: `TODO.md`.
 
@@ -62,15 +65,20 @@ npx tsx tools/wizardry7/export-data.ts
 tools/mm2/rules_oracle/.venv/bin/python tools/wizardry7/oracle/walk_oracle.py build/wizardry7/walk.json  # ~7 min
 tools/mm2/rules_oracle/.venv/bin/python tools/wizardry7/oracle/oracle.py build/wizardry7/oracle.json 40  # ~6 min
 tools/mm2/rules_oracle/.venv/bin/python tools/wizardry7/oracle/msg_oracle.py build/wizardry7/msg.json
+tools/mm2/rules_oracle/.venv/bin/python tools/wizardry7/oracle/walk_oracle.py --doors build/wizardry7/doors.json
+tools/mm2/rules_oracle/.venv/bin/python tools/wizardry7/oracle/squares_oracle.py retail build/wizardry7/squares.json  # ~3 min
+tools/mm2/rules_oracle/.venv/bin/python tools/wizardry7/oracle/squares_oracle.py synthetic build/wizardry7/squares-synth.json
 npx tsx tools/wizardry7/verify.ts
+npx tsx tools/wizardry7/verify-squares.ts
 npx tsx tools/wizardry7/compare-bmp.ts
 npx vitest run tools/wizardry7
 ```
 
 `tools/wizardry7/vectors/walk.json` holds hashes only (a sample of the draw lists and one digest of the messages),
-so the tests check them without Unicorn when the user's files are present.
+so the tests check them without Unicorn when the user's files are present. `vectors/squares.json` holds result
+hashes of a sample of the user's squares and steps, and made-up maps and records.
 
 ## Next steps
 
 1. A person's look at the walker beside the running game (palette, walls, doors, outdoor scenery).
-2. The per-level special records (events, fittings) and the script side that uses the messages.
+2. The party's commands on a square (search, use, locks) and the party records they need.

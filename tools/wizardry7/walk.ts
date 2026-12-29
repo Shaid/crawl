@@ -8,8 +8,8 @@
  * and `program` the operands and call arguments of its code (program.ts), both read from the
  * user's WIZARD.EXE. A `K(address)` is the operand of the instruction there.
  *
- * Not ported: the drifting objects in the sky (slot 13, chance-driven), an opened door or
- * other event at the looked-at square, and the frame of an animation under way.
+ * Not ported: the drifting objects in the sky (slot 13, chance-driven) and what an event
+ * has put at the looked-at square.
  */
 import type { DrawOp } from './view.ts';
 import { packed } from './maze.ts';
@@ -38,6 +38,8 @@ export interface WalkInput {
   time: number;
   /** animation phase (0x4A1200) */
   phase?: number;
+  /** 0x4A1210: the frame (1, 2) of the door the party is opening ahead, 0 none */
+  door?: number;
   /** level record of section 2 (2,768 bytes) */
   maze: Uint8Array;
   /** bytes TABLES_VA..TABLES_END of the program */
@@ -400,9 +402,12 @@ export function walkView(input: WalkInput): DrawOp[] {
         if (value === 3 || value === 6) {
           const sprite = (f: number, mirror: number): void =>
             add({ slot: K(0x4838c4), x: stored(column), y: 0, f: [f], a: winX0, b: K(0x48388e), depth: d, set: 0, mirror });
-          // 0x4A1210, the frame of a door under way, is 0 here
-          if (value === 3) sprite(flip + d * 2 + K(0x483905), flip);
-          sprite(d + 1, flip);
+          // a door under way (0x4A1210) replaces both sprites of the one straight ahead
+          if (value === 3 && input.door && d === 0 && column === 2) sprite(input.door + K(0x4838a2), 0);
+          else {
+            if (value === 3) sprite(flip + d * 2 + K(0x483905), flip);
+            sprite(d + 1, flip);
+          }
         }
         if (ec === 0 || ec === 2) {
           const [lowBase, highBase] = ec === 0 ? [0x4a948e, 0x4a9492] : [0x4a94a6, 0x4a94aa];

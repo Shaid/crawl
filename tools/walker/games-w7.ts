@@ -1,7 +1,8 @@
 /**
  * Wizardry 7 Gold `GameView`. The picture is composed from the maze by the port of the
  * game's view walk (tools/wizardry7/walk.ts) and painted by tools/wizardry7/view.ts.
- * Level data and movement: tools/wizardry7/maze.ts. See docs/wizardry7/pc/data-structure.md.
+ * Level data: tools/wizardry7/maze.ts. Steps, doors, stairs and what the square records do:
+ * tools/wizardry7/squares.ts. See docs/wizardry7/pc/data-structure.md.
  */
 import type { KeyStateLike, Pose, DrawItem, RGBAColor, PieceBankLookup } from '@seer-project/dungeon';
 import type { SlotTableFile } from '@seer-project/dungeon/schema';
@@ -11,7 +12,10 @@ import { drawView, viewLimits, viewWindow, SCREEN_W, SCREEN_H, type ViewAssets }
 import { walkView } from '../wizardry7/walk.ts';
 import { slotAnchors } from '../wizardry7/setup.ts';
 import type { ProgramData } from '../wizardry7/program.ts';
-import { canStepForward, cellAt, DELTA, edge, type Dir, type Level } from '../wizardry7/maze.ts';
+import { canStepForward, cellAt, DELTA, edge, outsideValue, parseLevel, type Dir, type Level } from '../wizardry7/maze.ts';
+import { newState, step, turn, type Ctx, type LevelData, type PartyState, type SquareEvent, type World } from '../wizardry7/squares.ts';
+import type { SquareProgram } from '../wizardry7/squares-program.ts';
+import { parseMessageIndex, readMessage, type MessageRun } from '../wizardry7/messages.ts';
 
 const STEP_COOLDOWN_MS = 175;
 const MAP_RADIUS = 9;
@@ -19,12 +23,28 @@ const MAP_CELL = 10;
 /** Noon, our choice: the sun, the moon and the sky colour follow the game clock. */
 const CLOCK_MINUTES = 720;
 const MAZE_RECORD = 2768;
+const SPEC_RECORD = 2896;
+const DOOR_FRAME_MS = 130;
+const TEXT_LINE = 12;
 
 interface MapJson {
   id: number; blocks: number[]; originX: number[]; originY: number[];
   wallNorth: number[]; wallEast: number[]; feature: number[]; featureDir: number[];
 }
 /** What the view walk needs for one level record. */
+interface Messages { runs: MessageRun[]; text: Uint8Array }
+/** The party and the changes to the levels; it outlives the view of one level. */
+interface Session {
+  base: string;
+  state: PartyState;
+  world: World;
+  program: SquareProgram;
+  messages: Messages;
+  /** the text of the last thing that happened, shown under the picture */
+  lines: string[];
+}
+let session: Session | null = null;
+
 interface Scene {
   type: number;
   outdoor: boolean;
@@ -65,20 +85,30 @@ export class Wizardry7View implements GameView {
   private tick = 0;
   private cooldown = 0;
   private noclip = false;
-  private message: string | null = null;
   private readonly screen = new Uint8Array(SCREEN_W * SCREEN_H);
 
-  private readonly map: WalkerLevel;
   private readonly scene: Scene;
   private readonly art: ViewAssets;
   private readonly palette_: RGBAColor[];
 
-  constructor(map: WalkerLevel, scene: Scene, art: ViewAssets, palette: RGBAColor[], start: Pose) {
-    this.map = map;
+  private readonly session: Session;
+  private readonly blocks: number[];
+  private levelChange: Pose | null = null;
+  /** a door being walked through: the pose before it, and the time since it began */
+  private door: { from: Pose; ms: number } | null = null;
+
+  constructor(session: Session, blocks: number[], scene: Scene, art: ViewAssets, palette: RGBAColor[], start: Pose) {
+    this.session = session;
+    this.blocks = blocks;
     this.scene = scene;
     this.art = art;
     this.palette_ = palette;
     this.pose_ = start;
+  }
+
+  /** The level as it is now: records can change walls and fittings. */
+  private get map(): WalkerLevel {
+    return { ...parseLevel(this.scene.maze), blocks: this.blocks };
   }
 
   get levelId(): number { return this.pose_.level; }
@@ -88,33 +118,96 @@ export class Wizardry7View implements GameView {
   get palette(): RGBAColor[] { return this.palette_; }
 
   update(dtMs: number, keys: KeyStateLike): Pose | null {
+    if (this.door) {
+      this.door.ms += dtMs;
+      if (this.door.ms < DOOR_FRAME_MS * 2) return null;
+      this.door = null;
+      this.tick++;
+      return this.settle();
+    }
     this.cooldown = Math.max(0, this.cooldown - dtMs);
     if (this.cooldown > 0) return null;
     const d = (...c: string[]) => c.some((k) => keys.isDown(k));
-    const turn = d('KeyQ', 'ArrowLeft') ? 3 : d('KeyE', 'ArrowRight') ? 1 : 0;
+    const turnBy = d('KeyQ', 'ArrowLeft') ? 3 : d('KeyE', 'ArrowRight') ? 1 : 0;
     const move = d('KeyW', 'ArrowUp') ? 0 : d('KeyD') ? 1 : d('KeyS', 'ArrowDown') ? 2 : d('KeyA') ? 3 : -1;
-    if (!turn && move < 0) return null;
+    if (!turnBy && move < 0) return null;
     this.cooldown = STEP_COOLDOWN_MS;
     this.tick++;
-    const facing = this.pose_.facing as Dir;
-    if (turn) {
-      this.pose_ = { ...this.pose_, facing: ((facing + turn) & 3) as Dir };
-      return this.pose_;
-    }
-    const dir = ((facing + move) & 3) as Dir;
-    const x = this.pose_.x + DELTA[dir]![0];
-    const y = this.pose_.y + DELTA[dir]![1];
-    if (cellAt(this.map, x, y) < 0) { this.message = 'no square there'; return null; }
-    const here = cellAt(this.map, this.pose_.x, this.pose_.y);
-    if (!this.noclip && !canStepForward(this.map, here, dir, this.scene.type)) {
-      this.message = `blocked (edge value ${edge(this.map, here, dir, this.scene.type)})`;
+    const s = this.session.state;
+    Object.assign(s, this.place(this.pose_));
+    const before = structuredClone(s);
+    const ctx: Ctx = {
+      world: this.session.world, program: this.session.program,
+      random: (n) => Math.floor(Math.random() * n), events: [],
+    };
+    if (turnBy) turn(s, turnBy as 1 | 3, ctx);
+    else if (this.noclip) {
+      const dir = (s.facing + move) & 3;
+      const x = s.gx + DELTA[dir]![0];
+      const y = s.gy + DELTA[dir]![1];
+      const cell = cellAt(this.map, x, y, s.block);
+      if (cell >= 0) Object.assign(s, { gx: x, gy: y, block: cell >> 6, col: cell & 7, row: (cell >> 3) & 7, pass: [0, 0, 0, 0] });
+    } else step(s, move, outsideValue(this.scene.type), ctx);
+    this.report(ctx.events, before);
+    if (ctx.events.some((e) => e[0] === 'door') && !this.door) {
+      this.door = { from: this.pose_, ms: 0 };
       return null;
     }
-    this.pose_ = { ...this.pose_, x, y };
-    return this.pose_;
+    return this.settle();
   }
 
-  takeMessage(): string | null { const m = this.message; this.message = null; return m; }
+  /** The state's fields that go with a pose set by the walker. */
+  private place(pose: Pose): Partial<PartyState> {
+    const s = this.session.state;
+    if (s.level === pose.level && s.gx === pose.x && s.gy === pose.y && s.facing === pose.facing) return {};
+    const cell = cellAt(this.map, pose.x, pose.y);
+    return { level: pose.level, gx: pose.x, gy: pose.y, facing: pose.facing, block: cell >> 6, col: cell & 7, row: (cell >> 3) & 7, pass: [0, 0, 0, 0] };
+  }
+
+  private settle(): Pose {
+    const s = this.session.state;
+    const pose: Pose = { level: s.level, x: s.gx, y: s.gy, facing: s.facing as Dir };
+    if (s.level !== this.pose_.level) {
+      this.levelChange = pose;
+      return this.pose_;
+    }
+    this.pose_ = pose;
+    return pose;
+  }
+
+  /** Put the events into words. The walker has no party, so what needs one is only named. */
+  private report(events: SquareEvent[], before: PartyState): void {
+    const s = this.session.state;
+    const lines: string[] = [];
+    const message = (n: number): string | null => {
+      const bytes = readMessage(this.session.messages.runs, this.session.messages.text, n);
+      return bytes && String.fromCharCode(...bytes).replace(/[^\x20-\x7e]/g, ' ');
+    };
+    for (const e of events) {
+      if (e[0] === 'line') lines.push(message(e[1]) ?? '');
+      else if (e[0] === 'text') {
+        for (let n = e[1], line = message(n); line !== null && n < e[1] + 40; line = message(++n)) lines.push(line);
+      } else if (e[0] === 'search') lines.push('[the party would get a chance to notice something]');
+      else if (e[0] === 'water' || e[0] === 'hazard') lines.push('[the square would harm the party]');
+      else if (e[0] === 'unported') lines.push(`[square record of kind ${e[1]}: not ported]`);
+    }
+    const hand: Partial<Record<PartyState['mode'], string>> = {
+      fight: 'a fight would start here', meeting: 'someone would be met here', treasure: 'something would be found here',
+      screen9: 'another screen would open here (not ported)', screen12: 'another screen would open here (not ported)',
+    };
+    if (s.mode === 'dead' || s.mode === 'leave') {
+      // nothing to go on with: stay where the step began
+      Object.assign(s, before);
+      lines.push(events.length ? '[the walker stays where it was]' : '');
+    } else if (s.mode !== 'walk') {
+      lines.push(`[${hand[s.mode]}]`);
+      s.mode = 'walk';
+    }
+    this.session.lines = lines;
+  }
+
+  takeLevelChange(): Pose | null { const p = this.levelChange; this.levelChange = null; return p; }
+  takeMessage(): string | null { return null; }
   setPose(pose: Pose): void { this.pose_ = pose; this.tick++; }
   setNoclip(on: boolean): void { this.noclip = on; }
   interactCodes(): string[] { return []; }
@@ -122,13 +215,14 @@ export class Wizardry7View implements GameView {
   pick(): void { /* no hotspots */ }
 
   renderCanvas(ctx: CanvasRenderingContext2D): void {
-    const { x, y, facing } = this.pose_;
+    const { x, y, facing } = this.door?.from ?? this.pose_;
+    const door = this.door ? 1 + Math.min(1, Math.floor(this.door.ms / DOOR_FRAME_MS)) : 0;
     this.screen.fill(0);
     const cell = cellAt(this.map, x, y);
     if (cell >= 0) {
       const list = walkView({
         ...this.scene, level: this.pose_.level, block: cell >> 6, col: cell & 7, row: (cell >> 3) & 7,
-        gx: x, gy: y, facing, time: CLOCK_MINUTES,
+        gx: x, gy: y, facing, time: CLOCK_MINUTES, door,
       });
       drawView(list, this.art, this.screen);
     }
@@ -141,8 +235,16 @@ export class Wizardry7View implements GameView {
       }
     }
     ctx.canvas.width = window.w;
-    ctx.canvas.height = window.h;
+    const lines = this.session.lines;
+    ctx.canvas.height = window.h + (lines.length ? lines.length * TEXT_LINE + 8 : 0);
     ctx.putImageData(img, 0, 0);
+    if (!lines.length) return;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, window.h, window.w, ctx.canvas.height - window.h);
+    ctx.fillStyle = '#ddd';
+    ctx.font = '10px monospace';
+    ctx.textBaseline = 'top';
+    lines.forEach((line, i) => ctx.fillText(line, 4, window.h + 4 + i * TEXT_LINE, window.w - 8));
   }
 
   renderMinimap(ctx: CanvasRenderingContext2D): void {
@@ -225,14 +327,43 @@ export async function loadWizardry7View(assetBase: string, levelId: number, pose
   for (const [slot, n] of Object.entries(pics)) {
     art.pics[Number(slot)] = parsePic(await file(`MON${String(n).padStart(2, '0')}.PIC`)) ?? undefined;
   }
+  const start = pose && pose.level === m.id ? pose : startPose(map, m.id, kind.type);
+  // a level change the party walked into keeps the session; anything else starts a new one
+  const s = session?.state;
+  if (!session || session.base !== assetBase || !pose || !s || s.level !== pose.level || s.gx !== pose.x || s.gy !== pose.y) {
+    session = await newSession(assetBase, start);
+  }
+  const current = session;
   const scene: Scene = {
     ...kind,
-    maze: (await walk('maze.bin')).subarray(m.id * MAZE_RECORD, (m.id + 1) * MAZE_RECORD),
+    maze: current.world.level(m.id).maze,
     tables: await walk('tables.bin'),
     anchors: slotAnchors(await walk('pictures.bin'), pics),
     program,
   };
   const palette = parsePalette(await file('PALETTE.DEF')).map((c) => ({ ...c, a: 255 }));
-  const start = pose && pose.level === m.id ? pose : startPose(map, m.id, kind.type);
-  return new Wizardry7View(map, scene, art, palette, start);
+  return new Wizardry7View(current, m.blocks, scene, art, palette, start);
+}
+
+async function newSession(base: string, start: Pose): Promise<Session> {
+  const get = (path: string) => fetchBytes(`${base}/${path}`);
+  const [maze, spec, index, text] = await Promise.all([get('walk/maze.bin'), get('walk/spec.bin'), get('files/MSG.HDR'), get('files/MSG.GLD')]);
+  const levels = new Map<number, LevelData>();
+  const world: World = {
+    level(n) {
+      let l = levels.get(n);
+      if (!l) {
+        levels.set(n, (l = {
+          maze: maze.slice(n * MAZE_RECORD, (n + 1) * MAZE_RECORD),
+          spec: spec.subarray(n * SPEC_RECORD, (n + 1) * SPEC_RECORD),
+        }));
+      }
+      return l;
+    },
+  };
+  const at = cellAt(parseLevel(world.level(start.level).maze), start.x, start.y);
+  const state = newState(start.level, at >> 6, at & 7, (at >> 3) & 7, start.facing, world);
+  state.time = CLOCK_MINUTES;
+  const program = await fetchJSON<SquareProgram>(`${base}/walk/squares.json`);
+  return { base, state, world, program, messages: { runs: parseMessageIndex(index), text }, lines: [] };
 }

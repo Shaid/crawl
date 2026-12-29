@@ -100,6 +100,26 @@ if (existsSync(walkFile)) {
   failures += total - same + oracle.length - setups;
 }
 
+const doorFile = resolve('build/wizardry7/doors.json');
+if (existsSync(doorFile)) {
+  const oracle = JSON.parse(readFileSync(doorFile, 'utf8')) as Array<{
+    level: number; failed: number; poses: Array<[number, number, number, number, number, number, number, string]>;
+  }>;
+  let total = 0, same = 0, failed = 0, without = 0;
+  for (const lv of oracle) {
+    failed += lv.failed;
+    for (const [x, y, facing, time, phase, rand, door, hash] of lv.poses) {
+      const input = pose(lv.level, x, y, facing, { time, phase, random: () => rand });
+      const run = (i: WalkInput): boolean => sha(JSON.stringify(walkView(i))).slice(0, 20) === hash;
+      total++;
+      if (run({ ...input, door })) same++;
+      if (run(input)) without++; // control: the same pose with the door shut
+    }
+  }
+  console.log(`door frames: ${same} of ${total} draw lists equal (${failed} without verdict; control, door shut: ${without})`);
+  failures += total - same;
+}
+
 const pixelFile = resolve(process.argv[3] ?? 'build/wizardry7/oracle.json');
 const oracle = JSON.parse(readFileSync(pixelFile, 'utf8')) as {
   views: Array<[number, number, number, number, number, number, number, string]>;
