@@ -31,6 +31,7 @@ import type { W6Event } from './engine';
 import { exploreRegionAt, SCREEN_PALETTE } from '../screen';
 import { W6CombatScene, VIEW_RECT, FRAME_MS } from './combat-view';
 import { recordRound, type RoundFrame } from './round-view';
+import { loadW7Walls, type W7Walls } from './w7-walls';
 import { MonsterArt, checkIndex, layerOf, paintLayer, type ArtLayer } from './monster-art';
 import { SnesWalls, wallPalettes } from './snes-walls';
 import { extractPoolIndices, type LevelPalettesFile, type MazeWindowsFile, type Palette16, type ViewPiecesFile } from '../snes/view-model';
@@ -158,6 +159,8 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
     return p ? { width: p.width, height: p.height, px: Uint8Array.from({ length: p.width * p.height }, (_, i) => p.rgba[4 * i]!) } : null;
   });
   let artIds = '', walls: SnesWalls | null = null;
+  // Wizardry 7's walls instead (w7-walls.ts; F7; remake addition, off by default), over whichever walls F8 picks
+  let w7: W7Walls | null = null, w7On = false;
   const loadWalls = async (): Promise<SnesWalls | null> => {
     const [windows, pieces, palettes] = await Promise.all([tryFetchJSON<MazeWindowsFile>(`${snesBase}/dungeon/maze-windows.json`), tryFetchJSON<ViewPiecesFile>(`${snesBase}/dungeon/view-pieces.json`), tryFetchJSON<LevelPalettesFile>(`${snesBase}/dungeon/level-palettes.json`)]);
     if (!windows || !pieces || !palettes) return null;
@@ -167,11 +170,13 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
   };
   /** the SNES walls for what the 3D view shows now (the same pose and live maze the Amiga view is drawn from); null = the Amiga's */
   const wallsNow = (): Uint32Array | null => {
-    if (!walls || !art.on) return null;
+    if (!(w7On && w7) && !(walls && art.on)) return null;
     const st = ctx.state() as W6State, seen = shot ?? npcShot;
     if (st.mode === 'create' || !st.pose) return null;
     const p = doorAnim ? doorAnim.pose : seen?.pose ?? st.pose, lv = seen ? seen.pose.level : st.pose.level, origin = st.world.levels[lv]?.origin;
-    return p.level === lv && origin ? walls.picture({ level: lv, x: p.x + origin.x, y: p.y + origin.y, facing: p.facing, planes: seen ? seen.planes() : viewPlanes(st), origin }) : null;
+    if (p.level !== lv || !origin) return null;
+    const pose = { level: lv, x: p.x + origin.x, y: p.y + origin.y, facing: p.facing, planes: seen ? seen.planes() : viewPlanes(st), origin };
+    return (w7On ? w7?.picture(pose) : null) ?? (art.on ? walls?.picture(pose) : null) ?? null;
   };
   const setArt = async (on: boolean, tell = true): Promise<void> => {
     if (on && !art.index) { const [ix, w] = await Promise.all([tryFetchJSON<unknown>(`${artBase}/index.json`), loadWalls().catch(() => null)]); art.index = checkIndex(ix); walls = w; }
@@ -181,6 +186,16 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
     ctx.store?.set('art', on ? 'snes' : 'amiga');
     ctx.setStatus(on ? `SNES art${walls ? '' : ' (monsters only: npm run w6:snes:view, w6:snes:windows)'} (F8: Amiga)` : 'Amiga art (F8: SNES)');
   };
+  const setW7 = async (on: boolean, tell = true): Promise<void> => {
+    const base = ctx.assetBase.replace(/wizardry6\/amiga$/, 'wizardry7/pc');
+    if (on && !w7) w7 = await loadW7Walls(async path => { const r = await fetch(`${base}/${path}`).catch(() => null); return r?.ok ? new Uint8Array(await r.arrayBuffer()) : null; });
+    w7On = on && !!w7; drawn = -1;
+    if (!tell) return;
+    if (on && !w7) { ctx.setStatus('Wizardry 7 walls: no pictures yet (npx tsx tools/wizardry7/export-data.ts)'); return; }
+    ctx.store?.set('walls', on ? 'w7' : 'own');
+    ctx.setStatus(on ? 'Wizardry 7 walls (F7: off)' : 'Wizardry 7 walls off (F7)');
+  };
+  if ((new URLSearchParams(globalThis.location?.search ?? '').get('w6walls') ?? ctx.store?.get('walls')) === 'w7') void setW7(true, false);
   const wanted = new URLSearchParams(globalThis.location?.search ?? '').get('w6art') ?? ctx.store?.get('art');
   if (wanted === 'snes') void setArt(true, false);
   // a resolved round playing on the combat screen (round-view.ts, game-rules 46): its pictures by scene step, from `t0` on the shell's clock. The engine is
@@ -392,7 +407,7 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
           walkerRender(view, fr);
           while (playing.at + 1 < playing.frames.length && playing.frames[playing.at + 1]!.step <= step) playing.at++;
           live.screen.disp.set(playing.frames[playing.at]!.disp);
-          show(g, live.screen, playing.frames[playing.at]!.layer, art.on ? roundWalls : null);
+          show(g, live.screen, playing.frames[playing.at]!.layer, art.on || w7On ? roundWalls : null);
           return;
         }
         playing = null;
@@ -572,6 +587,7 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
     surface.render = (view, fr) => { if (fr.ticks) sent = false; frameOf(view, fr); };
     const device = (mouse: 0 | 1) => { const st = ctx.state() as W6State; if (st.mode === 'explore' && (st.mouse ?? 1) !== mouse) ctx.command({ kind: 'device', mouse }); };
     surface.key = e => {
+      if (e.code === 'F7') { if (e.type === 'down' && !e.repeat) void setW7(!w7On); return true; }
       if (e.code === 'F8') { if (e.type === 'down' && !e.repeat) void setArt(!art.on); return true; }
       if (!GAME_KEYS.test(e.code) || (e.type === 'down' && (e.ctrl || e.meta || e.alt))) return false;   // the browser's own (F5, Ctrl+R)
       if (doors) return true;
@@ -630,6 +646,7 @@ export function createW6View(ctx: ViewContext): Promise<W6OriginalSurface> {
     return Object.assign(surface, { pointer: surface.pointer, key: surface.key, shared: {
       free: idle,
       art: { on: () => art.on, set: (on: boolean) => void setArt(on) },
+      w7: { on: () => w7On, set: (on: boolean) => void setW7(on) },
       up: () => !!live && !doors && !npc?.covered() && !((ctx.state() as W6State).mode === 'npc' && !npc) && !eye && !grave && !!(ctx.state() as W6State).world.screenFiles,
       line: () => (ctx.state() as W6State).mode === 'explore' && layer.lineUp(),
       round: () => (playing ? playing.frames[playing.at]!.party : null),

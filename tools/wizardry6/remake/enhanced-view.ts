@@ -21,8 +21,11 @@ export async function createW6EnhancedView(ctx: ViewContext, original: (ctx: Vie
   const orig = await original({ ...ctx, canvas: off }), g = ctx.canvas.getContext('2d')!, styleWas = ctx.canvas.style.imageRendering;
   const src = new W6GameSource({ state: () => ctx.state() as W6State, surface: orig.shared, assist: wantsAssist(ctx) }), screens = new SharedScreens(src);
   screens.assist = src.assist; screens.frameHeight = SHARED_H; screens.toolRow = true;
-  const artSwitch = orig.shared.art;
-  if (artSwitch) screens.switches = () => [{ id: 'art', label: artSwitch.on() ? 'SNES art' : 'Amiga art', tip: artSwitch.on() ? 'Walls and monsters as the SNES version draws them. Press for the Amiga pictures (F8).' : 'Walls and monsters as the Amiga version draws them. Press for the SNES pictures (F8).', on: artSwitch.on() }];
+  const artSwitch = orig.shared.art, w7Switch = orig.shared.w7;
+  screens.switches = () => [
+    ...(artSwitch ? [{ id: 'art', label: artSwitch.on() ? 'SNES art' : 'Amiga art', tip: artSwitch.on() ? 'Walls and monsters as the SNES version draws them. Press for the Amiga pictures (F8).' : 'Walls and monsters as the Amiga version draws them. Press for the SNES pictures (F8).', on: artSwitch.on() }] : []),
+    ...(w7Switch ? [{ id: 'w7', label: w7Switch.on() ? 'Wiz 7 walls' : 'Own walls', tip: w7Switch.on() ? 'Stone, trees and water as Wizardry 7 draws them. Press to turn off (F7).' : 'Press for Wizardry 7’s stone, trees and water (F7).', on: w7Switch.on() }] : []),
+  ];
   let on = wantsEnhanced(ctx), up = false;
   const art = new Map<string, HTMLCanvasElement | null>();
   const image = (name: string): CanvasImageSource | null => {
@@ -55,6 +58,7 @@ export async function createW6EnhancedView(ctx: ViewContext, original: (ctx: Vie
       const out = screens.pointer(e, performance.now());
       if (out.original) toggle();
       if (out.switched === 'art') artSwitch?.set(!artSwitch.on());
+      if (out.switched === 'w7') w7Switch?.set(!w7Switch.on());
       if (out.assist !== undefined) { screens.assist = src.assist = out.assist; ctx.store?.set('assist', out.assist ? 'on' : 'off'); }
     },
     key(e) {

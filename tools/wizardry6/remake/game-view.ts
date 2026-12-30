@@ -121,6 +121,8 @@ export interface W6Surface {
   free(): boolean;
   /** the picture set of walls and monsters (monster-art.ts, snes-walls.ts), when there is a choice */
   art?: { on(): boolean; set(on: boolean): void };
+  /** Wizardry 7's walls (w7-walls.ts) */
+  w7?: { on(): boolean; set(on: boolean): void };
   /** the play screen is up as a shared screen may stand for it (no meeting, no picture) */
   up(): boolean;
   /** a line of the game stands on row 18; a message window over the bottom rows, and whether it waits for a press */
